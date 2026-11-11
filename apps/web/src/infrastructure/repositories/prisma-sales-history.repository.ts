@@ -237,8 +237,8 @@ export class PrismaSalesHistoryRepository implements SalesHistoryRepository, Sal
   async exportBundle(companyId: number, scope: SalesExportScope, query: SalesHistoryQuery, now: Date): Promise<SalesExportBundle> {
     const storeRows = await this.db.$queryRaw<{ id: number | bigint; company_name: string; company_code: string | null }[]>(
       scope === 'all'
-        ? Prisma.sql`SELECT id, company_name, COALESCE(company_code, '') AS company_code FROM db_company WHERE status = 1 ORDER BY id ASC`
-        : Prisma.sql`SELECT id, company_name, COALESCE(company_code, '') AS company_code FROM db_company WHERE id = ${companyId} LIMIT 1`,
+        ? Prisma.sql`SELECT id, company_name, CONCAT('C', id) AS company_code FROM db_company WHERE status = 1 ORDER BY id ASC`
+        : Prisma.sql`SELECT id, company_name, CONCAT('C', id) AS company_code FROM db_company WHERE id = ${companyId} LIMIT 1`,
     );
     const stores = storeRows.length > 0
       ? storeRows.map((s) => ({ id: Number(s.id), name: s.company_name.trim(), code: (s.company_code ?? '').trim() || `C${s.id}` }))
@@ -283,9 +283,10 @@ export class PrismaSalesHistoryRepository implements SalesHistoryRepository, Sal
         ORDER BY s.sales_date ${orderDir}, s.id ${orderDir}
         LIMIT 15000`),
       this.db.$queryRaw<ReturnRow[]>(Prisma.sql`SELECT sr.id, sr.company_id, sr.return_code, DATE_FORMAT(sr.return_date,'%Y-%m-%d') AS return_date,
-        sr.sales_code, sr.customer_name, sr.nik_kar, sr.payment_type, CAST(sr.grand_total AS DECIMAL(18,2)) AS grand_total,
+        s.sales_code, s.customer_name, s.nik_kar, sr.payment_type, CAST(sr.grand_total AS DECIMAL(18,2)) AS grand_total,
         sr.created_by, sr.return_note
         FROM db_salesreturn sr
+        LEFT JOIN db_sales s ON s.id = sr.sales_id AND s.company_id = sr.company_id
         WHERE sr.company_id IN (${Prisma.join(companyIds)}) AND sr.return_date >= ${query.from} AND sr.return_date < ${dateAfter(query.to)}
         ORDER BY sr.return_date ASC, sr.id ASC`),
       this.db.$queryRaw<StoreItemRow[]>(Prisma.sql`SELECT s.company_id, COUNT(si.id) AS line_count, COUNT(DISTINCT si.item_id) AS unique_items,
@@ -305,7 +306,7 @@ export class PrismaSalesHistoryRepository implements SalesHistoryRepository, Sal
         FROM db_salesitems si
         INNER JOIN db_sales s ON s.id = si.sales_id AND s.company_id = si.company_id
         LEFT JOIN db_items i ON i.id = si.item_id AND i.company_id = si.company_id
-        LEFT JOIN db_category c ON c.id = i.category_id AND c.company_id = si.company_id
+        LEFT JOIN db_category c ON c.id = i.category_id
         WHERE ${where} AND s.sales_status = 'Final' AND s.status = 1 AND si.status = 1
         GROUP BY COALESCE(c.id, 0), COALESCE(c.category_name, 'TANPA KATEGORI')
         ORDER BY total_revenue DESC`),
@@ -321,7 +322,7 @@ export class PrismaSalesHistoryRepository implements SalesHistoryRepository, Sal
         FROM db_salesitems si
         INNER JOIN db_sales s ON s.id = si.sales_id AND s.company_id = si.company_id
         LEFT JOIN db_items i ON i.id = si.item_id AND i.company_id = si.company_id
-        LEFT JOIN db_category c ON c.id = i.category_id AND c.company_id = si.company_id
+        LEFT JOIN db_category c ON c.id = i.category_id
         WHERE ${where} AND s.sales_status = 'Final' AND s.status = 1 AND si.status = 1
         GROUP BY si.item_id, i.item_code, i.custom_barcode, si.barcode, i.item_name, si.description, c.category_name, i.price, i.purchase_price
         ORDER BY total_revenue DESC
@@ -332,7 +333,7 @@ export class PrismaSalesHistoryRepository implements SalesHistoryRepository, Sal
     const nikMap = new Map<string, string>();
     if (distinctNiks.length > 0) {
       const memberRows = await this.db.$queryRaw<{ nik: string | null; nama: string | null }[]>(
-        Prisma.sql`SELECT nik, nama FROM m_anggota WHERE nik IN (${Prisma.join(distinctNiks)})`,
+        Prisma.sql`SELECT nik_kar AS nik, nama_kar AS nama FROM m_anggota WHERE nik_kar IN (${Prisma.join(distinctNiks)})`,
       );
       for (const m of memberRows) {
         const k = m.nik?.trim();
