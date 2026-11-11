@@ -151,4 +151,14 @@ test('exportBundle queries active stores, filtered sales, m_anggota names, item 
   assert.equal(bundle.categories[0].categoryName, 'SEMBAKO');
   assert.equal(bundle.topItems[0].itemName, 'MINYAK GORENG 2L');
   assert.ok(queries.some((q) => /s\.company_id IN/.test(q.sql)));
+  const storeSql = queries.find((q) => /FROM db_company/.test(q.sql)).sql;
+  assert.match(storeSql, /CONCAT\('C', id\) AS company_code/);
+  const returnSql = queries.find((q) => /FROM db_salesreturn/.test(q.sql)).sql;
+  assert.match(returnSql, /s\.sales_code, s\.customer_name, s\.nik_kar/);
+  assert.match(returnSql, /LEFT JOIN db_sales s ON s\.id = sr\.sales_id AND s\.company_id = sr\.company_id/);
+  const memberSql = queries.find((q) => /FROM m_anggota/.test(q.sql)).sql;
+  assert.match(memberSql, /SELECT nik_kar AS nik, nama_kar AS nama FROM m_anggota WHERE nik_kar IN/);
+  for (const q of queries.filter((q) => /JOIN db_category/.test(q.sql))) {
+    assert.doesNotMatch(q.sql, /c\.company_id/, 'categories are global in the legacy schema');
+  }
 });
