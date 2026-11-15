@@ -25,6 +25,17 @@ export function buildStoreCredit(profile: ProfileRow, usage: { spent: string; re
   }
 }
 
+// "Limit PPOB": m_anggota.limit_ppob minus PPOB paid from that limit this month (readPpobUsage), never below zero. A member the POS
+// credit rule refuses (inactive/expired) has no usable PPOB limit either.
+export type PpobCredit = { eligible: true; limitSen: number; usedSen: number; remainingSen: number } | { eligible: false; usedSen: number };
+
+export function buildPpobCredit(profile: Pick<ProfileRow, 'limitPpob'>, used: string, memberEligible: boolean): PpobCredit {
+  const usedSen = Math.max(0, senOf(used));
+  if (!memberEligible) return { eligible: false, usedSen };
+  const limitSen = Math.max(0, senOf(profile.limitPpob));
+  return { eligible: true, limitSen, usedSen, remainingSen: Math.max(0, limitSen - usedSen) };
+}
+
 export type PurchaseItem = { id: number; date: string; store: string; amountSen: number };
 export const buildPurchases = (sales: readonly SaleRow[]): PurchaseItem[] =>
   sales.map((s) => ({ id: s.id, date: dayLabel(s.date), store: s.store ?? `Toko #${s.companyId}`, amountSen: senOf(s.total) }));

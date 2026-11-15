@@ -4,7 +4,7 @@ import { compact4, NOT_AVAILABLE, parseWholeRupiah, rupiah4, rupiahDec, rupiahSe
 import { businessMonth, dayLabel, monthLong, titleCase } from '../../src/lib/utils/dates.ts';
 import { buildActiveDeductions, buildMovements, buildSavingsSummary } from '../../src/features/savings/services/savings.ts';
 import { buildLoanProducts, installmentStatus, installmentWindow, loanHistoryStatus, simulateLoan } from '../../src/features/loans/services/loans.ts';
-import { buildStoreCredit } from '../../src/features/store-credit/services/store-credit.ts';
+import { buildPpobCredit, buildStoreCredit } from '../../src/features/store-credit/services/store-credit.ts';
 import { applyTxFilter, buildTransactions, parseTxFilter } from '../../src/features/transactions/services/transactions.ts';
 import { parseCartIds, parseCatalogParams } from '../../src/features/catalog/services/catalog.ts';
 import { validateDeductionChange } from '../../src/features/deductions/services/deduction-change.ts';
@@ -85,6 +85,13 @@ test('store credit: POS rule (gaji_minus first), never negative usage, ineligibl
   assert.equal(buildStoreCredit(p, { spent: '10.00', returned: '50.00' }, new Date()).usedSen, 0);
   assert.equal(buildStoreCredit({ ...p, status: 'RESIGN' }, { spent: '0', returned: '0' }, new Date()).eligible, false);
   assert.equal(buildStoreCredit({ ...p, employment: 'KONTRAK', exitOn: '2026-01-01' }, { spent: '0', returned: '0' }, new Date('2026-11-09')).reason, 'MEMBER_EXPIRED');
+});
+
+test('PPOB limit: limit_ppob minus this month\'s wallet PPOB, never negative, none for an ineligible member', () => {
+  assert.deepEqual(buildPpobCredit({ limitPpob: '1000000.00' }, '250000.00', true), { eligible: true, limitSen: 100_000_000, usedSen: 25_000_000, remainingSen: 75_000_000 });
+  assert.equal(buildPpobCredit({ limitPpob: '100000.00' }, '150000.00', true).remainingSen, 0);
+  assert.equal(buildPpobCredit({ limitPpob: '0.00' }, '0', true).remainingSen, 0);
+  assert.deepEqual(buildPpobCredit({ limitPpob: '1000000.00' }, '0', false), { eligible: false, usedSen: 0 });
 });
 
 test('transactions: merge, status mapping, URL filters', () => {

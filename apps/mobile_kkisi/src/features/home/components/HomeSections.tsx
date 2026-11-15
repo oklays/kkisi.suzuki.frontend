@@ -4,48 +4,59 @@ import { ServiceArt } from '@/components/ui/ServiceArt';
 import { SheetTrigger } from '@/components/overlay/Sheet';
 import { Skeleton, StatusBadge, UnavailableState } from '@/components/feedback/States';
 import { PrivacyToggle, Sensitive } from '@/providers/PrivacyProvider';
-import { compact4, rupiah4, rupiahSen } from '@/lib/utils/money';
+import { compact4, compactSen, rupiah4, rupiahSen } from '@/lib/utils/money';
 import { monthShort } from '@/lib/utils/dates';
 import { HOME_GRID } from '@/features/ppob/services/ppob';
-import { cardBreakdown } from '@/features/savings/services/savings';
-import { getSavingsSummary } from '@/features/savings/services/savings.server';
+import { getActiveDeductions, getSavingsSummary } from '@/features/savings/services/savings.server';
 import { getActiveLoan, getLoanApplications } from '@/features/loans/services/loans.server';
 import { getDeductionPeriods } from '@/features/deductions/services/deductions.server';
 import { getShuYears } from '@/features/shu/services/shu.server';
-import { getStoreCredit } from '@/features/store-credit/services/store-credit.server';
+import { getPpobCredit, getStoreCredit } from '@/features/store-credit/services/store-credit.server';
 import { getProfile } from '@/features/member/services/member.server';
 import { INSTALLMENT_LABEL } from '@/features/loans/services/loans';
 
-// ------------------------------------------------------------------------------------------------------------ balance card
-export async function BalanceCard() {
-  const [summary, profile] = await Promise.all([getSavingsSummary(), getProfile()]);
-  const ok = summary.state === 'ok';
+// ------------------------------------------------------------------------------------------------------------ limit card
+// Remaining store credit (POS rule), this month's Simpanan Wajib deduction, remaining PPOB limit and the latest published SHU.
+export async function LimitCard() {
+  const [store, ppob, deductions, shu, profile] = await Promise.all([getStoreCredit(), getPpobCredit(), getActiveDeductions(), getShuYears(), getProfile()]);
+  const credit = store.state === 'ok' ? store.data.credit : null;
+  const amount = store.state !== 'ok' ? null : credit?.eligible ? rupiahSen(credit.remainingSen) : 'Tidak tersedia';
+  const leftPercent = credit?.eligible && credit.limitSen > 0 ? Math.round((credit.remainingSen / credit.limitSen) * 100) : null;
+  const wajib = deductions.state === 'ok' ? deductions.data.find((d) => d.type.toUpperCase() === 'SIMPANAN WAJIB') : undefined;
+  const shuYear = shu.state === 'ok' ? shu.data[0] : undefined;
+  const items = [
+    { label: 'Potongan Wajib', value: deductions.state !== 'ok' ? '—' : wajib ? compactSen(wajib.monthlySen) : 'Rp0', note: 'per bulan' },
+    { label: 'Limit PPOB', value: ppob.state !== 'ok' ? '—' : ppob.data.credit.eligible ? compactSen(ppob.data.credit.remainingSen) : 'Tidak tersedia', note: 'sisa bulan ini' },
+    { label: 'SHU', value: shu.state !== 'ok' ? '—' : shuYear ? compactSen(shuYear.incomeSen) : 'Belum ada', note: shuYear ? `Tahun ${shuYear.year}` : 'belum dibagikan' },
+  ];
   return (
-    <section className="balance" aria-label="Ringkasan simpanan">
+    <section className="balance limit-card" aria-label="Limit kredit toko, potongan wajib, limit PPOB, dan SHU">
       <div className="balance-top">
         <div>
-          <div className="balance-label">Simpanan tercatat<PrivacyToggle what="saldo" /></div>
-          <div className={`amount${ok ? '' : ' is-unavailable'}`}>{ok ? <Sensitive>{rupiah4(summary.data.totalRecorded4)}</Sensitive> : 'Belum dapat dimuat'}</div>
+          <div className="balance-label">Limit Kredit Toko<PrivacyToggle what="saldo" /></div>
+          <div className={`amount${amount && credit?.eligible ? '' : ' is-unavailable'}`}>{amount ? <Sensitive>{amount}</Sensitive> : 'Belum dapat dimuat'}</div>
+          {credit?.eligible && leftPercent !== null ? (
+            <div className="limit-meter">
+              <div className="bar" role="img" aria-label={`Sisa ${leftPercent} persen dari plafon`}><b style={{ ['--limit-left' as string]: `${leftPercent}%` }} /></div>
+              <small>Sisa dari plafon <strong><Sensitive>{rupiahSen(credit.limitSen)}</Sensitive></strong></small>
+            </div>
+          ) : null}
         </div>
         <Link className="qr" href="/lainnya?buka=qr" aria-label="Lihat QR ID anggota"><Icon name="qr" /></Link>
       </div>
-      {ok && summary.data.types.length ? (
-        <div className="balance-breakdown">
-          {cardBreakdown(summary.data).map((t) => (
-            <div key={t.type}><small title={t.label}>{t.label.replace(/^Simpanan /, '')}</small><strong><Sensitive>{compact4(t.recorded4)}</Sensitive></strong></div>
-          ))}
-        </div>
-      ) : <div style={{ height: 16 }} />}
+      <div className="balance-breakdown">
+        {items.map((t) => <div key={t.label}><small>{t.label}</small><strong><Sensitive>{t.value}</Sensitive></strong><em>{t.note}</em></div>)}
+      </div>
       <div className="balance-footer">
         <span>NIK {profile.nik}</span>
-        <Link href="/simpanan">Lihat rincian <Icon name="chevronRight" /></Link>
+        <Link href="/saldo">Lihat rincian <Icon name="chevronRight" /></Link>
       </div>
     </section>
   );
 }
-export function BalanceCardSkeleton() {
+export function LimitCardSkeleton() {
   return (
-    <section className="balance" aria-label="Memuat ringkasan simpanan" aria-busy="true">
+    <section className="balance limit-card" aria-label="Memuat limit kredit toko" aria-busy="true">
       <Skeleton onBlue height={14} width={110} /><Skeleton onBlue height={34} width={190} style={{ marginTop: 10 }} />
       <div className="balance-breakdown">{[0, 1, 2].map((i) => <div key={i}><Skeleton onBlue height={28} /></div>)}</div>
       <div className="balance-footer"><Skeleton onBlue height={12} width={90} /></div>
@@ -143,19 +154,3 @@ export async function Reminders() {
 export function RemindersSkeleton() {
   return <div className="reminders" aria-busy="true">{[0, 1].map((i) => <div key={i} className="reminder"><Skeleton height={14} width="70%" /><Skeleton height={12} width="45%" style={{ marginTop: 9 }} /></div>)}</div>;
 }
-
-// ------------------------------------------------------------------------------------------------------------ store card
-export async function StoreCard() {
-  const credit = await getStoreCredit();
-  const text = credit.state !== 'ok' ? 'belum dapat dimuat' : credit.data.credit.eligible ? rupiahSen(credit.data.credit.remainingSen) : 'tidak tersedia';
-  return (
-    <div className="store">
-      <div><strong>Toko S-MART TB2</strong><p>Sisa kredit toko <Sensitive>{text}</Sensitive></p></div>
-      <Link href="/belanja">Belanja</Link>
-    </div>
-  );
-}
-export function StoreCardSkeleton() {
-  return <div className="store" aria-busy="true"><div style={{ flex: 1 }}><strong>Toko S-MART TB2</strong><Skeleton height={11} width={150} style={{ marginTop: 6 }} /></div></div>;
-}
-
