@@ -1,0 +1,486 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Revisi Beranda</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700;800&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* Tokens copied from apps/mobile_kkisi/src/styles/tokens.css */
+:root {
+  --navy:#0A1F44; --blue:#0B3D91; --blue-700:#214F9C; --blue-600:#4169A8; --blue-line:#5277B0; --blue-border:#6587BF;
+  --blue-tint:#DCE8FF; --blue-soft:#EAF1FE; --yellow:#FFC400; --yellow-soft:#FFF1C1; --yellow-ink:#795100;
+  --surface:#fff; --surface-muted:#F2F5F9; --surface-slate:#F0F2F5; --page-backdrop:#EEF1F6;
+  --muted:#526078; --line:#E5E9F0; --notify:#C24B25;
+  --font-display:'Archivo',system-ui,sans-serif; --font-body:'IBM Plex Sans',system-ui,sans-serif;
+  --radius-xl:20px; --gutter:20px; --touch:44px;
+  --ease-out:cubic-bezier(.22,1,.36,1); --ease-spring:cubic-bezier(.34,1.4,.64,1);
+  --slide-ms:5200ms;
+}
+*,*::before,*::after{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{margin:0;background:var(--page-backdrop)}
+body{color:var(--navy);font-family:var(--font-body);font-variant-numeric:tabular-nums;overflow-x:hidden}
+button{font:inherit;color:inherit;cursor:pointer;border:0;background:none}
+a{color:inherit}
+button:focus-visible,a:focus-visible,[tabindex]:focus-visible{outline:3px solid var(--blue);outline-offset:3px}
+svg{width:24px;height:24px;flex:none}
+h1,h2,h3,p{margin:0}
+h1,h2,h3{font-family:var(--font-display)}
+h2{font-size:17px;font-weight:700;line-height:1.3}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap}
+
+.phone{width:min(100%,390px);margin:0 auto;background:var(--surface);min-height:100dvh;position:relative;padding-bottom:84px}
+.app-header{position:sticky;top:0;z-index:20;background:var(--surface)}
+.topbar{display:flex;align-items:center;gap:12px;padding:14px var(--gutter) 12px}
+.identity{display:flex;align-items:center;min-width:0;flex:1}
+.brand{width:144px;line-height:0}
+.brand img{width:100%;height:auto}
+.greeting{border-left:1px solid var(--line);margin-left:8px;padding-left:8px;font-size:11px;color:var(--muted);line-height:1.4}
+.greeting strong{display:block;color:var(--navy);font-size:12px;font-weight:600}
+.icon-btn{width:var(--touch);height:var(--touch);border-radius:50%;display:inline-flex;align-items:center;justify-content:center;background:var(--surface-muted);position:relative;color:var(--navy)}
+.notification-dot{position:absolute;top:10px;right:11px;width:8px;height:8px;border-radius:50%;background:var(--notify);border:2px solid var(--surface-muted)}
+.content{padding:4px var(--gutter) 24px}
+.section-heading{display:flex;align-items:flex-end;justify-content:space-between;gap:8px;margin:24px 0 13px}
+.section-heading p{font-size:12px;color:var(--muted);margin-top:4px;line-height:1.5}
+.section-heading .link{font-size:12px;font-weight:600;color:var(--blue);text-decoration:none;min-height:44px;display:flex;align-items:center;gap:2px;margin-bottom:-12px}
+.section-heading .link svg{width:14px;height:14px}
+
+/* ====================================================== AD SLIDER (new) */
+.ad{position:relative;margin-top:2px}
+.ad-viewport{position:relative;border-radius:22px;overflow:hidden;isolation:isolate;touch-action:pan-y;
+  box-shadow:0 1px 0 #0A1F440A,0 14px 30px -18px #0A1F4466;transform:translateZ(0)}
+.ad-track{display:flex;transition:transform 760ms var(--ease-out);will-change:transform}
+.ad-track.dragging{transition:none}
+.ad-slide{flex:0 0 100%;height:196px;position:relative;overflow:hidden;padding:18px 18px 40px;display:flex;color:var(--ink)}
+.ad-slide a.hit{position:absolute;inset:0;z-index:3}
+.ad-copy{position:relative;z-index:2;width:62%;display:flex;flex-direction:column;align-items:flex-start;pointer-events:none}
+.ad-kicker{display:inline-flex;align-items:center;gap:6px;font-size:10px;font-weight:600;letter-spacing:.6px;text-transform:uppercase;
+  padding:4px 9px 4px 7px;border-radius:99px;background:var(--chip-bg);color:var(--chip-ink)}
+.ad-kicker i{width:6px;height:6px;border-radius:50%;background:currentColor;display:block;animation:blink 1.8s ease-in-out infinite}
+.ad-title{font-size:21px;font-weight:800;line-height:1.12;letter-spacing:-.3px;word-spacing:1px;margin-top:9px}
+.ad-sub{font-size:11.5px;line-height:1.45;margin-top:6px;color:var(--sub)}
+.ad-cta{pointer-events:auto;position:relative;z-index:4;overflow:hidden;display:inline-flex;align-items:center;gap:6px;margin-top:auto;
+  min-height:36px;padding:0 12px 0 14px;border-radius:99px;font-size:11.5px;font-weight:600;text-decoration:none;background:var(--cta-bg);color:var(--cta-ink)}
+.ad-cta svg{width:13px;height:13px;transition:transform .25s var(--ease-out)}
+.ad-cta:hover svg{transform:translateX(3px)}
+.ad-cta::after{content:'';position:absolute;inset:0;background:linear-gradient(100deg,transparent 30%,#ffffff70 50%,transparent 70%);transform:translateX(-120%);animation:shine 3.6s 1.4s ease-in-out infinite}
+/* 44px hit area around a 36px pill */
+.ad-cta::before{content:'';position:absolute;inset:-4px -2px}
+
+/* decorative layers */
+.blob{position:absolute;border-radius:50%;z-index:0;pointer-events:none;filter:blur(.2px)}
+.blob.b1{width:210px;height:210px;right:-58px;top:-62px;background:var(--blob1);animation:drift 11s ease-in-out infinite alternate}
+.blob.b2{width:120px;height:120px;right:96px;bottom:-70px;background:var(--blob2);animation:drift 9s ease-in-out infinite alternate-reverse}
+.dots-pattern{position:absolute;right:14px;bottom:44px;width:62px;height:40px;z-index:0;opacity:.35;
+  background-image:radial-gradient(var(--dot) 1.2px,transparent 1.3px);background-size:8px 8px}
+.ad-art{position:absolute;z-index:1;right:6px;top:16px;width:136px;height:140px;display:flex;align-items:center;justify-content:center}
+.ad-art .float{animation:float 4.2s ease-in-out infinite;display:flex}
+.ad-art svg{width:124px;height:124px;overflow:visible}
+
+/* enter choreography: only the active slide plays it */
+.ad-slide .ad-kicker,.ad-slide .ad-title,.ad-slide .ad-sub,.ad-slide .ad-cta{opacity:0;transform:translateY(12px)}
+.ad-slide .ad-art{opacity:0;transform:translateX(24px) scale(.86) rotate(-6deg)}
+.ad-slide.is-active .ad-kicker,.ad-slide.is-active .ad-title,.ad-slide.is-active .ad-sub,.ad-slide.is-active .ad-cta{
+  opacity:1;transform:none;transition:opacity .5s var(--ease-out),transform .6s var(--ease-out)}
+.ad-slide.is-active .ad-kicker{transition-delay:.18s}
+.ad-slide.is-active .ad-title{transition-delay:.26s}
+.ad-slide.is-active .ad-sub{transition-delay:.34s}
+.ad-slide.is-active .ad-cta{transition-delay:.42s}
+.ad-slide.is-active .ad-art{opacity:1;transform:none;transition:opacity .6s .2s var(--ease-out),transform .9s .2s var(--ease-spring)}
+
+/* themes */
+.t-sun{--ink:#3A2A05;--sub:#5E4712;--chip-bg:#ffffffb8;--chip-ink:#6F4A00;--cta-bg:#3A2A05;--cta-ink:#FFF4CF;--blob1:radial-gradient(circle at 35% 35%,#FFE380,#FFC400 70%);--blob2:#FFD54A88;--dot:#8A6200;
+  background:linear-gradient(135deg,#FFF6D6 0%,#FFE9A3 55%,#FFDB6E 100%)}
+.t-night{--ink:#fff;--sub:#C9D8F5;--chip-bg:#ffffff1f;--chip-ink:#FFD84D;--cta-bg:var(--yellow);--cta-ink:#2B1F00;--blob1:radial-gradient(circle at 40% 40%,#2C5FC0,#123A86 70%);--blob2:#1E4FA84d;--dot:#9DB8EA;
+  background:radial-gradient(120% 140% at 0% 0%,#163E8C 0%,#0A1F44 60%,#071733 100%)}
+.t-sky{--ink:#fff;--sub:#DCE8FF;--chip-bg:#ffffff26;--chip-ink:#fff;--cta-bg:#fff;--cta-ink:var(--blue);--blob1:radial-gradient(circle at 40% 40%,#6E9BEA,#3567C8 70%);--blob2:#ffffff1c;--dot:#ffffff;
+  background:linear-gradient(140deg,#0B3D91 0%,#2458B8 60%,#3B74D6 100%)}
+.t-coral{--ink:#4A1A04;--sub:#6E3415;--chip-bg:#ffffffb0;--chip-ink:#9A3D0E;--cta-bg:#4A1A04;--cta-ink:#FFE9DA;--blob1:radial-gradient(circle at 40% 40%,#FFC9A3,#FF9A5C 75%);--blob2:#FFB98066;--dot:#A2461A;
+  background:linear-gradient(135deg,#FFF0E5 0%,#FFD9BF 60%,#FFC29C 100%)}
+
+/* chrome over the slider */
+.ad-ui{position:absolute;left:18px;right:12px;bottom:10px;z-index:5;display:flex;align-items:center;gap:10px;pointer-events:none}
+.ad-progress{flex:1;display:flex;gap:5px;pointer-events:auto}
+.seg{flex:1;height:44px;display:flex;align-items:center;padding:0;margin:-20px 0}
+.seg span{display:block;width:100%;height:3px;border-radius:99px;background:var(--seg-bg,#0A1F4426);overflow:hidden;position:relative;transition:height .25s}
+.seg span b{position:absolute;inset:0;transform-origin:left;transform:scaleX(0);background:var(--seg-fg,#0A1F44);border-radius:inherit}
+.seg.done span b{transform:scaleX(1)}
+.seg.active span b{animation:fill var(--slide-ms) linear forwards}
+.ad.paused .seg.active span b{animation-play-state:paused}
+.ad-count{font-size:10px;font-weight:600;color:var(--seg-fg,#0A1F44);opacity:.75;white-space:nowrap;text-align:right}
+.ad-pause{pointer-events:auto;width:44px;height:44px;margin:-12px -10px -12px -6px;display:flex;align-items:center;justify-content:center;color:var(--seg-fg,#0A1F44)}
+.ad-pause span{width:24px;height:24px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:var(--seg-bg,#0A1F441f)}
+.ad-pause svg{width:11px;height:11px}
+.ad[data-tone="dark"]{--seg-bg:#ffffff3a;--seg-fg:#fff}
+.ad-badge{position:absolute;top:12px;right:12px;z-index:5;font-size:9px;font-weight:600;letter-spacing:.4px;padding:3px 7px;border-radius:6px;background:#0A1F4414;color:var(--seg-fg,#0A1F44);opacity:.75}
+.ad[data-tone="dark"] .ad-badge{background:#ffffff22}
+
+/* ====================================================== Koperasi kamu (moved up, existing style + motion) */
+.coop-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));padding:14px 0;border:1px solid var(--line);border-radius:16px}
+.coop-item{display:flex;flex-direction:column;align-items:center;gap:7px;padding:0 3px;text-decoration:none;color:var(--navy);text-align:center;min-height:72px}
+.coop-item+.coop-item{border-left:1px solid var(--line)}
+.coop-item .ic{width:38px;height:38px;border-radius:12px;background:var(--blue-soft);color:var(--blue);display:flex;align-items:center;justify-content:center;transition:transform .25s var(--ease-spring)}
+.coop-item:hover .ic{transform:translateY(-2px)}
+.coop-item svg{width:21px;height:21px}
+.coop-item strong{font-size:12px;font-weight:600}
+.coop-item small{font-size:10px;color:var(--muted)}
+
+/* ====================================================== services (existing) */
+.services{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:18px 6px}
+.service{display:flex;flex-direction:column;align-items:center;gap:9px;min-height:82px;font-size:12px;font-weight:600;line-height:1.3;text-decoration:none;color:var(--navy);text-align:center}
+.service-art{display:flex;align-items:center;justify-content:center;width:56px;height:56px;border-radius:19px;background:var(--blue-soft);color:var(--blue);transition:transform .25s var(--ease-spring)}
+.service:hover .service-art{transform:translateY(-3px)}
+.service-art svg{width:44px;height:44px;filter:drop-shadow(0 2px 0 #0B3D9112)}
+.service.orange .service-art{background:#FFF1DD;color:#BA5915}
+.service.more .service-art{background:var(--surface-slate);color:#576174}
+.service.more svg{width:29px;height:29px}
+
+/* ====================================================== Limit kredit card (relocated + new content) */
+.balance{background:var(--blue);color:#fff;border-radius:var(--radius-xl);padding:18px 18px 0;margin-top:26px;position:relative;overflow:hidden;isolation:isolate}
+.balance::before{content:'';position:absolute;z-index:-1;width:240px;height:240px;right:-90px;top:-120px;border-radius:50%;background:radial-gradient(circle,#2A5FB9 0%,transparent 70%)}
+.balance-top{display:flex;align-items:flex-start;justify-content:space-between;gap:8px}
+.balance-label{font-size:12px;color:var(--blue-tint);display:flex;align-items:center;gap:4px}
+.eye{width:30px;height:30px;display:inline-flex;align-items:center;justify-content:center;color:var(--blue-tint);margin:-7px 0}
+.eye svg{width:17px;height:17px}
+.amount{font-family:var(--font-display);font-size:32px;font-weight:800;letter-spacing:-.8px;line-height:1.15;margin-top:6px}
+.limit-meter{margin-top:10px;max-width:228px}
+.limit-meter .bar{height:5px;border-radius:99px;background:#ffffff26;overflow:hidden}
+.limit-meter .bar b{display:block;height:100%;width:0;border-radius:inherit;background:linear-gradient(90deg,#FFD84D,var(--yellow));transition:width 1.4s .3s var(--ease-out)}
+.limit-meter small{display:block;font-size:10.5px;color:var(--blue-tint);margin-top:6px}
+.limit-meter small strong{color:#fff;font-weight:600}
+.qr{min-height:48px;min-width:48px;border:1px solid var(--blue-border);border-radius:13px;background:var(--blue-700);color:#fff;display:flex;align-items:center;justify-content:center}
+.balance-breakdown{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:17px 0 14px}
+.balance-breakdown div+div{border-left:1px solid var(--blue-line);padding-left:12px}
+.balance-breakdown small{display:flex;align-items:center;gap:5px;color:var(--blue-tint);font-size:11px;white-space:nowrap}
+.balance-breakdown small::before{content:'';width:5px;height:5px;background:var(--yellow);border-radius:50%;flex:none}
+.balance-breakdown div:nth-child(2) small::before{background:#A8C9FF}
+.balance-breakdown div:nth-child(3) small::before{background:#fff}
+.balance-breakdown strong{font-size:13px;display:block;margin-top:4px;font-weight:600}
+.balance-breakdown em{display:block;font-style:normal;font-size:9.5px;color:#A9C1EA;margin-top:2px}
+.balance-footer{border-top:1px solid var(--blue-600);display:flex;align-items:center;justify-content:space-between;gap:8px;color:var(--blue-tint);font-size:10px;min-height:43px}
+.balance-footer a{color:#fff;min-height:44px;display:flex;align-items:center;gap:3px;font-size:11px;font-weight:600;text-decoration:none}
+.balance-footer svg{width:14px;height:14px}
+
+/* rest of page (existing, shown dimmed as "unchanged") */
+.reminders{display:grid;gap:10px}
+.reminder{border:1px solid var(--line);border-radius:14px;padding:13px 14px;text-decoration:none;display:block}
+.reminder-title{font-size:13px;font-weight:600}
+.reminder-bottom{display:flex;justify-content:space-between;align-items:center;margin-top:7px}
+.reminder-bottom small{font-size:11px;color:var(--muted)}
+.badge{font-size:10px;font-weight:600;padding:3px 8px;border-radius:99px;background:#FFF0CC;color:#7A4300}
+.footnote{font-size:10.5px;color:var(--muted);line-height:1.6;margin-top:18px}
+
+.bottom-nav{position:fixed;bottom:0;left:50%;transform:translateX(-50%);width:min(100%,390px);z-index:30;display:flex;border-top:1px solid var(--line);padding:7px 8px 10px;background:var(--surface)}
+.nav-item{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;min-height:52px;font-size:10px;color:var(--muted);position:relative;text-decoration:none}
+.nav-item svg{width:22px;height:22px}
+.nav-item[data-active]{color:var(--blue);font-weight:600}
+.nav-item[data-active]::before{content:'';width:32px;height:3px;background:var(--blue);border-radius:0 0 3px 3px;position:absolute;top:-8px}
+
+/* page-load stagger */
+.reveal{opacity:0;transform:translateY(14px);animation:rise .6s var(--ease-out) forwards}
+.reveal:nth-of-type(1){animation-delay:.05s}
+
+@keyframes fill{to{transform:scaleX(1)}}
+@keyframes float{0%,100%{transform:translateY(0) rotate(0)}50%{transform:translateY(-7px) rotate(1.5deg)}}
+@keyframes drift{from{transform:translate(0,0) scale(1)}to{transform:translate(-14px,10px) scale(1.06)}}
+@keyframes shine{0%,60%{transform:translateX(-120%)}85%,100%{transform:translateX(120%)}}
+@keyframes blink{0%,100%{opacity:1}50%{opacity:.35}}
+@keyframes rise{to{opacity:1;transform:none}}
+@keyframes pulse-ring{0%{transform:scale(.7);opacity:.7}100%{transform:scale(1.5);opacity:0}}
+@keyframes spin-slow{to{transform:rotate(360deg)}}
+.ring{transform-origin:62px 62px;animation:pulse-ring 2.4s ease-out infinite}
+.ring.r2{animation-delay:1.2s}
+.spin{transform-origin:center;transform-box:fill-box;animation:spin-slow 14s linear infinite}
+
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation:none!important;transition:none!important}
+  .ad-slide .ad-kicker,.ad-slide .ad-title,.ad-slide .ad-sub,.ad-slide .ad-cta,.ad-slide .ad-art,.reveal{opacity:1;transform:none}
+}
+/* screenshot mode: freeze decorative loops so captures are crisp */
+.capture *, .capture *::before, .capture *::after{animation-play-state:paused!important}
+</style>
+</head>
+<body>
+<div class="phone" id="phone">
+  <div class="app-header">
+    <header class="topbar">
+      <div class="identity">
+        <div class="brand"><img src="../../../apps/mobile_kkisi/public/images/logo-landscape.png" alt="S-MART KKISI Tambun 2"></div>
+        <div class="greeting">Halo,<strong>Nurbaety</strong></div>
+      </div>
+      <h1 class="sr-only">Beranda</h1>
+      <button class="icon-btn" aria-label="Notifikasi, 2 informasi">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9a6 6 0 0 1 12 0c0 6 2 7 2 7H4s2-1 2-7M10 20a2 2 0 0 0 4 0"/></svg>
+        <span class="notification-dot"></span>
+      </button>
+    </header>
+  </div>
+
+  <main class="content">
+    <!-- 1. AD SLIDER (replaces the balance card at the top) -->
+    <section class="ad reveal" id="ad" aria-roledescription="carousel" aria-label="Promo dan info koperasi" data-tone="light">
+      <div class="ad-viewport" id="adViewport">
+        <div class="ad-track" id="adTrack" aria-live="off">
+
+          <article class="ad-slide t-sun" role="group" aria-roledescription="slide" aria-label="1 dari 4: Belanja hemat akhir bulan" data-tone="light">
+            <span class="blob b1"></span><span class="blob b2"></span><span class="dots-pattern"></span>
+            <div class="ad-copy">
+              <span class="ad-kicker"><i></i>Promo S-MART</span>
+              <h3 class="ad-title">Belanja hemat<br>akhir bulan</h3>
+              <p class="ad-sub">Diskon s.d. 20% sembako pilihan.</p>
+              <a class="ad-cta" href="#">Lihat promo <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14m-6-6 6 6-6 6"/></svg></a>
+            </div>
+            <div class="ad-art" aria-hidden="true"><div class="float">
+              <svg viewBox="0 0 124 124" fill="none">
+                <circle cx="62" cy="66" r="50" fill="#FFF6D6" opacity=".7"/>
+                <path d="M26 50h72l6 56H20Z" fill="#0B3D91"/>
+                <path d="M44 52V39a18 18 0 0 1 36 0v13" stroke="#0B3D91" stroke-width="7" stroke-linecap="round"/>
+                <path d="M44 52v6m36-6v6" stroke="#fff" stroke-width="5" stroke-linecap="round"/>
+                <path d="m45 80 11 11 22-24" stroke="#fff" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+                <g transform="rotate(14 100 30)"><rect x="80" y="14" width="42" height="26" rx="7" fill="#C24B25"/><circle cx="87" cy="27" r="3" fill="#FFE9A3"/><text x="104" y="32" text-anchor="middle" font-family="Archivo" font-weight="800" font-size="13" fill="#fff">-20%</text></g>
+                <circle class="spin" cx="16" cy="40" r="9" fill="#FFC400" stroke="#B88A00" stroke-width="2"/>
+              </svg>
+            </div></div>
+            <a class="hit" href="#" tabindex="-1" aria-hidden="true"></a>
+          </article>
+
+          <article class="ad-slide t-night" role="group" aria-roledescription="slide" aria-label="2 dari 4: Cashback token listrik" data-tone="dark">
+            <span class="blob b1"></span><span class="blob b2"></span><span class="dots-pattern"></span>
+            <div class="ad-copy">
+              <span class="ad-kicker"><i></i>PPOB · Token PLN</span>
+              <h3 class="ad-title">Cashback token<br>Rp2.000</h3>
+              <p class="ad-sub">Min. Rp100rb, s.d. 30 Nov 2026.</p>
+              <a class="ad-cta" href="#">Beli token <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14m-6-6 6 6-6 6"/></svg></a>
+            </div>
+            <div class="ad-art" aria-hidden="true"><div class="float">
+              <svg viewBox="0 0 124 124" fill="none">
+                <circle class="ring" cx="62" cy="62" r="40" stroke="#FFC400" stroke-width="2"/>
+                <circle class="ring r2" cx="62" cy="62" r="40" stroke="#FFC400" stroke-width="2"/>
+                <circle cx="62" cy="62" r="40" fill="url(#g-bolt)"/>
+                <path d="m68 30-24 36h17l-4 28 26-38H65l3-26Z" fill="#FFC400" stroke="#FFE58A" stroke-width="2" stroke-linejoin="round"/>
+                <defs><radialGradient id="g-bolt" cx=".4" cy=".35" r=".7"><stop offset="0" stop-color="#2E63C6"/><stop offset="1" stop-color="#123A86"/></radialGradient></defs>
+                <circle cx="104" cy="28" r="4" fill="#FFC400"/><circle cx="18" cy="90" r="3" fill="#9DB8EA"/><circle cx="110" cy="94" r="2.5" fill="#fff"/>
+              </svg>
+            </div></div>
+            <a class="hit" href="#" tabindex="-1" aria-hidden="true"></a>
+          </article>
+
+          <article class="ad-slide t-sky" role="group" aria-roledescription="slide" aria-label="3 dari 4: Rapat Anggota Tahunan" data-tone="dark">
+            <span class="blob b1"></span><span class="blob b2"></span><span class="dots-pattern"></span>
+            <div class="ad-copy">
+              <span class="ad-kicker"><i></i>Info koperasi</span>
+              <h3 class="ad-title">RAT 2026,<br>14 Desember</h3>
+              <p class="ad-sub">Hadir dan cek pembagian SHU kamu.</p>
+              <a class="ad-cta" href="#">Detail acara <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14m-6-6 6 6-6 6"/></svg></a>
+            </div>
+            <div class="ad-art" aria-hidden="true"><div class="float">
+              <svg viewBox="0 0 124 124" fill="none">
+                <rect x="22" y="24" width="80" height="82" rx="16" fill="#fff"/>
+                <path d="M22 40a16 16 0 0 1 16-16h48a16 16 0 0 1 16 16v6H22Z" fill="#FFC400"/>
+                <path d="M42 16v16M82 16v16" stroke="#0A1F44" stroke-width="6" stroke-linecap="round"/>
+                <text x="62" y="84" text-anchor="middle" font-family="Archivo" font-weight="800" font-size="30" fill="#0B3D91">14</text>
+                <text x="62" y="98" text-anchor="middle" font-family="IBM Plex Sans" font-weight="600" font-size="10" letter-spacing="1.5" fill="#526078">DES</text>
+                <g transform="translate(104 104)"><circle r="14" stroke="#fff" stroke-width="3" fill="#0A1F44"/><path d="M-6 0a6 6 0 1 0 6-6v6Z" fill="#FFC400"/><path d="M1-8a7 7 0 0 1 7 7H1Z" fill="#A8C9FF"/></g>
+              </svg>
+            </div></div>
+            <a class="hit" href="#" tabindex="-1" aria-hidden="true"></a>
+          </article>
+
+          <article class="ad-slide t-coral" role="group" aria-roledescription="slide" aria-label="4 dari 4: Kredit toko" data-tone="light">
+            <span class="blob b1"></span><span class="blob b2"></span><span class="dots-pattern"></span>
+            <div class="ad-copy">
+              <span class="ad-kicker"><i></i>Kredit toko</span>
+              <h3 class="ad-title">Belanja dulu,<br>bayar lewat gaji</h3>
+              <p class="ad-sub">Pakai limit kredit di kasir S-MART.</p>
+              <a class="ad-cta" href="#">Cara pakai <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14m-6-6 6 6-6 6"/></svg></a>
+            </div>
+            <div class="ad-art" aria-hidden="true"><div class="float">
+              <svg viewBox="0 0 124 124" fill="none">
+                <path d="M34 18h52v86l-8-5-9 5-9-5-9 5-9-5-8 5Z" fill="#fff"/>
+                <path d="M44 36h32M44 48h24M44 60h28" stroke="#E7B190" stroke-width="5" stroke-linecap="round"/>
+                <g transform="rotate(-12 70 78)"><rect x="36" y="62" width="70" height="44" rx="10" fill="#0B3D91"/><rect x="36" y="72" width="70" height="8" fill="#0A1F44"/><rect x="46" y="88" width="20" height="8" rx="3" fill="#FFC400"/><circle cx="92" cy="92" r="5" fill="#A8C9FF"/></g>
+              </svg>
+            </div></div>
+            <a class="hit" href="#" tabindex="-1" aria-hidden="true"></a>
+          </article>
+        </div>
+
+        <div class="ad-ui">
+          <div class="ad-progress" id="adProgress" role="group" aria-label="Pilih iklan"></div>
+          <span class="ad-count" aria-hidden="true">Iklan · <span id="adCount">1/4</span></span>
+          <button class="ad-pause" id="adPause" type="button" aria-label="Jeda putar otomatis"><span>
+            <svg id="icoPause" viewBox="0 0 12 12" fill="currentColor"><rect x="2" y="1.5" width="2.6" height="9" rx="1"/><rect x="7.4" y="1.5" width="2.6" height="9" rx="1"/></svg>
+            <svg id="icoPlay" viewBox="0 0 12 12" fill="currentColor" hidden><path d="M3 1.6v8.8a.6.6 0 0 0 .9.5l7-4.4a.6.6 0 0 0 0-1L3.9 1.1a.6.6 0 0 0-.9.5Z"/></svg>
+          </span></button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. Koperasi kamu (moved up) -->
+    <section aria-labelledby="coop-title" class="reveal" style="animation-delay:.12s">
+      <div class="section-heading"><h2 id="coop-title">Koperasi kamu</h2></div>
+      <div class="coop-grid">
+        <a class="coop-item" href="#"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16v13H4zM4 7l3-4h10M15 13h5"/></svg></span><strong>Simpanan</strong><small>Rp149,6 jt</small></a>
+        <a class="coop-item" href="#"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17 17 7M7 7h10v10"/></svg></span><strong>Pinjaman</strong><small>8 bln lagi</small></a>
+        <a class="coop-item" href="#"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4h12v17l-3-2-3 2-3-2-3 2ZM9 9h6M9 13h6"/></svg></span><strong>Potongan</strong><small>Nov: Rp1,2 jt</small></a>
+        <a class="coop-item" href="#"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v9h9M21 15a9 9 0 1 1-12-12"/></svg></span><strong>SHU</strong><small>Tahun 2026</small></a>
+      </div>
+    </section>
+
+    <!-- Isi ulang dan bayar (unchanged) -->
+    <section aria-labelledby="services-title" class="reveal" style="animation-delay:.18s">
+      <div class="section-heading"><div><h2 id="services-title">Isi ulang dan bayar</h2><p>Kebutuhan harian, tinggal pilih.</p></div></div>
+      <div class="services">
+        <a class="service" href="#"><span class="service-art"><svg viewBox="0 0 48 48" fill="none"><rect x="8" y="5" width="32" height="38" rx="8" fill="currentColor"/><rect x="13" y="10" width="22" height="12" rx="3" fill="white" opacity=".92"/><path d="m25 24-8 10h7l-2 8 10-12h-8l1-6Z" fill="#FFC400"/><path d="M17 15h6m4 0h4" stroke="currentColor" stroke-width="2"/></svg></span><span>Token</span></a>
+        <a class="service orange" href="#"><span class="service-art"><svg viewBox="0 0 48 48" fill="none"><rect x="12" y="3" width="25" height="42" rx="7" fill="currentColor"/><rect x="16" y="10" width="17" height="23" rx="2" fill="white" opacity=".93"/><path d="M21 7h7M23 39h3" stroke="white" stroke-width="2" stroke-linecap="round"/><circle cx="31" cy="28" r="10" fill="#FFC400"/><path d="M31 23v10m-5-5h10" stroke="#573C00" stroke-width="2.5" stroke-linecap="round"/></svg></span><span>Pulsa</span></a>
+        <a class="service" href="#"><span class="service-art"><svg viewBox="0 0 48 48" fill="none"><rect x="11" y="8" width="26" height="35" rx="7" fill="currentColor"/><path d="M18 17a10 10 0 0 1 12 0m-9 5a5 5 0 0 1 6 0" stroke="white" stroke-width="2.5" fill="none" stroke-linecap="round"/><circle cx="24" cy="27" r="2" fill="white"/><path d="M18 35h12" stroke="white" stroke-width="2.5" stroke-linecap="round"/><path d="m33 5 5 5-5 5" stroke="#FFC400" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span>Paket Data</span></a>
+        <a class="service orange" href="#"><span class="service-art"><svg viewBox="0 0 48 48" fill="none"><path d="M10 4h28v41l-5-3-5 3-5-3-5 3-8-3Z" fill="currentColor"/><path d="M17 13h14M17 19h10M17 25h7" stroke="white" stroke-width="2.5" stroke-linecap="round"/><circle cx="33" cy="33" r="10" fill="#FFC400"/><path d="m28 33 3 3 6-7" stroke="#573C00" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span>Pascabayar</span></a>
+        <a class="service" href="#"><span class="service-art"><svg viewBox="0 0 48 48" fill="none"><path d="M8 18h32l3 25H5Z" fill="currentColor"/><path d="M17 20V13a7 7 0 0 1 14 0v7" stroke="currentColor" stroke-width="4" fill="none" stroke-linecap="round"/><path d="M17 20v3m14-3v3" stroke="white" stroke-width="3" stroke-linecap="round"/><path d="m18 32 4 4 8-9" stroke="white" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span>Belanja</span></a>
+        <a class="service" href="#"><span class="service-art"><svg viewBox="0 0 48 48" fill="none"><path d="M24 3S9 20 9 29a15 15 0 0 0 30 0C39 20 24 3 24 3Z" fill="currentColor"/><path d="M16 29a8 8 0 0 0 8 8" stroke="white" stroke-width="3" fill="none" stroke-linecap="round"/><path d="m27 12 5 8" stroke="white" stroke-width="3" opacity=".7" stroke-linecap="round"/></svg></span><span>Air PDAM</span></a>
+        <a class="service" href="#"><span class="service-art"><svg viewBox="0 0 48 48" fill="none"><rect x="5" y="28" width="38" height="15" rx="5" fill="currentColor"/><path d="M12 28V17m24 11V17" stroke="currentColor" stroke-width="3" stroke-linecap="round"/><path d="M16 11a13 13 0 0 1 16 0m-12 5a6 6 0 0 1 8 0" stroke="currentColor" stroke-width="2.5" fill="none" stroke-linecap="round"/><circle cx="24" cy="21" r="2" fill="currentColor"/><circle cx="13" cy="35" r="2" fill="#FFC400"/><path d="M22 35h13" stroke="white" stroke-width="2.5" stroke-linecap="round"/></svg></span><span>Internet</span></a>
+        <a class="service more" href="#"><span class="service-art"><svg viewBox="0 0 48 48" fill="none"><rect x="8" y="8" width="13" height="13" rx="5" fill="currentColor"/><rect x="27" y="8" width="13" height="13" rx="5" fill="currentColor"/><rect x="8" y="27" width="13" height="13" rx="5" fill="currentColor"/><rect x="27" y="27" width="13" height="13" rx="5" fill="currentColor"/></svg></span><span>Lainnya</span></a>
+      </div>
+    </section>
+
+    <!-- 3 + 4. Limit card (moved below services, new content) -->
+    <section class="balance reveal" style="animation-delay:.24s" aria-label="Ringkasan limit dan SHU">
+      <div class="balance-top">
+        <div>
+          <div class="balance-label">Limit Kredit Toko
+            <button class="eye" aria-label="Sembunyikan nominal"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12ZM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6"/></svg></button>
+          </div>
+          <div class="amount" data-count="3250000">Rp3.250.000</div>
+          <div class="limit-meter">
+            <div class="bar" role="img" aria-label="Sisa 65 persen dari plafon"><b id="limitBar"></b></div>
+            <small>Sisa dari plafon <strong>Rp5.000.000</strong></small>
+          </div>
+        </div>
+        <a class="qr" href="#" aria-label="Lihat QR ID anggota"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3h7v7H3ZM14 3h7v7h-7ZM3 14h7v7H3ZM14 14h3v3h-3ZM20 14h1v3M14 20h3M20 20h1v1"/></svg></a>
+      </div>
+      <div class="balance-breakdown">
+        <div><small>Potongan Wajib</small><strong data-count="100000">Rp100.000</strong><em>Nov 2026</em></div>
+        <div><small>Limit PPOB</small><strong data-count="750000">Rp750.000</strong><em>Sisa saat ini</em></div>
+        <div><small>SHU</small><strong>Rp1,84 juta</strong><em>Akumulasi 2026</em></div>
+      </div>
+      <div class="balance-footer">
+        <span>NIK 09037</span>
+        <a href="#">Lihat rincian <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m9 5 7 7-7 7"/></svg></a>
+      </div>
+    </section>
+
+    <!-- Remaining sections stay as they are today -->
+    <section aria-labelledby="attention-title" class="reveal" style="animation-delay:.3s">
+      <div class="section-heading"><h2 id="attention-title">Perlu diperhatikan</h2></div>
+      <div class="reminders">
+        <a class="reminder" href="#"><div class="reminder-title">Angsuran ke-4 Pinjaman Reguler</div><div class="reminder-bottom"><small>Rp1.150.000 · Nov 2026</small><span class="badge">Menunggu</span></div></a>
+      </div>
+    </section>
+    <p class="footnote">Limit dan SHU dihitung dari catatan koperasi saat ini. Nilai resmi tetap mengacu pada catatan koperasi.</p>
+  </main>
+
+  <nav class="bottom-nav" aria-label="Navigasi utama">
+    <a class="nav-item" data-active href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10 12 3l9 7v11h-6v-7H9v7H3Z"/></svg>Beranda</a>
+    <a class="nav-item" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21S3 15 3 9a5 5 0 0 1 9-3 5 5 0 0 1 9 3c0 6-9 12-9 12Z"/></svg>Favorit</a>
+    <a class="nav-item" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2ZM9 8h6M9 12h6"/></svg>Transaksi</a>
+    <a class="nav-item" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h16a2 2 0 0 1 2 2v11H3ZM3 7l3-4h12M16 13h5"/></svg>Saldo</a>
+    <a class="nav-item" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg>Lainnya</a>
+  </nav>
+</div>
+
+<script>
+(() => {
+  const ad = document.getElementById('ad');
+  const track = document.getElementById('adTrack');
+  const slides = [...track.children];
+  const progress = document.getElementById('adProgress');
+  const count = document.getElementById('adCount');
+  const pauseBtn = document.getElementById('adPause');
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let index = 0, userPaused = reduced, holdPaused = false;
+
+  const segs = slides.map((s, i) => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'seg';
+    b.setAttribute('aria-label', `Tampilkan iklan ${i + 1}`);
+    b.innerHTML = '<span><b></b></span>';
+    b.addEventListener('click', () => go(i));
+    progress.appendChild(b);
+    return b;
+  });
+  segs.forEach((s) => s.querySelector('b').addEventListener('animationend', () => go(index + 1)));
+
+  function render() {
+    track.style.transform = `translateX(${-index * 100}%)`;
+    slides.forEach((s, i) => {
+      s.classList.toggle('is-active', i === index);
+      s.setAttribute('aria-hidden', i === index ? 'false' : 'true');
+      s.querySelectorAll('a.ad-cta').forEach((a) => a.tabIndex = i === index ? 0 : -1);
+    });
+    segs.forEach((s, i) => {
+      s.classList.toggle('done', i < index);
+      s.classList.remove('active');
+      s.setAttribute('aria-current', i === index ? 'true' : 'false');
+    });
+    void segs[index].offsetWidth;            // restart the fill animation
+    segs[index].classList.add('active');
+    ad.dataset.tone = slides[index].dataset.tone;
+    count.textContent = `${index + 1}/${slides.length}`;
+    syncPause();
+  }
+  function go(i) { index = (i + slides.length) % slides.length; render(); }
+  function syncPause() {
+    const paused = userPaused || holdPaused;
+    ad.classList.toggle('paused', paused);
+    pauseBtn.setAttribute('aria-label', userPaused ? 'Putar otomatis' : 'Jeda putar otomatis');
+    document.getElementById('icoPause').hidden = userPaused;
+    document.getElementById('icoPlay').hidden = !userPaused;
+  }
+  pauseBtn.addEventListener('click', () => { userPaused = !userPaused; syncPause(); });
+
+  // Pause while the person is reading / touching / focused inside, and when off screen.
+  const vp = document.getElementById('adViewport');
+  vp.addEventListener('pointerenter', () => { holdPaused = true; syncPause(); });
+  vp.addEventListener('pointerleave', () => { holdPaused = false; syncPause(); });
+  vp.addEventListener('focusin', () => { holdPaused = true; syncPause(); });
+  vp.addEventListener('focusout', () => { holdPaused = false; syncPause(); });
+  new IntersectionObserver(([e]) => { if (!e.isIntersecting) { holdPaused = true; syncPause(); } }).observe(vp);
+  document.addEventListener('visibilitychange', () => { holdPaused = document.hidden; syncPause(); });
+
+  // Swipe with rubber-band edges
+  let startX = 0, dx = 0, dragging = false;
+  vp.addEventListener('pointerdown', (e) => { if (e.target.closest('.ad-ui')) return; dragging = true; startX = e.clientX; dx = 0; track.classList.add('dragging'); holdPaused = true; syncPause(); });
+  addEventListener('pointermove', (e) => {
+    if (!dragging) return;
+    dx = e.clientX - startX;
+    const edge = (index === 0 && dx > 0) || (index === slides.length - 1 && dx < 0);
+    const off = edge ? dx * 0.35 : dx;
+    track.style.transform = `translateX(calc(${-index * 100}% + ${off}px))`;
+  });
+  addEventListener('pointerup', () => {
+    if (!dragging) return;
+    dragging = false; track.classList.remove('dragging'); holdPaused = false;
+    if (Math.abs(dx) > 50) go(index + (dx < 0 ? 1 : -1)); else render();
+  });
+  vp.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowRight') { e.preventDefault(); go(index + 1); }
+    if (e.key === 'ArrowLeft') { e.preventDefault(); go(index - 1); }
+  });
+
+  render();
+  window.__adGo = (i) => { userPaused = true; go(i); };
+
+  // Limit card: meter fill + count-up
+  requestAnimationFrame(() => setTimeout(() => { document.getElementById('limitBar').style.width = '65%'; }, 50));
+  if (!reduced) document.querySelectorAll('[data-count]').forEach((el) => {
+    const end = +el.dataset.count, t0 = performance.now(), dur = 1200;
+    const fmt = (n) => 'Rp' + Math.round(n).toLocaleString('id-ID');
+    const tick = (t) => { const p = Math.min(1, (t - t0) / dur); el.textContent = fmt(end * (1 - Math.pow(1 - p, 3))); if (p < 1) requestAnimationFrame(tick); };
+    requestAnimationFrame(tick);
+  });
+})();
+</script>
+</body>
+</html>

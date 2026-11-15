@@ -57,6 +57,16 @@
 .balance-breakdown div:nth-child(2) small::before { background: #A8C9FF; }
 .balance-breakdown div:nth-child(3) small::before { background: #fff; }
 .balance-breakdown strong { font-size: 13px; display: block; margin-top: 4px; font-weight: 600; overflow-wrap: anywhere; }
+/* Beranda limit card: remaining store credit, a meter against the limit, and a caption under each breakdown figure. */
+.limit-card { position: relative; overflow: hidden; isolation: isolate; margin-top: 26px; }
+.limit-card::before { content: ''; position: absolute; z-index: -1; width: 240px; height: 240px; right: -90px; top: -120px; border-radius: 50%; background: radial-gradient(circle, #2A5FB9 0%, transparent 70%); }
+.limit-meter { margin-top: 10px; max-width: 228px; }
+.limit-meter .bar { height: 5px; border-radius: 99px; background: #FFFFFF26; overflow: hidden; }
+.limit-meter .bar b { display: block; height: 100%; width: var(--limit-left, 0%); border-radius: inherit; background: linear-gradient(90deg, #FFD84D, var(--yellow)); transform-origin: left; animation: limit-fill 1.4s .3s cubic-bezier(.22, 1, .36, 1) both; }
+.limit-meter small { display: block; font-size: 10.5px; color: var(--blue-tint); margin-top: 6px; }
+.limit-meter small strong { color: #fff; font-weight: 600; }
+.balance-breakdown em { display: block; font-style: normal; font-size: 10px; color: #A9C1EA; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@keyframes limit-fill { from { transform: scaleX(0); } }
 .balance-footer, .loan-footer { border-top: 1px solid var(--blue-600); display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--blue-tint); font-size: 10px; min-height: 43px; }
 .balance-footer a, .balance-footer button { background: transparent; color: #fff; min-height: 44px; display: flex; align-items: center; gap: 3px; font-size: 11px; font-weight: 600; text-decoration: none; }
 .balance-footer svg { width: 14px; height: 14px; }

@@ -101,7 +101,9 @@ try {
     await page.getByText('Rp4.500.000').waitFor();
     await page.getByText('Angsuran ke-11 Pinjaman Regular').waitFor();
     if (SHOOT) await page.screenshot({ path: `${shots}e2e-beranda.png`, fullPage: true });
-    await page.getByRole('link', { name: 'Lihat rincian' }).click();
+    await page.getByText('Rp1 juta').first().waitFor();      // Limit PPOB: limit_ppob, no delivered wallet PPOB this month
+    await page.getByText('Rp475.000').first().waitFor();     // SHU 2025 pendapatan
+    await page.locator('main a[href="/simpanan"]').first().click();
     await page.waitForURL('**/simpanan');
     await page.getByRole('link', { name: 'Penarikan' }).click();
     await page.waitForURL('**/simpanan?tab=penarikan');

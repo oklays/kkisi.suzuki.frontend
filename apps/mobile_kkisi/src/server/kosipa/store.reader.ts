@@ -12,6 +12,14 @@ export async function readCreditUsage(db: Db, nik: string, monthStart: string, m
   return { spent: spent?.amount ?? '0.00', returned: ret?.amount ?? '0.00' };
 }
 
+/** PPOB paid from the member's PPOB limit this business month: legacy hak_kewajiban_m (payroll) and docs/legacy-reference/06
+ *  "For PPOB Credit" — smartkkisi `orders` with ppob = 1, pay_by_wallet, delivered. */
+export async function readPpobUsage(db: Db, nik: string, monthStart: string, monthEnd: string): Promise<string> {
+  const [r] = await query<{ amount: string }>(db, `SELECT CAST(COALESCE(SUM(CAST(order_amount AS DECIMAL(18,2))), 0) AS DECIMAL(18,2)) AS amount FROM orders
+    WHERE nik_kar = ? AND ppob = 1 AND payment_method = 'pay_by_wallet' AND order_status = 'delivered' AND created_at >= ? AND created_at < ?`, [nik, monthStart, monthEnd]);
+  return r?.amount ?? '0.00';
+}
+
 export type SaleRow = { id: number; code: string; date: string; total: string; status: string; paymentType: string; store: string | null; companyId: number; ppob: boolean; ppobType: string | null };
 
 /** The member's POS sales (db_sales), newest first. `kreditOnly` + month window = the credit history of the Saldo screen. */
