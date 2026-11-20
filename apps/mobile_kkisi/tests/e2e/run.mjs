@@ -96,6 +96,35 @@ try {
       assert.equal(await page.locator(`nav[aria-label="Navigasi utama"] a[href="${path}"]`).getAttribute('aria-current'), 'page');
     }
   });
+  await step('desktop banner keeps the incoming slide visible during a mouse drag', async () => {
+    const mobileViewport = page.viewportSize();
+    await page.setViewportSize({ width: 1440, height: 900 });
+    try {
+      await page.goto(`${B}/beranda`);
+      await page.getByRole('button', { name: 'Tampilkan slide 3' }).click();
+      const viewport = page.locator('.ad-viewport');
+      const box = await viewport.boundingBox();
+      assert.ok(box);
+      await page.mouse.move(box.x + box.width - 30, box.y + 35);
+      await page.mouse.down();
+      const incoming = viewport.locator('.ad-slide').nth(3);
+      let preview;
+      try {
+        await page.mouse.move(box.x - 30, box.y + 35, { steps: 8 });
+        preview = await incoming.evaluate((slide) => ({
+          aligned: Math.abs(slide.getBoundingClientRect().left - slide.closest('.ad-viewport').getBoundingClientRect().left) < 1,
+          opacity: Array.from(slide.querySelectorAll('.ad-kicker, .ad-title, .ad-sub, .ad-cta, .ad-art'), (part) => getComputedStyle(part).opacity),
+        }));
+      } finally {
+        await page.mouse.up();
+      }
+      assert.ok(preview.aligned);
+      assert.deepEqual(preview.opacity, ['1', '1', '1', '1', '1']);
+      await page.waitForFunction(() => document.querySelector('.ad-count')?.textContent === '4/4');
+    } finally {
+      await page.setViewportSize(mobileViewport);
+    }
+  });
   await step('home shows real member data, nested navigation and browser back/forward', async () => {
     await page.getByText('NIK 10234').waitFor();
     await page.getByText('Rp4.500.000').waitFor();
