@@ -137,6 +137,7 @@ CREATE OR REPLACE VIEW trans_potongan_bulanan AS SELECT * FROM n1608204_smart_ko
 CREATE OR REPLACE VIEW trans_shu AS SELECT * FROM n1608204_smart_kopkar.trans_shu;
 CREATE OR REPLACE VIEW trans_shu_dtl AS SELECT * FROM n1608204_smart_kopkar.trans_shu_dtl;
 CREATE OR REPLACE VIEW db_sales AS SELECT * FROM n1608204_smart_kopkar.db_sales;
+CREATE OR REPLACE VIEW db_salesitems AS SELECT id, sales_id, company_id, item_id, sales_qty, price_per_unit, total_cost, sales_status, status, item_type FROM n1608204_smart_kopkar.db_salesitems;
 CREATE OR REPLACE VIEW db_salesreturn AS SELECT * FROM n1608204_smart_kopkar.db_salesreturn;
 CREATE OR REPLACE VIEW db_company AS SELECT * FROM n1608204_smart_kopkar.db_company;
 CREATE OR REPLACE VIEW db_items AS SELECT * FROM n1608204_smart_kopkar.db_items;
@@ -179,7 +180,7 @@ SHOW FULL TABLES FROM n1608204_kkisi_member_view;
 -- 2. `n1608204_nxmread` has ONLY `SELECT` on `n1608204_kkisi_member_view.*` — and NO grant on `n1608204_smart_kopkar`.
 -- 3. `n1608204_kkisi_member_auth` contains 5 tables: `member_sessions`, `member_auth_throttle`, `member_pin_credentials`,
 --    `member_command_ledger`, `member_write_lease`.
--- 4. `n1608204_kkisi_member_view` contains 27 rows of Table_type VIEW.
+-- 4. `n1608204_kkisi_member_view` contains 28 rows of Table_type VIEW.
 
 -- =====================================================================================================================
 -- STAGE 5: ROLLBACK (REMOVES ONLY WHAT STAGES 2-3 CREATED; ZERO LEGACY DATA TOUCHED)

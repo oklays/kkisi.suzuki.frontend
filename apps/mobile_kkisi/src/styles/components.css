@@ -31,6 +31,16 @@
 .nav-item svg { width: 22px; height: 22px; }
 .nav-item[data-active] { color: var(--blue); font-weight: 600; }
 .nav-item[data-active]::before { content: ''; width: 32px; height: 3px; background: var(--blue); border-radius: 0 0 3px 3px; position: absolute; top: -8px; }
+.nav-action-dock { position: sticky; bottom: 0; z-index: 30; background: var(--surface); }
+.nav-action-dock .bottom-nav { position: static; transform: none; width: 100%; }
+.nav-action { padding: 8px var(--gutter); border-top: 1px solid var(--line); }
+.nav-action .primary { margin: 0; }
+.nav-action .primary:hover { filter: brightness(.95); }
+.nav-action .primary:active { filter: brightness(.9); }
+html:has(.nav-action-dock) {
+  --nav-action-height: 65px;
+  scroll-padding-block: calc(var(--safe-top) + 128px) calc(var(--nav-height) + var(--safe-bottom) + var(--nav-action-height) + 8px);
+}
 
 /* ------------------------------------------------------------------ tabs (links: real URLs, refresh and back safe) */
 .tabs { display: grid; grid-template-columns: repeat(var(--tab-count, 4), minmax(0, 1fr)); gap: 4px; margin: 0 var(--gutter) 12px; padding: 4px; background: var(--surface-muted); border-radius: 13px; }
@@ -209,6 +219,8 @@ input[type=radio], input[type=checkbox] { accent-color: var(--blue); }
 .install-toast.above-nav { bottom: calc(var(--nav-height) + var(--safe-bottom) + 12px); }
 .install-toast.stacked { bottom: calc(max(14px, calc(var(--safe-bottom) + 10px)) + 68px); }
 .install-toast.above-nav.stacked { bottom: calc(var(--nav-height) + var(--safe-bottom) + 80px); }
+html:has(.nav-action-dock) .install-toast.above-nav { bottom: calc(var(--nav-height) + var(--safe-bottom) + var(--nav-action-height) + 12px); }
+html:has(.nav-action-dock) .install-toast.above-nav.stacked { bottom: calc(var(--nav-height) + var(--safe-bottom) + var(--nav-action-height) + 80px); }
 @supports selector(:popover-open) {
   .install-toast[popover]:not(:popover-open) {
     display: none;

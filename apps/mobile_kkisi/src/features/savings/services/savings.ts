@@ -1,6 +1,6 @@
-import { describeMovement, summarizeTypes, type MovementRaw, type MovementState, type SavingsHeaderRef, type TypeSummaryRaw } from '@koperasi/domain/kosipa';
+import { classifyLegacyDate, describeMovement, summarizeTypes, type MovementRaw, type MovementState, type SavingsHeaderRef, type TypeSummaryRaw } from '@koperasi/domain/kosipa';
 import type { DeductionRequestRow, DeductionRow, WithdrawalRow } from '../../../server/kosipa/member.reader.ts';
-import { legacyDayLabel, monthLong, titleCase, dayLabel } from '../../../lib/utils/dates.ts';
+import { legacyDayLabel, monthLong, titleCase } from '../../../lib/utils/dates.ts';
 import { senOf } from '../../../lib/utils/money.ts';
 
 // Savings view models. Balance semantics follow the console (packages/domain/src/kosipa/savings-read.ts): only APPROVED movements
@@ -64,13 +64,61 @@ const REQUEST_STATUS: Record<string, { label: string; tone: 'success' | 'waiting
 };
 export const requestStatus = (status: string | null) => REQUEST_STATUS[(status ?? '').toUpperCase()] ?? { label: status ? titleCase(status) : 'Status tidak tercatat', tone: 'muted' as const };
 
-export type RequestItem = { id: number; title: string; date: string; fromSen: number; toSen: number; start: string | null; status: ReturnType<typeof requestStatus> };
+export type RequestItem = { id: number; reference: string | null; title: string; date: string; fromSen: number | null; toSen: number | null; start: string | null; status: ReturnType<typeof requestStatus> };
 export const buildDeductionRequests = (rows: readonly DeductionRequestRow[]): RequestItem[] => rows.map((r) => ({
-  id: r.id, title: titleCase(r.type) || 'Perubahan potongan', date: dayLabel(r.docDate), fromSen: senOf(r.previous), toSen: senOf(r.requested),
+  id: r.id, reference: r.docNo?.trim() || null, title: titleCase(r.type) || 'Perubahan potongan',
+  date: legacyDayLabel(classifyLegacyDate(r.docDate)),
+  fromSen: r.previous === null ? null : senOf(r.previous), toSen: r.requested === null ? null : senOf(r.requested),
   start: r.startYear && r.startMonth ? monthLong(`${r.startYear}-${String(r.startMonth).padStart(2, '0')}`) : null, status: requestStatus(r.status),
 }));
 
-export type WithdrawalItem = { id: number; title: string; date: string; amountSen: number; status: ReturnType<typeof requestStatus> };
-export const buildWithdrawals = (rows: readonly WithdrawalRow[]): WithdrawalItem[] => rows.map((r) => ({
-  id: r.id, title: titleCase(r.type) || 'Penarikan simpanan', date: dayLabel(r.docDate), amountSen: senOf(r.amount), status: requestStatus(r.status),
-}));
+const WITHDRAWAL_STATUS = {
+  OPEN: { label: 'Menunggu persetujuan', tone: 'waiting' },
+  POSTING: { label: 'Diproses', tone: 'waiting' },
+  APPROVED: { label: 'Disetujui', tone: 'success' },
+  REJECTED: { label: 'Ditolak', tone: 'danger' },
+  UNVERIFIED: { label: 'Perlu konfirmasi koperasi', tone: 'muted' },
+} as const;
+
+function withdrawalStatus({ status, ledger }: WithdrawalRow): keyof typeof WITHDRAWAL_STATUS {
+  const request = status?.trim().toUpperCase();
+  if (ledger.state === 'none') {
+    return request === 'OPEN' || request === 'APPROVED' || request === 'REJECTED' ? request : 'UNVERIFIED';
+  }
+  if (ledger.state !== 'linked') return 'UNVERIFIED';
+  const header = ledger.status?.trim().toUpperCase();
+  const detail = ledger.detailStatus?.trim().toUpperCase();
+  if (header === 'APPROVED' || header === 'REJECTED') {
+    return detail === header && (request === 'OPEN' || request === 'POSTING' || request === header) ? header : 'UNVERIFIED';
+  }
+  if (header === 'POSTING' && (!detail || detail === 'OPEN' || detail === 'POSTING') && (request === 'OPEN' || request === 'POSTING')) {
+    return 'POSTING';
+  }
+  return header === 'OPEN' && (!detail || detail === 'OPEN') && request === 'OPEN' ? 'OPEN' : 'UNVERIFIED';
+}
+
+function withdrawalAmount(amount: string | null): number | null {
+  if (!amount) return null;
+  try {
+    const sen = senOf(amount);
+    return sen > 0 ? sen : null;
+  } catch {
+    return null;
+  }
+}
+
+export type WithdrawalItem = {
+  id: number; title: string; date: string; reference: string | null; amountSen: number | null;
+  status: (typeof WITHDRAWAL_STATUS)[keyof typeof WITHDRAWAL_STATUS]; ledgerApproved: boolean;
+};
+
+export const buildWithdrawals = (rows: readonly WithdrawalRow[]): WithdrawalItem[] => rows.map((r) => {
+  const amountSen = withdrawalAmount(r.amount);
+  const reference = r.docNo?.trim() || null;
+  const title = titleCase(r.type);
+  const status = reference && title && amountSen !== null ? withdrawalStatus(r) : 'UNVERIFIED';
+  return {
+    id: r.id, title: title || 'Penarikan simpanan', date: legacyDayLabel(classifyLegacyDate(r.docDate)), reference, amountSen,
+    status: WITHDRAWAL_STATUS[status], ledgerApproved: status === 'APPROVED' && r.ledger.state === 'linked',
+  };
+});

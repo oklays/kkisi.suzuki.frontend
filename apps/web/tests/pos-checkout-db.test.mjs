@@ -8,6 +8,7 @@ const enabled=process.env.POS_CHECKOUT_DB_TEST==='1';
 const target=process.env.POS_TEST_DATABASE_URL;
 if(enabled){const url=new URL(target);assert.equal(url.hostname,'127.0.0.1');assert.equal(url.port,'3310');assert.equal(url.pathname,'/kkisi_pos_staging');}
 const db=enabled?new PrismaClient({datasources:{db:{url:target}}}):null;
+const reader=enabled?new PrismaClient({datasources:{db:{url:target}}}):null;
 const schema=readFileSync(new URL('./fixtures/pos-schema.sql',import.meta.url),'utf8');
 const tables=[...schema.matchAll(/CREATE TABLE `([^`]+)` \(([\s\S]*?)\n\)/g)].filter(t=>t[1]!=="_pos_test_marker");
 const now=new Date('2026-10-02T06:00:00Z');const day=businessDates(now).day;
@@ -37,14 +38,14 @@ async function reset(){
  await insert('db_roles',{id:4,status:1});await insert('db_permissions',{role_id:4,permissions:'sales_add'});
  await insert('m_anggota',{id:7,nik_kar:'NIK-7',id_card:'CARD-7',nama_kar:'Synthetic Member',status_anggota:'AKTIVE',status_karyawan:'TETAP',limit_toko:50000,gaji_minus:0});
 }
-const repo=()=>new Repository(db,db);
+const repo=()=>new Repository(reader,db);
 const context=(companyId=1)=>({companyId,userId:companyId});
 const body=(over={})=>({items:[{itemId:11,quantity:1}],paymentType:'Cash',paidAmount:'10000',idempotencyKey:randomUUID(),...over});
 const pay=(over={},companyId=1,repository=repo())=>repository.checkout(context(companyId),parseCheckout(body(over)),now);
 async function countFinal(){return Number((await db.$queryRaw`SELECT COUNT(*) AS n FROM db_sales WHERE sales_status='Final'`)[0].n);}
 async function stock(id=11){return (await db.$queryRaw`SELECT stock FROM db_items WHERE id=${id}`)[0].stock;}
 before(async()=>{if(enabled){assert.ok(Repository,'atomic POS repository is implemented');assert.equal((await db.$queryRaw`SELECT marker FROM _pos_test_marker WHERE id=1`)[0]?.marker,'kkisi-pos-disposable-synthetic','only an explicitly marked synthetic database may be reset');}});
-beforeEach(async()=>{if(enabled)await reset();});after(async()=>{await db?.$disconnect();});
+beforeEach(async()=>{if(enabled)await reset();});after(async()=>{await Promise.all([db?.$disconnect(),reader?.$disconnect()]);});
 const check=(name,fn)=>test(name,{skip:!enabled},fn);
 check('Cash finalization persists legacy rows, exact prices/change, stock and only the owned cart atomically',async()=>{
  const receipt=await pay({items:[{itemId:11,quantity:2}],paidAmount:'20000'});
@@ -54,6 +55,15 @@ check('Cash finalization persists legacy rows, exact prices/change, stock and on
  const [line]=await db.$queryRaw`SELECT * FROM db_salesitems WHERE sales_id=${receipt.saleId}`;assert.equal(line.sales_qty,2);assert.equal(Number(line.price_per_unit),10000);assert.equal(Number(line.discount_amt),500);assert.equal(Number(line.total_cost),19000);
  const [payment]=await db.$queryRaw`SELECT * FROM db_salespayments WHERE sales_id=${receipt.saleId}`;assert.equal(Number(payment.payment),20000);assert.equal(Number(payment.change_return),1000);
  assert.deepEqual((await db.$queryRaw`SELECT id FROM db_cart ORDER BY id`).map(r=>r.id),[2]);
+});
+check('Cash checkout retains the selected member on the sale and payment without consuming credit',async()=>{
+ const member = await repo().member(context(), 'NIK-7', now);
+ const receipt = await pay({ memberId: member.id });
+ const [sale] = await db.$queryRaw`SELECT customer_id, nik_kar, payment_type, sales_status, status, pos FROM db_sales WHERE id = ${receipt.saleId}`;
+ assert.deepEqual({ ...sale, customer_id: Number(sale.customer_id) }, { customer_id: member.id, nik_kar: member.nik, payment_type: 'Cash', sales_status: 'Final', status: 1, pos: 1 });
+ const payments = await db.$queryRaw`SELECT customer_id, payment_type FROM db_salespayments WHERE sales_id = ${receipt.saleId}`;
+ assert.deepEqual(payments.map((p) => ({ ...p, customer_id: Number(p.customer_id) })), [{ customer_id: member.id, payment_type: 'Cash' }]);
+ assert.equal((await repo().member(context(), 'NIK-7', now)).remainingSen, member.remainingSen);
 });
 check('stock, opname, PPOB, inactive item, insufficient tender and cross-company products reject without writes',async()=>{
  for(const [change,expected] of [[{stock:0},'INSUFFICIENT_STOCK'],[{status_so:1},'STOCK_OPNAME'],[{type:'PPOB'},'PPOB_UNSUPPORTED'],[{status:0},'ITEM_UNAVAILABLE'],[{custom_barcode:'SALDOPPOB'},'PPOB_UNSUPPORTED']]){

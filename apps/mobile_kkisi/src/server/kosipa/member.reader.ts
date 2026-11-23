@@ -1,5 +1,5 @@
 import type { MovementRaw, SavingsHeaderRef, TypeSummaryRaw, LoanHeaderRaw, ScheduleAggregate, ScheduleRowRaw, RecordedAmounts } from '@koperasi/domain/kosipa';
-import { PAYROLL_COMPONENT_COLUMNS } from '@koperasi/domain/kosipa';
+import { PAYROLL_COMPONENT_COLUMNS, sameMember } from '@koperasi/domain/kosipa';
 import type { BatchHeader } from '@koperasi/domain/kosipa';
 import type { HeaderLookup, HistoryRow } from '@koperasi/application/kosipa/payroll';
 import type { SavingsReader } from '@koperasi/application/kosipa/savings';
@@ -80,18 +80,71 @@ export async function readActiveDeductions(db: Db, nikKeys: string[]): Promise<D
   return r.map((x) => ({ id: Number(x.id), type: x.type ?? '', payroll: x.payroll, previous: x.previous, status: x.status === null ? null : Number(x.status), periodStart: x.ps, periodEnd: x.pe }));
 }
 
-export type DeductionRequestRow = { id: number; docNo: string | null; docDate: string | null; status: string | null; type: string | null; previous: string; requested: string; startMonth: string | null; startYear: string | null };
+export type DeductionRequestRow = { id: number; docNo: string | null; docDate: string | null; status: string | null; type: string | null; previous: string | null; requested: string | null; startMonth: string | null; startYear: string | null };
 export async function readDeductionRequests(db: Db, nikKeys: string[]): Promise<DeductionRequestRow[]> {
-  const r = await query<Record<string, string | null>>(db, `SELECT id, doc_no, ${txt('doc_date')} AS doc_date, doc_status, jenis_simpanan, ${dec('potongan_old')} AS previous, ${dec('potongan')} AS requested,
+  const r = await query<Record<string, string | null>>(db, `SELECT id, doc_no, ${txt('doc_date')} AS doc_date, doc_status, jenis_simpanan, CAST(potongan_old AS DECIMAL(24,2)) AS previous, CAST(potongan AS DECIMAL(24,2)) AS requested,
       awal_potong_bulan, awal_potong_tahun FROM trans_simpanan_pengajuan WHERE nik_kar IN (?) ORDER BY id DESC LIMIT 10`, [nikKeys]);
-  return r.map((x) => ({ id: Number(x.id), docNo: x.doc_no, docDate: x.doc_date, status: x.doc_status, type: x.jenis_simpanan, previous: x.previous ?? '0.00', requested: x.requested ?? '0.00', startMonth: x.awal_potong_bulan, startYear: x.awal_potong_tahun }));
+  return r.map((x) => ({ id: Number(x.id), docNo: x.doc_no, docDate: x.doc_date, status: x.doc_status, type: x.jenis_simpanan, previous: x.previous, requested: x.requested, startMonth: x.awal_potong_bulan, startYear: x.awal_potong_tahun }));
 }
 
-export type WithdrawalRow = { id: number; docNo: string | null; docDate: string | null; status: string | null; type: string | null; amount: string };
+type WithdrawalLedger =
+  | { state: 'none' | 'unverified' }
+  | { state: 'linked'; status: string | null; detailStatus: string | null };
+
+export type WithdrawalRow = {
+  id: number; docNo: string | null; docDate: string | null; status: string | null; type: string | null; amount: string | null;
+  ledger: WithdrawalLedger;
+};
+
 export async function readWithdrawals(db: Db, nikKeys: string[]): Promise<WithdrawalRow[]> {
-  const r = await query<Record<string, string | null>>(db, `SELECT id, doc_no, ${txt('doc_date')} AS doc_date, doc_status, jenis_simpanan, ${dec('total_penarikan')} AS amount
-    FROM trans_simpanan_penarikan WHERE nik_kar IN (?) ORDER BY id DESC LIMIT 20`, [nikKeys]);
-  return r.map((x) => ({ id: Number(x.id), docNo: x.doc_no, docDate: x.doc_date, status: x.doc_status, type: x.jenis_simpanan, amount: x.amount ?? '0.00' }));
+  if (nikKeys.length === 0) return [];
+  // Each mobile posting copies this reference to a single debit header and detail.
+  // Count references before applying ownership or type predicates so duplicates cannot look unique.
+  const rows = await query<Record<string, string | null>>(db, `
+    WITH recent AS (
+      SELECT id, doc_no, doc_date, doc_status, nik_kar, jenis_simpanan, CAST(total_penarikan AS DECIMAL(24,2)) AS amount,
+        CASE WHEN YEAR(doc_date) BETWEEN 1990 AND 2100
+          AND DAYOFMONTH(doc_date) BETWEEN 1 AND DAYOFMONTH(LAST_DAY(doc_date)) THEN doc_date END AS sort_date
+      FROM trans_simpanan_penarikan
+      WHERE nik_kar IN (?) AND BINARY TRIM(nik_kar) IN (?)
+      ORDER BY sort_date DESC, id DESC LIMIT 20
+    ), refs AS (
+      SELECT DISTINCT doc_no FROM recent WHERE NULLIF(TRIM(doc_no), '') IS NOT NULL
+    ), requests AS (
+      SELECT r.doc_no, COUNT(*) AS n FROM trans_simpanan_penarikan r
+      INNER JOIN refs ON refs.doc_no = r.doc_no GROUP BY r.doc_no
+    ), headers AS (
+      SELECT h.doc_no, COUNT(*) AS n, MIN(h.id) AS id FROM trans_simpanan h
+      INNER JOIN refs ON refs.doc_no = h.doc_no GROUP BY h.doc_no
+    ), details AS (
+      SELECT d.doc_no, COUNT(*) AS n, MIN(d.id) AS id FROM trans_simpanan_dtl d
+      INNER JOIN refs ON refs.doc_no = d.doc_no GROUP BY d.doc_no
+    )
+    SELECT r.id, r.doc_no, ${txt('r.doc_date')} AS doc_date, r.doc_status, r.jenis_simpanan, r.amount,
+      r.nik_kar AS request_nik, q.n AS request_count, hs.n AS header_count, ds.n AS detail_count,
+      h.doc_status AS header_status, d.doc_status AS detail_status, d.nik_kar AS detail_nik
+    FROM recent r
+    LEFT JOIN requests q ON q.doc_no = r.doc_no
+    LEFT JOIN headers hs ON hs.doc_no = r.doc_no
+    LEFT JOIN details ds ON ds.doc_no = r.doc_no
+    LEFT JOIN trans_simpanan h ON q.n = 1 AND hs.n = 1 AND h.id = hs.id
+      AND BINARY h.doc_no = BINARY r.doc_no AND h.doc_type = 'DEBIT' AND h.is_mobile = 1
+      AND BINARY UPPER(TRIM(h.jenis_simpanan)) = BINARY UPPER(TRIM(r.jenis_simpanan))
+    LEFT JOIN trans_simpanan_dtl d ON h.id IS NOT NULL AND ds.n = 1 AND d.id = ds.id
+      AND BINARY d.doc_no = BINARY r.doc_no AND BINARY TRIM(d.nik_kar) IN (?)
+      AND BINARY UPPER(TRIM(d.jenis_simpanan)) = BINARY UPPER(TRIM(r.jenis_simpanan))
+      AND d.debit = r.amount AND d.debit > 0
+      AND d.kredit = 0 AND d.kredit_cash = 0 AND d.jasa_kredit = 0
+    ORDER BY r.sort_date DESC, r.id DESC`, [nikKeys, nikKeys, nikKeys]);
+  return rows.map((r) => {
+    let ledger: WithdrawalLedger = { state: 'unverified' };
+    if (Number(r.request_count) === 1 && r.header_count === null && r.detail_count === null) {
+      ledger = { state: 'none' };
+    } else if (r.request_nik && r.detail_nik && sameMember(r.request_nik, r.detail_nik)) {
+      ledger = { state: 'linked', status: r.header_status, detailStatus: r.detail_status };
+    }
+    return { id: Number(r.id), docNo: r.doc_no, docDate: r.doc_date, status: r.doc_status, type: r.jenis_simpanan, amount: r.amount, ledger };
+  });
 }
 
 // ------------------------------------------------------------------------------------------------------------------ loans

@@ -1,9 +1,10 @@
 import Link from 'next/link';
 import { Icon } from '@/components/ui/Icon';
-import { SheetTrigger } from '@/components/overlay/Sheet';
+import { SheetClose, SheetTrigger } from '@/components/overlay/Sheet';
 import { EmptyState, Note, SectionHeading, Skeleton, StatusBadge, UnavailableState } from '@/components/feedback/States';
 import { PrivacyToggle, Sensitive } from '@/providers/PrivacyProvider';
 import { compact4, rupiah4, rupiahSen } from '@/lib/utils/money';
+import { DeductionChangeLink } from '@/features/deductions/components/DeductionChangeLink';
 import { cardBreakdown, STATE_LABEL, type MovementItem } from '../services/savings';
 import { getActiveDeductions, getDeductionRequests, getMovements, getSavingsSummary, getWithdrawals } from '../services/savings.server';
 import type { DeductionItem } from '../services/savings';
@@ -74,8 +75,8 @@ export async function SavingsCards({ selected, before }: { selected: string | nu
             <span>{current.label.replace(/^Simpanan /, '')}</span><Icon name="chevronDown" /></SheetTrigger>} />
         <MovementList type={current.type} before={before} pageHref={(id) => `${typeHref(current.type)}&sebelum=${id}`} />
       </section>
-      <Note title="Atur potongan simpananmu">Perubahan potongan berlaku mulai bulan berikutnya.</Note>
-      <Link className="primary" href="/potongan/ajukan">Ajukan perubahan potongan</Link>
+      <Note title="Atur potongan simpananmu">Perubahan potongan mengikuti persetujuan koperasi dan periode payroll.</Note>
+      <DeductionChangeLink />
     </>
   );
 }
@@ -119,37 +120,98 @@ export async function DeductionPanel() {
   const pending = requests.state === 'ok' ? requests.data.filter((r) => r.status.tone === 'waiting') : [];
   return (
     <>
-      <SectionHeading title="Potongan simpanan" subtitle="Potongan payroll per bulan yang tercatat." />
+      <SectionHeading title="Potongan simpanan aktif" subtitle="Nominal yang ditetapkan untuk payroll setiap bulan." />
       {active.state !== 'ok' ? <UnavailableState what="Potongan simpanan" />
         : active.data.length === 0 ? <EmptyState compact icon="receipt" title="Belum ada potongan simpanan tercatat" />
-          : <div className="list-card">{active.data.map((d) => (
-            <div key={d.type} className="payroll-row"><div><strong>{d.label}</strong><small>{d.since ? `Sejak ${d.since}` : 'Potongan payroll per bulan'}</small></div><b><Sensitive>{rupiahSen(d.monthlySen)}</Sensitive></b></div>
-          ))}</div>}
-      {requests.state === 'ok' && requests.data.length ? (
-        <>
-          <SectionHeading title="Pengajuan perubahan" />
-          <ul className="list-card">{requests.data.map((r) => (
-            <li key={r.id} className="history-row"><div><strong>{r.title}</strong><small>{r.date}{r.start ? ` · mulai ${r.start}` : ''}</small></div>
-              <div className="right"><b><Sensitive>{rupiahSen(r.toSen)}</Sensitive></b><StatusBadge tone={r.status.tone}>{r.status.label}</StatusBadge></div></li>
-          ))}</ul>
-        </>
-      ) : null}
-      <Note title="Atur potongan simpananmu">Perubahan potongan berlaku mulai bulan berikutnya. {pending.length ? `Ada ${pending.length} pengajuan yang sedang diproses.` : 'Saat ini tidak ada pengajuan yang sedang diproses.'}</Note>
-      <Link className="primary" href="/potongan/ajukan">Ajukan perubahan potongan</Link>
+          : <ul className="list-card" aria-label="Potongan simpanan aktif">{active.data.map((d) => (
+            <li key={d.type}>
+              <SheetTrigger className="history-row disclosure-row" label={`Lihat rincian potongan ${d.label}`} title={d.label} subtitle="Potongan simpanan aktif"
+                content={
+                  <>
+                    <dl className="dialog-values">
+                      <div><dt>Nominal per bulan</dt><dd><Sensitive>{rupiahSen(d.monthlySen)}</Sensitive></dd></div>
+                      {d.since ? <div><dt>Mulai tercatat</dt><dd>{d.since}</dd></div> : null}
+                    </dl>
+                    <Note>Rincian untuk tiap periode ada di <Link href="/potongan" className="text-link">riwayat potongan payroll</Link>.</Note>
+                    <SheetClose>Kembali</SheetClose>
+                  </>
+                }>
+                <span><strong>{d.label}</strong>{d.since ? <small>Sejak {d.since}</small> : null}</span>
+                <span className="right"><b><Sensitive>{rupiahSen(d.monthlySen)}</Sensitive></b><small>per bulan</small></span>
+                <span className="row-arrow"><Icon name="chevronRight" /></span>
+              </SheetTrigger>
+            </li>
+          ))}</ul>}
+      <SectionHeading title="Pengajuan perubahan" />
+      {requests.state !== 'ok' ? <UnavailableState what="Pengajuan perubahan" />
+        : requests.data.length === 0 ? <EmptyState compact icon="document" title="Belum ada pengajuan perubahan" />
+          : <ul className="list-card" aria-label="Pengajuan perubahan potongan">{requests.data.map((r) => (
+            <li key={r.id}>
+              <SheetTrigger className="history-row disclosure-row" label={`Lihat pengajuan perubahan ${r.title}, ${r.date}`} title={r.title} subtitle="Pengajuan perubahan potongan"
+                content={
+                  <>
+                    <dl className="dialog-values">
+                      {r.reference ? <div><dt>Referensi pengajuan</dt><dd>{r.reference}</dd></div> : null}
+                      <div><dt>Tanggal pengajuan</dt><dd>{r.date}</dd></div>
+                      {r.fromSen !== null ? <div><dt>Potongan sebelumnya</dt><dd><Sensitive>{rupiahSen(r.fromSen)}</Sensitive></dd></div> : null}
+                      <div><dt>Potongan yang diajukan</dt><dd>{r.toSen === null ? 'Nominal tidak tercatat' : <Sensitive>{rupiahSen(r.toSen)}</Sensitive>}</dd></div>
+                      {r.start ? <div><dt>Periode yang diajukan</dt><dd>{r.start}</dd></div> : null}
+                      <div><dt>Status pengajuan</dt><dd>{r.status.label}</dd></div>
+                    </dl>
+                    <SheetClose>Kembali</SheetClose>
+                  </>
+                }>
+                <span><strong>{r.title}</strong><small>{r.date}</small></span>
+                <span className="right">{r.toSen !== null ? <b><Sensitive>{rupiahSen(r.toSen)}</Sensitive></b> : null}<StatusBadge tone={r.status.tone}>{r.status.label}</StatusBadge></span>
+                <span className="row-arrow"><Icon name="chevronRight" /></span>
+              </SheetTrigger>
+            </li>
+          ))}</ul>}
+      <Note title="Jadwal perubahan potongan">Perubahan potongan mengikuti persetujuan koperasi dan periode payroll.{pending.length ? ` Ada ${pending.length} pengajuan pada daftar yang belum diputuskan.` : ''}</Note>
+      <Link href="/potongan" className="secondary load-more">Lihat riwayat potongan payroll</Link>
     </>
   );
 }
+
+const WITHDRAWAL_NOTE: Record<string, string> = {
+  'Menunggu persetujuan': 'Pengajuan sudah tercatat dan menunggu keputusan koperasi.',
+  Diproses: 'Pengajuan sudah diteruskan ke dokumen debit untuk diperiksa koperasi.',
+  Disetujui: 'Pengajuan telah disetujui. Hubungi koperasi untuk konfirmasi pencairan.',
+  Ditolak: 'Pengajuan penarikan ditolak oleh koperasi.',
+  'Perlu konfirmasi koperasi': 'Status pengajuan perlu diperiksa bersama catatan penarikan oleh koperasi.',
+};
 
 export async function WithdrawalPanel() {
   const w = await getWithdrawals();
   return (
     <>
-      <SectionHeading title="Penarikan simpanan" subtitle="Riwayat penarikan anggota." />
+      <SectionHeading title="Penarikan simpanan" subtitle="Status dan tanggal pengajuan penarikan." />
       {w.state !== 'ok' ? <UnavailableState what="Riwayat penarikan" />
         : w.data.length === 0 ? <EmptyState icon="arrowOut" title="Belum ada penarikan">Riwayat penarikan simpanan akan ditampilkan di sini.</EmptyState>
-          : <ul className="list-card">{w.data.map((x) => (
-            <li key={x.id} className="history-row"><div><strong>{x.title}</strong><small>{x.date}</small></div>
-              <div className="right"><b><Sensitive>{rupiahSen(x.amountSen)}</Sensitive></b><StatusBadge tone={x.status.tone}>{x.status.label}</StatusBadge></div></li>
+          : <ul className="list-card" aria-label="Riwayat penarikan">{w.data.map((x) => (
+            <li key={x.id}>
+              <SheetTrigger className="history-row disclosure-row" label={`Lihat penarikan ${x.title}, ${x.date}${x.reference ? `, ${x.reference}` : ''}`}
+                title={x.title} subtitle="Rincian penarikan simpanan"
+                content={
+                  <>
+                    <dl className="dialog-values">
+                      {x.reference ? <div><dt>Referensi pengajuan</dt><dd>{x.reference}</dd></div> : null}
+                      <div><dt>Tanggal pengajuan</dt><dd>{x.date}</dd></div>
+                      <div><dt>Jumlah pengajuan</dt><dd>{x.amountSen === null ? 'Nominal tidak tercatat' : <Sensitive>{rupiahSen(x.amountSen)}</Sensitive>}</dd></div>
+                      <div><dt>Status pengajuan</dt><dd>{x.status.label}</dd></div>
+                    </dl>
+                    <Note>{x.ledgerApproved ? 'Persetujuan tercatat di buku simpanan. Hubungi koperasi untuk konfirmasi pencairan.' : WITHDRAWAL_NOTE[x.status.label] ?? WITHDRAWAL_NOTE['Perlu konfirmasi koperasi']}</Note>
+                    <SheetClose>Kembali</SheetClose>
+                  </>
+                }>
+                <span><strong>{x.title}</strong><small>{x.date}</small></span>
+                <span className="right">
+                  <b>{x.amountSen === null ? 'Nominal tidak tercatat' : <Sensitive>{rupiahSen(x.amountSen)}</Sensitive>}</b>
+                  <StatusBadge tone={x.status.tone}>{x.status.label}</StatusBadge>
+                </span>
+                <span className="row-arrow"><Icon name="chevronRight" /></span>
+              </SheetTrigger>
+            </li>
           ))}</ul>}
     </>
   );

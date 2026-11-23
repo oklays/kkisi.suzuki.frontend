@@ -4,18 +4,21 @@
 import { spawn } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import assert from 'node:assert/strict';
-import { chromium } from 'playwright';
+import { chromium, devices, webkit } from 'playwright';
 import { env as stackEnv } from '../../integration/stack.mjs';
 import { MEMBERS, TEST_PASSWORD, seed } from '../../integration/seed.mjs';
 import { loadConfig } from '../../integration/stack.mjs';
+import { businessMonth, monthLong, monthShort } from '../../src/lib/utils/dates.ts';
 
 const PORT = 3240;
 const B = `http://127.0.0.1:${PORT}`;
 const app = new URL('../../', import.meta.url);
 const shots = new URL('../../../../docs/mobile_design_pwa/implementation/screenshots/', import.meta.url).pathname;
 const SHOOT = process.env.E2E_SCREENSHOTS !== '0';
+const financialShots = process.env.E2E_FINANCIAL_SCREENSHOTS;
 const results = [];
 mkdirSync(shots, { recursive: true });
+if (financialShots) mkdirSync(financialShots, { recursive: true });
 
 async function step(name, fn) {
   const t = Date.now();
@@ -36,6 +39,19 @@ async function startServer() {
 }
 
 const h1 = (page) => page.locator('h1').first().textContent();
+const deductionAction = (page) => page.getByRole('link', { name: 'Ajukan perubahan potongan', exact: true });
+const captureFinancial = (page, name) => financialShots ? page.screenshot({ path: `${financialShots}/${name}.png` }) : undefined;
+
+async function assertDeductionDock(page) {
+  const action = deductionAction(page);
+  const nav = page.getByRole('navigation', { name: 'Navigasi utama' });
+  await action.waitFor();
+  assert.equal(await action.count(), 1);
+  const [ctaBox, navBox] = await Promise.all([action.boundingBox(), nav.boundingBox()]);
+  assert.ok(ctaBox && navBox && ctaBox.height >= 44 && ctaBox.y >= 0 && ctaBox.y + ctaBox.height <= navBox.y);
+  assert.ok(Math.abs(navBox.y + navBox.height - page.viewportSize().height) < 2);
+  return ctaBox;
+}
 
 const server = await startServer();
 const browser = await chromium.launch({ headless: true });
@@ -155,6 +171,89 @@ try {
     await page.getByRole('button', { name: 'Tampilkan saldo' }).click();
     await page.getByText('Rp4.500.000').first().waitFor();
   });
+  await step('historical payroll opens its recorded components and returns keyboard focus', async () => {
+    await page.goto(`${B}/potongan`);
+    const row = page.getByRole('button', { name: /Lihat rincian potongan payroll/ }).first();
+    await row.waitFor({ timeout: 5_000 });
+    await row.focus();
+    await page.keyboard.press('Enter');
+    const detail = page.getByRole('dialog');
+    await detail.getByText('Rp1.900.000', { exact: true }).waitFor();
+    await detail.getByText('Rp360.000', { exact: true }).waitFor();
+    await detail.getByText('Simpanan Sukarela', { exact: true }).waitFor();
+    await captureFinancial(page, 'potongan-payroll-detail');
+    await page.keyboard.press('Escape');
+    await detail.waitFor({ state: 'hidden' });
+    assert.equal(await row.evaluate((el) => el === document.activeElement), true);
+  });
+  await step('payroll action stays available through 12 rows and leaves the last row visible', async () => {
+    await page.goto(`${B}/potongan`);
+    const firstPosition = await assertDeductionDock(page);
+    const historical = page.getByRole('button', { name: /Lihat rincian potongan payroll/ });
+    await historical.last().waitFor();
+    assert.equal(await historical.count(), 11);
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    const lastPosition = await assertDeductionDock(page);
+    const lastRow = await historical.last().boundingBox();
+    assert.equal(firstPosition.y, lastPosition.y);
+    assert.ok(lastRow && lastRow.y >= 76 && lastRow.y + lastRow.height < lastPosition.y);
+    await captureFinancial(page, 'potongan-payroll-long-history');
+    await deductionAction(page).click();
+    await page.waitForURL('**/potongan/ajukan');
+    await page.locator('a[aria-label="Kembali ke halaman sebelumnya"]').click();
+    await page.waitForURL('**/potongan');
+    await assertDeductionDock(page);
+  });
+  await step('savings deduction is a recurring setting, with one action above navigation', async () => {
+    await page.goto(`${B}/simpanan?tab=potongan`);
+    const action = deductionAction(page);
+    const row = page.getByRole('button', { name: 'Lihat rincian potongan Simpanan Sukarela' });
+    await row.waitFor({ timeout: 5_000 });
+    await assertDeductionDock(page);
+    await row.click();
+    const detail = page.getByRole('dialog');
+    await detail.getByText('Nominal per bulan', { exact: true }).waitFor();
+    await detail.getByText('Rp50.000', { exact: true }).waitFor();
+    await detail.getByRole('button', { name: 'Kembali', exact: true }).click();
+    await detail.waitFor({ state: 'hidden' });
+    await page.getByRole('button', { name: /Lihat pengajuan perubahan Simpanan Sukarela/ }).click();
+    await detail.getByText('MSA-UJI-REQ', { exact: true }).waitFor();
+    await detail.getByText('Rp60.000', { exact: true }).waitFor();
+    assert.equal(await detail.getByText('Potongan sebelumnya', { exact: true }).count(), 0);
+    await detail.getByRole('button', { name: 'Kembali', exact: true }).click();
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    await assertDeductionDock(page);
+    await captureFinancial(page, 'simpanan-potongan-action');
+    await action.click();
+    await page.waitForURL('**/potongan/ajukan?asal=simpanan');
+    await page.locator('#new-deduction').focus();
+    await page.setViewportSize({ width: 390, height: 490 });
+    const formAction = page.locator('button[type=submit][form=deduction-form]');
+    const formBox = await formAction.boundingBox();
+    assert.ok(formBox && formBox.y + formBox.height <= 490);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.locator('a[aria-label="Kembali ke halaman sebelumnya"]').click();
+    await page.waitForURL('**/simpanan?tab=potongan');
+    await assertDeductionDock(page);
+    await page.getByRole('link', { name: 'Penarikan', exact: true }).click();
+    await action.waitFor({ state: 'hidden' });
+  });
+  await step('withdrawal shows reconciled decisions and distinguishes approval from payout', async () => {
+    await page.goto(`${B}/simpanan?tab=penarikan`);
+    for (const [reference, status] of [
+      ['PNR-UJI-OPEN', 'Menunggu persetujuan'], ['PNR-UJI-POSTING', 'Diproses'], ['PNR-UJI-REJECTED', 'Ditolak'],
+      ['PNR-UJI-SHARED', 'Perlu konfirmasi koperasi'], ['PNR-UJI-1', 'Disetujui'],
+    ]) {
+      const row = page.getByRole('button', { name: new RegExp(`, ${reference}$`) });
+      await row.getByText(status, { exact: true }).waitFor();
+    }
+    await page.getByRole('button', { name: /, PNR-UJI-1$/ }).click();
+    const detail = page.getByRole('dialog');
+    await detail.getByText('11 Sep 2025', { exact: true }).waitFor();
+    await detail.getByText('Disetujui', { exact: true }).waitFor();
+    await detail.getByText(/Hubungi koperasi untuk konfirmasi pencairan/).waitFor();
+    await captureFinancial(page, 'penarikan-status');
+  });
   await step('loan: schedule, application sheet, real simulation, honest submission', async () => {
     await page.goto(`${B}/pinjaman`);
     await page.getByText('10 dari 24').first().waitFor();
@@ -203,6 +302,63 @@ try {
     assert.equal(await page.inputValue('#filter-jenis'), 'PPOB');
     await page.locator('.transaction').first().click();
     await page.getByText('Rincian transaksi').waitFor();
+  });
+  await step('calendar month selects underlying POS and online dates; credit reconciles separately', async () => {
+    await page.goto(`${B}/transaksi`);
+    const now = new Date();
+    const currentMonth = businessMonth(now).key;
+    const previousMonth = businessMonth(now, -1).key;
+    const history = page.getByRole('list', { name: 'Riwayat transaksi', exact: true });
+    await page.selectOption('#filter-periode', previousMonth);
+    await page.waitForURL(`**/transaksi?periode=${previousMonth}`);
+    await page.getByRole('button', { name: /SL-UJI-0004/ }).waitFor();
+    await history.getByText('ORD-UJI-BOUNDARY', { exact: true }).waitFor();
+    assert.equal(await history.getByText('ORD-UJI-0001', { exact: true }).count(), 0);
+    assert.equal(await page.getByRole('button', { name: /SL-UJI-CASH-A/ }).count(), 0);
+    await page.goto(`${B}/transaksi?periode=${encodeURIComponent(monthShort(currentMonth))}`);
+    await page.getByRole('button', { name: /SL-UJI-CASH-A/ }).waitFor();
+    await history.getByText('ORD-UJI-0001', { exact: true }).waitFor();
+    assert.equal(await history.getByText('ORD-UJI-BOUNDARY', { exact: true }).count(), 0);
+    assert.equal(await page.inputValue('#filter-periode'), currentMonth);
+    assert.equal(await page.getByRole('button', { name: /SL-UJI-0004/ }).count(), 0);
+    await page.getByText(new RegExp(`^${monthLong(currentMonth)}\\.`)).waitFor();
+    await captureFinancial(page, 'transaksi-periode');
+    await page.goto(`${B}/transaksi?periode=2026-13`);
+    await page.getByText('Filter transaksi tidak valid').waitFor();
+    assert.equal(await page.locator('.transaction').count(), 0);
+    await page.goto(`${B}/saldo`);
+    await page.locator('#main .history-card summary').getByText('Rp550.000', { exact: true }).waitFor();
+    await page.locator('#main .credit-card dl').getByText('Rp500.000', { exact: true }).waitFor();
+    await page.locator('#main .credit-card .hero-foot').getByText('Retur Rp50.000', { exact: true }).waitFor();
+    assert.equal(await page.locator('#main').getByText('Rp28.000', { exact: true }).count(), 0);
+    await captureFinancial(page, 'saldo-kredit-bulanan');
+  });
+  await step('cash history and receipts are member-scoped; recorded returns retain the sale total', async () => {
+    await page.goto(`${B}/transaksi`);
+    const cash = page.getByRole('button', { name: /SL-UJI-CASH-A/ });
+    await cash.getByText(/Tunai/).waitFor();
+    await cash.getByText('Ada retur', { exact: true }).waitFor();
+    await cash.getByText('Rp28.000', { exact: true }).waitFor();
+    const credit = page.getByRole('button', { name: /Kredit/ });
+    assert.equal(await credit.count(), 2);
+    assert.equal(await page.getByRole('button', { name: /SL-UJI-CASH-(B|CONFLICT|GUEST|DRAFT|ID-ONLY|NON-POS)/ }).count(), 0);
+    await cash.click();
+    const detail = page.getByRole('dialog');
+    await detail.getByText('SL-UJI-CASH-A', { exact: true }).waitFor();
+    await detail.getByText('Rp7.000', { exact: true }).waitFor();
+    await detail.getByText('BERAS UJI 5 KG', { exact: true }).waitFor();
+    assert.equal(await detail.getByText('BARANG STRUK UJI', { exact: true }).count(), 0);
+    assert.equal(await detail.getByText('BARANG CABANG LAIN', { exact: true }).count(), 0);
+    await captureFinancial(page, 'transaksi-struk-tunai');
+    await detail.getByRole('button', { name: 'Kembali', exact: true }).click();
+    await page.getByRole('button', { name: /SL-UJI-CASH-LEGACY/ }).click();
+    await detail.getByText('Belum ada rincian barang pada struk ini.').waitFor();
+    const own = await page.request.get(`${B}/api/transaksi/struk/6`);
+    assert.equal(own.status(), 200);
+    assert.match(own.headers()['cache-control'], /no-store/);
+    assert.equal((await page.request.get(`${B}/api/transaksi/struk/7?nik=${MEMBERS.b.nik}`)).status(), 404);
+    assert.equal((await page.request.get(`${B}/api/transaksi/struk/8`)).status(), 404);
+    assert.equal((await fetch(`${B}/api/transaksi/struk/6`)).status, 401);
   });
   await step('PPOB validates the number and never shows invented prices', async () => {
     await page.goto(`${B}/layanan/pulsa`);
@@ -350,6 +506,56 @@ try {
       const unnamed = await page.evaluate(() => [...document.querySelectorAll('button, a[href]')].filter((el) => !(el.getAttribute('aria-label') || el.textContent?.trim())).length);
       assert.equal(unnamed, 0, `${p} has unnamed controls`);
     }
+  });
+  if (process.env.E2E_WEBKIT === '1') await step('mobile WebKit: dock, empty payroll, member isolation and receipt retry', async () => {
+    const ios = await webkit.launch({ headless: true });
+    try {
+      const context = await ios.newContext({ ...devices['iPhone 13'], locale: 'id-ID', timezoneId: 'Asia/Jakarta', storageState: await ctx.storageState() });
+      const mobile = await context.newPage();
+      await mobile.goto(`${B}/potongan`);
+      await mobile.addStyleTag({ content: ':root { --safe-bottom: 34px; }' });
+      const last = mobile.getByRole('button', { name: /Lihat rincian potongan payroll/ }).last();
+      await last.waitFor();
+      for (const [width, height] of [[320, 568], [390, 844], [430, 932], [844, 390]]) {
+        await mobile.setViewportSize({ width, height });
+        await mobile.evaluate(() => window.scrollTo(0, 0));
+        await assertDeductionDock(mobile);
+        await mobile.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+        const ctaBox = await assertDeductionDock(mobile);
+        const row = await last.boundingBox();
+        assert.ok(row && row.y >= 76 && row.y + row.height < ctaBox.y);
+        assert.equal(await mobile.evaluate(() => document.documentElement.scrollWidth > window.innerWidth), false);
+      }
+      await mobile.setViewportSize({ width: 390, height: 844 });
+      await last.tap();
+      await mobile.getByRole('dialog').getByText('Rincian potongan payroll').waitFor();
+      await captureFinancial(mobile, 'webkit-potongan-detail');
+      await context.close();
+
+      const second = await ios.newContext({ ...devices['iPhone 13'], locale: 'id-ID', timezoneId: 'Asia/Jakarta', serviceWorkers: 'block' });
+      await second.route('**/api/transaksi/struk/7', (route) => route.fulfill({ status: 503, json: { error: 'UNAVAILABLE' } }), { times: 1 });
+      const other = await second.newPage();
+      await other.goto(`${B}/potongan`);
+      await other.fill('#identity', MEMBERS.b.email);
+      await other.fill('#password', TEST_PASSWORD);
+      await other.click('button[type=submit]');
+      await other.waitForURL('**/pin**');
+      for (const digit of MEMBERS.b.pin) await other.getByRole('button', { name: `Angka ${digit}`, exact: true }).tap();
+      await other.waitForURL('**/potongan');
+      await other.getByText('Belum ada potongan tercatat', { exact: true }).waitFor();
+      await assertDeductionDock(other);
+      await other.goto(`${B}/transaksi`);
+      const cash = other.getByRole('button', { name: /SL-UJI-CASH-B/ });
+      await cash.getByText('Selesai', { exact: true }).waitFor();
+      assert.equal(await other.getByRole('button', { name: /SL-UJI-CASH-A/ }).count(), 0);
+      assert.equal((await other.request.get(`${B}/api/transaksi/struk/6`)).status(), 404);
+      await cash.tap();
+      const detail = other.getByRole('dialog');
+      await detail.getByText('Rincian barang belum dapat dimuat.').waitFor();
+      await detail.getByRole('button', { name: 'Coba lagi', exact: true }).tap();
+      await detail.getByText('Menampilkan 50 barang pertama dari struk ini.').waitFor();
+      await second.close();
+    } finally { await ios.close(); }
   });
   await step('logout revokes the session; protected screens redirect again', async () => {
     await page.goto(`${B}/lainnya`);

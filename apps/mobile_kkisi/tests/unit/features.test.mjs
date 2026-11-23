@@ -172,8 +172,20 @@ test('WS-04 financial reconciliation: Anuitas vs Flat loan schedule, schedule in
   const payrollRows = [{ id: 1, docNo: 'POT-202610', total: rowAmounts.total_potongan, toko: { TOKO_TAMBUN: '250000.0000', TOKO_MJ: '0.0000', TOKO_GIIC: '0.0000' }, amounts: rowAmounts }];
   const appHistory = [{ id: 1, docNo: 'POT-202610', header: { state: 'OK', period: '2026-10', status: 'APPROVED' }, total4: 9_000_001_000, toko4: 2_500_000_000 }];
   const periods = buildDeductionPeriods(appHistory, payrollRows);
-  assert.equal(periods[0].status.label, 'Selesai');
+  assert.equal(periods[0].status.label, 'Disetujui');
   assert.equal(periods[0].total4, 9_000_001_000);
   assert.equal(periods[0].totalMatches, true);
   assert.equal(periods[0].components.find((c) => c.key === 'SIMPANAN_SUKARELA')?.amount4, 500_001_000);
+  assert.equal(periods[0].reference, 'POT-202610');
+  const [mismatch] = buildDeductionPeriods(
+    [{ ...appHistory[0], total4: 9_000_000_000, header: { state: 'OK', period: '2026-9', status: 'OPEN' } }],
+    [{ ...payrollRows[0], amounts: { ...rowAmounts, total_potongan: '900000.0000' } }],
+  );
+  assert.equal(mismatch.periodKey, '2026-09');
+  assert.equal(mismatch.period, 'September 2026');
+  assert.equal(mismatch.componentSum4, 9_000_001_000);
+  assert.equal(mismatch.totalMatches, false);
+  const [unknown] = buildDeductionPeriods([{ ...appHistory[0], docNo: '', header: { state: 'MISSING' } }], payrollRows);
+  assert.equal(unknown.reference, null);
+  assert.equal(unknown.period, 'Periode tidak tercatat');
 });

@@ -115,7 +115,7 @@ test('P0: the production reader view list is exactly the app view template (no t
   const views = (sql, db) => [...sql.matchAll(/^CREATE OR REPLACE VIEW (\w+) AS (SELECT .+ FROM (\w+)\.(\w+));$/gm)].map((m) => [m[1], m[2].replace(m[3], db), m[4]]);
   const template = views(readFileSync(new URL('../../db/reader/001_member_read_views.sql', import.meta.url), 'utf8').replaceAll('{{LEGACY_DB}}', 'X'), 'X');
   const production = views(readFileSync(new URL('../../../../docs/migration/sql/mobile-member-pwa-production.sql', import.meta.url), 'utf8'), 'X');
-  assert.equal(template.length, 27);
+  assert.equal(template.length, 28);
   assert.deepEqual(production, template);
   for (const [name, , source] of template) assert.equal(name, source, 'a view keeps its table name so the app SQL is unchanged');
 });
