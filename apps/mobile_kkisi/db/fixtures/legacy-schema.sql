@@ -147,6 +147,42 @@ CREATE TABLE `db_sales` (
   PRIMARY KEY (`id`) USING BTREE
 ) ENGINE=InnoDB AUTO_INCREMENT=243607 DEFAULT CHARSET=latin1 COLLATE=latin1_swedish_ci ROW_FORMAT=COMPACT
 ;
+CREATE TABLE `db_salesitems` (
+  `id` int(11) NOT NULL AUTO_INCREMENT,
+  `sales_id` int(11) NOT NULL,
+  `customer_id` int(11) DEFAULT NULL,
+  `item_id` int(11) NOT NULL,
+  `barcode` varchar(50) NOT NULL,
+  `sales_code` varchar(50) NOT NULL DEFAULT '',
+  `sales_status` varchar(50) NOT NULL,
+  `sales_qty` int(11) NOT NULL,
+  `description` text NOT NULL,
+  `purchase_price` decimal(18,2) NOT NULL,
+  `purchase_price_pack` decimal(18,2) NOT NULL,
+  `price_per_unit` double(18,2) NOT NULL,
+  `price_per_pack` double(18,2) NOT NULL,
+  `tax_id` int(11) NOT NULL,
+  `tax_amt` double(18,2) DEFAULT NULL,
+  `tax_type` varchar(50) NOT NULL,
+  `discount_type` varchar(50) NOT NULL,
+  `discount_input` double(18,2) NOT NULL,
+  `discount_amt` double(18,2) NOT NULL,
+  `unit_total_cost` double(18,2) NOT NULL,
+  `total_cost` double(18,2) NOT NULL,
+  `status` int(11) NOT NULL,
+  `company_id` int(11) NOT NULL,
+  `item_type` varchar(50) NOT NULL,
+  `id_kasir` int(11) DEFAULT NULL,
+  `id_buka_kasir` int(11) DEFAULT NULL,
+  `nomor_tujuan` varchar(50) DEFAULT NULL,
+  `nama_tujuan` varchar(50) DEFAULT NULL,
+  `daya_meter` varchar(50) DEFAULT NULL,
+  `ppob_type` varchar(50) DEFAULT NULL,
+  `ppob_operator` varchar(50) DEFAULT NULL,
+  `ppob_sn` varchar(50) DEFAULT NULL,
+  PRIMARY KEY (`id`) USING BTREE
+) ENGINE=InnoDB DEFAULT CHARSET=latin1 COLLATE=latin1_swedish_ci ROW_FORMAT=COMPACT
+;
 CREATE TABLE `db_salesreturn` (
   `id` int(11) NOT NULL AUTO_INCREMENT,
   `return_code` varchar(50) NOT NULL,

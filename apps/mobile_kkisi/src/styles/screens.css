@@ -391,10 +391,6 @@ body:has(.install-toast) [data-screen="masuk"] .content {
 .mutation-values { text-align: right; flex: none; display: flex; flex-direction: column; align-items: flex-end; gap: 5px; }
 .mutation-values > strong { color: var(--blue); font-size: 13px; }
 .mutation-values > strong.out { color: var(--navy); }
-.payroll-row { padding: 16px 0; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.payroll-row strong { font-size: 13px; font-weight: 600; }
-.payroll-row small { display: block; font-size: 11px; color: var(--muted); margin-top: 4px; }
-.payroll-row b { font-size: 14px; font-weight: 600; white-space: nowrap; }
 .kind-option { display: flex; align-items: center; text-align: left; width: 100%; gap: 12px; background: #fff; padding: 13px 0; min-height: 76px; text-decoration: none; color: var(--navy); }
 .kind-option + .kind-option { border-top: 1px solid var(--line); }
 .kind-option > span:nth-child(2) { flex: 1; }
@@ -455,6 +451,14 @@ body:has(.install-toast) [data-screen="masuk"] .content {
 .history-row small { font-size: 11px; color: var(--muted); display: block; margin-top: 3px; }
 .history-row .right { text-align: right; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
 .history-row b { font-size: 13px; font-weight: 600; white-space: nowrap; }
+.disclosure-row { width: 100%; min-height: 52px; text-align: left; background: var(--surface); }
+.disclosure-row > span:first-child { min-width: 0; flex: 1; overflow-wrap: anywhere; }
+.disclosure-row .right { max-width: 58%; gap: 3px; }
+.disclosure-row .right b, .disclosure-row .status { white-space: normal; overflow-wrap: anywhere; }
+.receipt-items { margin-top: 18px; }
+.receipt-items h3 { font-size: 13px; margin-bottom: 10px; }
+.receipt-items p { font-size: 12px; color: var(--muted); margin-top: 8px; }
+.receipt-items .history-row > div { min-width: 0; overflow-wrap: anywhere; }
 
 /* ------------------------------------------------------------------ Saldo Kredit Toko */
 .credit-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
@@ -586,18 +590,14 @@ body:has(.install-toast) [data-screen="masuk"] .content {
 .component-icon svg { width: 20px; height: 20px; }
 .component-name { flex: 1; min-width: 0; font-size: 11px; font-weight: 500; line-height: 1.6; text-transform: uppercase; }
 .component-row strong { font-size: 13px; font-weight: 600; white-space: nowrap; }
-.component-count { font-size: 11px; color: var(--muted); }
-.period-card { border: 1px solid var(--line); border-radius: 16px; display: flex; align-items: flex-start; gap: 11px; padding: 16px 14px; }
-.period-card + .period-card { margin-top: 10px; }
+.period-list { padding: 0; margin: 0; list-style: none; display: grid; gap: 10px; }
+.period-card { border: 1px solid var(--line); border-radius: 16px; display: flex; align-items: center; gap: 9px; padding: 14px 11px; width: 100%; background: var(--surface); text-align: left; }
 .period-icon { width: 36px; height: 38px; border-radius: 12px; display: flex; align-items: center; justify-content: center; flex: none; background: var(--surface-muted); color: var(--muted); }
 .period-icon svg { width: 20px; height: 20px; }
 .period-copy { flex: 1; min-width: 0; }
-.period-copy h3 { font: 600 13px var(--font-body); line-height: 1.5; }
-.period-copy p { font-size: 10px; line-height: 1.6; color: var(--muted); margin-top: 3px; overflow-wrap: anywhere; }
-.period-copy .status { margin-top: 9px; }
+.period-copy > strong { display: block; font: 600 13px var(--font-body); line-height: 1.5; overflow-wrap: anywhere; }
+.period-copy .status { margin-top: 5px; white-space: normal; }
 .period-card > strong { font-size: 13px; font-weight: 600; line-height: 1.5; white-space: nowrap; }
-.apply-change { display: flex; align-items: center; justify-content: center; gap: 12px; margin-top: 20px; }
-.apply-change svg { width: 17px; height: 17px; }
 .shu-row { display: flex; align-items: center; gap: 10px; padding: 16px 0; min-height: 76px; }
 .shu-row .type-icon { width: 36px; height: 36px; border-radius: 12px; }
 .shu-row .type-icon svg { width: 20px; height: 20px; }

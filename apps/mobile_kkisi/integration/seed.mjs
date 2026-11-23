@@ -26,7 +26,7 @@ export async function seed(_env, rootPassword, port, database) {
   const run = (sql, params = []) => db.query(sql, params);
   await run("SET SESSION sql_mode = ''");
   const tables = ['users', 'm_anggota', 'trans_simpanan', 'trans_simpanan_dtl', 'm_simpanan_aktif', 'trans_simpanan_pengajuan', 'trans_simpanan_penarikan', 'trans_pinjaman', 'trans_pinjaman_dtl',
-    'trans_pinjaman_pengajuan', 'm_pinjaman_mobile', 'm_jenis_pinjaman', 'trans_potongan_matrix', 'trans_potongan_bulanan', 'trans_shu', 'trans_shu_dtl', 'db_sales', 'db_salesreturn', 'db_company',
+    'trans_pinjaman_pengajuan', 'm_pinjaman_mobile', 'm_jenis_pinjaman', 'trans_potongan_matrix', 'trans_potongan_bulanan', 'trans_shu', 'trans_shu_dtl', 'db_sales', 'db_salesitems', 'db_salesreturn', 'db_company',
     'db_items', 'db_category', 'db_units', 'orders', 'wishlists', 'products', 'faqs', 'notifications'];
   for (const t of tables) await run(`TRUNCATE TABLE \`${t}\``);
   await run('DELETE FROM kkisi_member_auth.member_sessions');
@@ -77,7 +77,6 @@ export async function seed(_env, rootPassword, port, database) {
   for (const off of [-4, -3, -2, -1]) { await saving(M.a.nik, 'SIMPANAN WAJIB', 'APPROVED', 'SETORAN', off, 100000); await saving(M.a.nik, 'SIMPANAN SUKARELA', 'APPROVED', 'SETORAN', off, 50000); }
   await saving(M.a.nik, 'SIMPANAN WAJIB', 'APPROVED', 'SALDO AWAL', -12, 1100000);
   await saving(M.a.nik, 'SIMPANAN SUKARELA', 'APPROVED', 'SALDO AWAL', -12, 650000);
-  await saving(M.a.nik, 'SIMPANAN SUKARELA', 'APPROVED', 'PENARIKAN', -2, 0, 100000);
   await saving(M.a.nik, 'SIMPANAN SUKARELA', 'OPEN', 'SETORAN', 0, 50000);
   await saving(M.b.nik, 'SIMPANAN WAJIB', 'APPROVED', 'SALDO AWAL', -12, 7770000);
 
@@ -86,7 +85,47 @@ export async function seed(_env, rootPassword, port, database) {
     ['MSA-UJI-2', 'SIMPANAN SUKARELA', M.a.nik, M.a.name, 'ANGGOTA', 50000, 50000, 1, at(-12).iso(1), 0],
     ['MSA-UJI-3', 'SIMPANAN WAJIB', M.b.nik, M.b.name, 'ANGGOTA', 100000, 100000, 1, at(-12).iso(1), 0],
   ]]);
-  await run('INSERT INTO trans_simpanan_penarikan (doc_no, doc_date, doc_status, nik_kar, jenis_simpanan, total_penarikan) VALUES (?,?,?,?,?,?)', ['PNR-UJI-1', at(-2).iso(20), 'APPROVED', M.a.nik, 'SIMPANAN SUKARELA', 100000]);
+  await run('INSERT INTO trans_simpanan_pengajuan (doc_no, doc_date, doc_status, jenis_simpanan, nik_kar, potongan, status_notif, is_mobile) VALUES (?,?,?,?,?,?,0,1)',
+    ['MSA-UJI-REQ', at(0).iso(5), 'OPEN', 'SIMPANAN SUKARELA', M.a.nik, 60000]);
+  // ---- withdrawals: independently recorded request and ledger statuses
+  const savingsType = 'SIMPANAN SUKARELA';
+  const withdrawal = (reference, date, status, amount, nik = M.a.nik) => run(
+    'INSERT INTO trans_simpanan_penarikan (doc_no, doc_date, doc_status, nik_kar, jenis_simpanan, total_penarikan) VALUES (?,?,?,?,?,?)',
+    [reference, date, status, nik, savingsType, amount]);
+  const withdrawalHeader = (reference, date, status) => run(
+    "INSERT INTO trans_simpanan (doc_no, doc_date, doc_status, doc_type, jenis_simpanan, jenis_transaksi, is_mobile) VALUES (?,?,?,'DEBIT',?,'TRANSFER',1)",
+    [reference, date, status, savingsType]);
+  const withdrawalLine = (reference, nik, debit, type, status, cashDate = null) => run(
+    'INSERT INTO trans_simpanan_dtl (doc_no, nik_kar, debit, jenis_simpanan, doc_status, tgl_cair) VALUES (?,?,?,?,?,?)',
+    [reference, nik, debit, type, status, cashDate]);
+  const withdrawalDebit = async (reference, date, status, debit, { nik = M.a.nik, type = savingsType, detailStatus = status, cashDate = null } = {}) => {
+    await withdrawalHeader(reference, date, status);
+    await withdrawalLine(reference, nik, debit, type, detailStatus, cashDate);
+  };
+  await withdrawal('PNR-UJI-1', '2025-09-11', 'POSTING', 100000);
+  await withdrawalDebit('PNR-UJI-1', '2025-09-11', 'APPROVED', 100000);
+  await withdrawal('PNR-UJI-OPEN', '2025-10-11', 'OPEN', 125000);
+  await withdrawal('PNR-UJI-POSTING', '2025-10-10', 'POSTING', 130000);
+  await withdrawalDebit('PNR-UJI-POSTING', '2025-10-10', 'POSTING', 130000, { detailStatus: null });
+  await withdrawal('PNR-UJI-REJECTED', '2025-09-10', 'POSTING', 140000);
+  await withdrawalDebit('PNR-UJI-REJECTED', '2025-09-10', 'REJECTED', 140000, { cashDate: '2025-09-20' });
+  await withdrawal('PNR-UJI-DIRECT', '2025-09-09', 'APPROVED', 110000);
+  await withdrawal('PNR-UJI-SHARED', '2025-09-08', 'OPEN', 150000);
+  await withdrawal('PNR-UJI-SHARED', '2025-09-08', 'OPEN', 190000, M.b.nik);
+  await withdrawal('PNR-UJI-FOREIGN', '2025-09-07', 'POSTING', 160000);
+  await withdrawalDebit('PNR-UJI-FOREIGN', '2025-09-07', 'APPROVED', 160000, { nik: M.b.nik });
+  await withdrawal('PNR-UJI-ZERO-DATE', '0000-00-00', 'REJECTED', 180000);
+  const auditNik = M.resignedAndActive.nik;
+  await withdrawal('PNR-UJI-DUPHEADER', '2025-09-06', 'POSTING', 170000, auditNik);
+  await withdrawalDebit('PNR-UJI-DUPHEADER', '2025-09-06', 'APPROVED', 170000, { nik: auditNik });
+  await withdrawalHeader('PNR-UJI-DUPHEADER', '2025-09-06', 'APPROVED');
+  await withdrawal('PNR-UJI-DUPDETAIL', '2025-09-06', 'POSTING', 175000, auditNik);
+  await withdrawalDebit('PNR-UJI-DUPDETAIL', '2025-09-06', 'APPROVED', 175000, { nik: auditNik });
+  await withdrawalLine('PNR-UJI-DUPDETAIL', M.b.nik, 175000, savingsType, 'APPROVED');
+  await withdrawal('PNR-UJI-AMOUNT', '2025-09-05', 'POSTING', 180000, auditNik);
+  await withdrawalDebit('PNR-UJI-AMOUNT', '2025-09-05', 'APPROVED', 180000.01, { nik: auditNik });
+  await withdrawal('PNR-UJI-TYPE', '2025-09-04', 'POSTING', 185000, auditNik);
+  await withdrawalDebit('PNR-UJI-TYPE', '2025-09-04', 'APPROVED', 185000, { nik: auditNik, type: 'SIMPANAN WAJIB' });
 
   // ---- loans: an active Flat 1 % regular loan for A (24 x Rp1.240.000), started 10 months ago; one loan for B (IDOR checks)
   const loan = async (docNo, nik, name, principal, months, startOffset, paidCount) => {
@@ -113,8 +152,9 @@ export async function seed(_env, rootPassword, port, database) {
     [1, 'PINJAMAN REGULAR', 1000000, 50000000, 6, 60, '1', 1], [2, 'KASBON', 100000, 2000000, 1, 10, '1', 1], [3, 'PINJAMAN KHUSUS', 1000000, 2000000, 1, 1, '1', 0]]]);
   await run("INSERT INTO m_jenis_pinjaman (id, jenis_pinjaman_code, jenis_pinjaman_name, jenis_bunga, is_active, max_angsuran, max_pinjaman) VALUES (1,'PINJAMAN REGULAR','PINJAMAN REGULAR','Flat','1',0,0),(3,'KASBON','KASBON','Flat','1',0,0)");
 
-  // ---- payroll: two approved monthly batches with A's recorded components
-  for (const [off, extra] of [[-2, -90000], [-1, 0]]) {   // chronological, as legacy inserts batches
+  // ---- payroll: 12 approved monthly batches with A's recorded components
+  for (let off = -12; off < 0; off++) {
+    const extra = off === -1 ? 0 : -90000;
     const mo = at(off); const no = `POT-UJI-${mo.y}${String(mo.m).padStart(2, '0')}`;
     await run('INSERT INTO trans_potongan_bulanan (doc_no, doc_date, doc_status, periode_potongan, periode_th, periode_bl, kd_group, total, is_mobile) VALUES (?,?,?,?,?,?,?,?,0)',
       [no, mo.iso(25), 'APPROVED', mo.iso(25), String(mo.y), String(mo.m).padStart(2, '0'), 'ANGGOTA', 1990000 + extra]);
@@ -144,17 +184,52 @@ export async function seed(_env, rootPassword, port, database) {
   items.push([34, 'BRG-UJI-0034', '8990000000034', 'PRODUK UJI NONAKTIF', 1, 1, 'Produk Jadi', 1, 0, 0, 9000]);
   await run('INSERT INTO db_items (id, item_code, custom_barcode, item_name, category_id, unit_id, type, company_id, status, status_so, sales_price) VALUES ?', [items]);
   const now = at(0), prev = at(-1);
-  const sale = (id, code, date, total, payment, company, ppob = 0, ppobType = null, nik = M.a.nik) => run(
-    'INSERT INTO db_sales (id, sales_code, customer_id, nik_kar, customer_name, grand_total, sales_status, sales_date, payment_type, company_id, ppob, ppob_type) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
-    [id, code, 0, nik, 'ANGGOTA UJI', total, 'Final', date, payment, company, ppob, ppobType]);
+  const lastDayPreviousMonth = prev.iso(new Date(Date.UTC(prev.y, prev.m, 0)).getUTCDate());
+  const sale = (id, code, date, total, payment, company, ppob = 0, ppobType = null, nik = M.a.nik, { customerId = 0, pos = 1, saleStatus = 'Final' } = {}) => run(
+    'INSERT INTO db_sales (id, sales_code, customer_id, nik_kar, customer_name, grand_total, sales_status, sales_date, payment_type, company_id, ppob, ppob_type, pos, status, payment_status) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,1,?)',
+    [id, code, customerId, nik, 'ANGGOTA UJI', total, saleStatus, date, payment, company, ppob, ppobType, pos, saleStatus === 'Final' ? 'Paid' : 'Unpaid']);
   await sale(1, 'SL-UJI-0001', now.iso(2), 350000, 'Kredit', 1);
   await sale(2, 'SL-UJI-0002', now.iso(5), 200000, 'Kredit', 1);
   await sale(3, 'SL-UJI-0003', now.iso(3), 11000, 'Tunai', 1, 1, 'PULSA');
-  await sale(4, 'SL-UJI-0004', prev.iso(28), 150000, 'Tunai', 2);
+  await sale(4, 'SL-UJI-0004', lastDayPreviousMonth, 150000, 'Tunai', 2);
   await sale(5, 'SL-UJI-0005', now.iso(4), 999000, 'Kredit', 1, 0, null, M.b.nik);
-  await run("INSERT INTO db_salesreturn (id, return_code, return_date, grand_total, sales_id, company_id, return_status) VALUES (1,'RT-UJI-0001',?,50000,2,1,'Final')", [`${now.iso(6)} 10:00:00`]);
+  await sale(6, 'SL-UJI-CASH-A', now.iso(8), 28000, 'Cash', 1, 0, null, M.a.nik, { customerId: M.a.memberId });
+  await sale(7, 'SL-UJI-CASH-B', now.iso(8), 39000, 'Cash', 1, 0, null, M.b.nik, { customerId: M.b.memberId });
+  await sale(8, 'SL-UJI-CASH-CONFLICT', now.iso(7), 29100, 'Cash', 1, 0, null, M.a.nik, { customerId: M.b.memberId });
+  await sale(9, 'SL-UJI-CASH-GUEST', now.iso(7), 29200, 'Cash', 1, 0, null, '0');
+  await sale(10, 'SL-UJI-CASH-DRAFT', now.iso(7), 29300, 'Cash', 1, 0, null, M.a.nik, { customerId: M.a.memberId, saleStatus: 'Quotation' });
+  await sale(11, 'SL-UJI-CASH-AMBIGUOUS', now.iso(7), 29400, 'Cash', 1, 0, null, M.resignedAndActive.nik);
+  await sale(12, 'SL-UJI-CASH-ID-ONLY', now.iso(7), 29500, 'Cash', 1, 0, null, '0', { customerId: M.a.memberId });
+  await sale(13, 'SL-UJI-CASH-LEGACY', now.iso(6), 16000, 'Tunai', 2);
+  await sale(14, 'SL-UJI-CASH-NON-POS', now.iso(7), 29600, 'Cash', 1, 0, null, M.a.nik, { customerId: M.a.memberId, pos: 0 });
+
+  const receiptLines = [
+    [6, 1, 1, 'BARANG STRUK UJI', 2, 14000, 28000, 'Final', 1, 'Produk Jadi'],
+    [6, 2, 1, 'BARANG CABANG LAIN', 1, 999, 999, 'Final', 1, 'Produk Jadi'],
+    [6, 1, 1, 'BARANG NONAKTIF', 1, 999, 999, 'Final', 0, 'Produk Jadi'],
+    [6, 1, 1, 'BARANG DRAF', 1, 999, 999, 'Quotation', 1, 'Produk Jadi'],
+    [6, 1, 1, 'LAYANAN NONBARANG', 1, 999, 999, 'Final', 1, 'PPOB'],
+    ...Array.from({ length: 51 }, () => [7, 1, 1, '', 1, 750, 750, 'Final', 1, 'Produk Jadi']),
+  ];
+  await run('INSERT INTO db_salesitems (sales_id, company_id, item_id, description, sales_qty, price_per_unit, total_cost, sales_status, status, item_type) VALUES ?', [receiptLines]);
+  const creditReturnedOn = `${now.iso(6)} 10:00:00`;
+  await run('INSERT INTO db_salesreturn (return_code, return_date, grand_total, sales_id, company_id, return_status, status, payment_type) VALUES ?', [[
+    ['RT-UJI-0001', creditReturnedOn, 50000, 2, 1, 'Return', 1, 'Kredit'],
+    ['RT-UJI-CREDIT-CANCEL', creditReturnedOn, 11000, 2, 1, 'Cancel', 1, 'Kredit'],
+    ['RT-UJI-CREDIT-INACTIVE', creditReturnedOn, 12000, 2, 1, 'Return', 0, 'Kredit'],
+    ['RT-UJI-CREDIT-WRONG-TENDER', creditReturnedOn, 13000, 2, 1, 'Return', 1, 'Cash'],
+  ]]);
+  const returnedOn = `${now.iso(9)} 10:00:00`;
+  await run('INSERT INTO db_salesreturn (return_code, return_date, grand_total, sales_id, company_id, return_status, status) VALUES ?', [[
+    ['RT-UJI-CASH-A', returnedOn, 7000, 6, 1, 'Return', 1],
+    ['RT-UJI-CASH-FOREIGN', returnedOn, 9000, 6, 2, 'Return', 1],
+    ['RT-UJI-CASH-INACTIVE', returnedOn, 9000, 6, 1, 'Return', 0],
+    ['RT-UJI-CASH-B-CANCEL', returnedOn, 9000, 7, 1, 'Cancel', 1],
+  ]]);
   await run(`INSERT INTO orders (id, order_code, customer_id, id_anggota, nik_kar, payment_status, order_status, order_group_id, order_amount, shipping_method_id, order_type, ppob, ppob_type, in_proses, created_at)
-    VALUES (1,'ORD-UJI-0001',?,?,?,'paid','pending','grp-uji-1',102000,0,'default_type',1,'PLN',1,?)`, [String(M.a.userId), M.a.memberId, M.a.nik, `${now.iso(1)} 09:15:00`]);
+    VALUES (1,'ORD-UJI-0001',?,?,?,'paid','pending','grp-uji-1',102000,0,'default_type',1,'PLN',1,?)`, [String(M.a.userId), M.a.memberId, M.a.nik, `${now.iso(1)} 00:00:00`]);
+  await run(`INSERT INTO orders (id, order_code, customer_id, id_anggota, nik_kar, payment_status, order_status, order_group_id, order_amount, shipping_method_id, order_type, ppob, ppob_type, in_proses, created_at)
+    VALUES (2,'ORD-UJI-BOUNDARY',?,?,?,'paid','delivered','grp-uji-2',23000,0,'default_type',0,'',0,?)`, [String(M.a.userId), M.a.memberId, M.a.nik, `${lastDayPreviousMonth} 23:59:59`]);
 
   await run("INSERT INTO products (id, name, unit, unit_price, purchase_price, variant_product, shipping_cost, multiply_qty, temp_shipping_cost, is_shipping_cost_updated, ppob, paket_data, profit_margin, admin, driver_emoney, komisi) VALUES (5,'BERAS UJI 5 KG','Pcs',75000,0,0,0,0,0,0,0,0,0,0,0,0)");
   await run('INSERT INTO wishlists (customer_id, product_id) VALUES (?, 5)', [M.a.userId]);

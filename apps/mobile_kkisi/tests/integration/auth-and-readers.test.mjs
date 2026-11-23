@@ -11,10 +11,10 @@ import { authDeps, readerDb } from '../../src/server/container.ts';
 import { login, verifyPin, resolveMember, logout, pendingPinSession } from '../../src/server/auth/auth-service.ts';
 import { MemberMutationService, MysqlCommandLedgerStore } from '../../src/server/writers/member-mutations.ts';
 import { HttpMemberIntakeClient } from '../../src/server/writers/intake-client.ts';
-import { MysqlSavingsReader, readProfile, readLoans, readScheduleAggregate, readScheduleRows, readPayrollRows, readPayrollHeaders, readShu, readLoanProducts, readActiveDeductions, readLoanApplications } from '../../src/server/kosipa/member.reader.ts';
+import { MysqlSavingsReader, readProfile, readLoans, readScheduleAggregate, readScheduleRows, readPayrollRows, readPayrollHeaders, readShu, readLoanProducts, readActiveDeductions, readLoanApplications, readWithdrawals } from '../../src/server/kosipa/member.reader.ts';
 import { readCatalog, readCatalogCategories, readCatalogItems, readCreditUsage, readSales, readOrders } from '../../src/server/kosipa/store.reader.ts';
 import { readFavorites, readFaqs, readNotices } from '../../src/server/kosipa/content.reader.ts';
-import { buildSavingsSummary } from '../../src/features/savings/services/savings.ts';
+import { buildSavingsSummary, buildWithdrawals } from '../../src/features/savings/services/savings.ts';
 import { buildActiveLoan, isActiveLoan } from '../../src/features/loans/services/loans.ts';
 import { buildStoreCredit } from '../../src/features/store-credit/services/store-credit.ts';
 import { buildShuYears } from '../../src/features/shu/services/shu.ts';
@@ -133,6 +133,32 @@ test('savings: approved movements summed per type, pending kept apart', async ()
   assert.equal(deductions.length, 2);
 });
 
+test('withdrawals reconcile same-member ledger decisions and reject global reference and ownership conflicts', async () => {
+  const withdrawals = buildWithdrawals(await readWithdrawals(db, [A.nik]));
+  assert.deepEqual(withdrawals.map(({ reference, status, ledgerApproved }) => [reference, status.label, ledgerApproved]), [
+    ['PNR-UJI-OPEN', 'Menunggu persetujuan', false],
+    ['PNR-UJI-POSTING', 'Diproses', false],
+    ['PNR-UJI-1', 'Disetujui', true],
+    ['PNR-UJI-REJECTED', 'Ditolak', false],
+    ['PNR-UJI-DIRECT', 'Disetujui', false],
+    ['PNR-UJI-SHARED', 'Perlu konfirmasi koperasi', false],
+    ['PNR-UJI-FOREIGN', 'Perlu konfirmasi koperasi', false],
+    ['PNR-UJI-ZERO-DATE', 'Ditolak', false],
+  ]);
+  assert.equal(withdrawals[2].date, '11 Sep 2025');
+  assert.equal(withdrawals[3].date, '10 Sep 2025');
+  assert.equal(withdrawals[7].date, 'Tanggal tidak tercatat');
+  const other = buildWithdrawals(await readWithdrawals(db, [B.nik]));
+  assert.deepEqual(other.map(({ reference, amountSen }) => [reference, amountSen]), [['PNR-UJI-SHARED', 19_000_000]]);
+  const discrepancies = buildWithdrawals(await readWithdrawals(db, [MEMBERS.resignedAndActive.nik]));
+  assert.deepEqual(discrepancies.map(({ reference, status }) => [reference, status.label]), [
+    ['PNR-UJI-DUPDETAIL', 'Perlu konfirmasi koperasi'],
+    ['PNR-UJI-DUPHEADER', 'Perlu konfirmasi koperasi'],
+    ['PNR-UJI-AMOUNT', 'Perlu konfirmasi koperasi'],
+    ['PNR-UJI-TYPE', 'Perlu konfirmasi koperasi'],
+  ]);
+});
+
 test('loan: schedule aggregate and status window for the active loan', async () => {
   const [h] = await readLoans(db, [A.nik]);
   assert.ok(isActiveLoan(h));
@@ -150,7 +176,7 @@ test('loan: schedule aggregate and status window for the active loan', async () 
 
 test('payroll rows, headers and SHU (published years only)', async () => {
   const rows = await readPayrollRows(db, [A.nik], 12);
-  assert.equal(rows.length, 2);
+  assert.equal(rows.length, 12);
   assert.equal(rows[0].amounts.total_potongan, '1990000.0000');
   const headers = await readPayrollHeaders(db, rows.map((r) => r.docNo));
   assert.ok(headers.every((h) => h.headerCount === 1 && h.header.status === 'APPROVED'));
@@ -168,7 +194,9 @@ test('store credit follows the POS rule (Kredit+Final this month minus returns)'
   assert.equal(credit.limitSen, 5_000_000 * 100);
   assert.equal(credit.usedSen, 500_000 * 100);
   assert.equal(credit.remainingSen, 4_500_000 * 100);
-  assert.equal((await readOrders(db, [A.nik], 10)).length, 1);
+  const previous = businessMonth(new Date(), -1);
+  assert.deepEqual((await readOrders(db, [A.nik], 10, { from: m.start, toExclusive: m.endExclusive })).map((row) => row.code), ['ORD-UJI-0001']);
+  assert.deepEqual((await readOrders(db, [A.nik], 10, { from: previous.start, toExclusive: previous.endExclusive })).map((row) => row.code), ['ORD-UJI-BOUNDARY']);
 });
 
 test('catalog: scope, search, sort, prices from the server', async () => {

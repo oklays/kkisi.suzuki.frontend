@@ -388,6 +388,39 @@ CREATE TABLE `db_units` (
   PRIMARY KEY (`id`) USING BTREE
 ) ENGINE=InnoDB DEFAULT CHARSET=latin1 COLLATE=latin1_swedish_ci ROW_FORMAT=COMPACT;
 
+CREATE TABLE `db_salesreturn` (
+  `id` int(11) NOT NULL AUTO_INCREMENT,
+  `return_code` varchar(50) NOT NULL,
+  `return_date` datetime NOT NULL,
+  `customer_id` int(11) NOT NULL,
+  `reference_no` varchar(50) NOT NULL,
+  `grand_total` double(18,2) NOT NULL,
+  `paid_amount` double(18,2) NOT NULL,
+  `sales_id` int(11) DEFAULT NULL,
+  `other_charges_amt` double(18,2) NOT NULL,
+  `tot_discount_to_all_amt` double(18,2) NOT NULL,
+  `return_status` varchar(50) NOT NULL,
+  `pos` varchar(50) NOT NULL,
+  `payment_status` int(11) NOT NULL,
+  `other_charges_input` decimal(18,2) DEFAULT NULL,
+  `other_charges_tax_id` int(11) DEFAULT NULL,
+  `discount_to_all_input` decimal(18,2) NOT NULL,
+  `subtotal` double(18,2) NOT NULL,
+  `return_note` text NOT NULL,
+  `round_off` double(18,2) NOT NULL,
+  `created_by` varchar(100) NOT NULL,
+  `created_date` date NOT NULL,
+  `created_time` timestamp NOT NULL DEFAULT current_timestamp() ON UPDATE current_timestamp(),
+  `system_ip` varchar(50) NOT NULL,
+  `system_name` varchar(100) NOT NULL,
+  `status` int(11) NOT NULL,
+  `company_id` int(11) NOT NULL,
+  `discount_to_all_type` varchar(50) NOT NULL,
+  `payment_type` varchar(50) NOT NULL,
+  `id_kasir` int(11) NOT NULL,
+  PRIMARY KEY (`id`) USING BTREE
+) ENGINE=InnoDB DEFAULT CHARSET=latin1 COLLATE=latin1_swedish_ci ROW_FORMAT=COMPACT;
+
 -- Explicit synthetic-test marker; this is never loaded into the existing staging database.
 CREATE TABLE `_pos_test_marker` (
   `id` int NOT NULL,

@@ -8,10 +8,15 @@ import { readCreditUsage, readPpobUsage, readSales } from '../../../server/kosip
 import { getProfileRow } from '../../member/services/member.server.ts';
 import { buildPpobCredit, buildPurchases, buildStoreCredit } from './store-credit.ts';
 
+export const MONTH_CREDIT_PURCHASE_LIMIT = 50;
+const getCreditMonth = cache(() => {
+  const now = new Date();
+  return { now, month: businessMonth(now) };
+});
+
 export const getStoreCredit = cache(async () => attempt(async () => {
   await requireMember();
-  const now = new Date();
-  const month = businessMonth(now);
+  const { now, month } = getCreditMonth();
   const profile = await getProfileRow();
   // The POS rule matches nik_kar exactly with the member record's NIK (kosipa-member.repository.ts storeCredit).
   const usage = await readCreditUsage(readerDb(), profile.nik, month.start, month.endExclusive);
@@ -19,17 +24,19 @@ export const getStoreCredit = cache(async () => attempt(async () => {
 }));
 
 export const getMonthCreditPurchases = cache(async () => {
-  const m = await requireMember();
+  await requireMember();
   return attempt(async () => {
-    const month = businessMonth(new Date());
-    return buildPurchases(await readSales(readerDb(), m.nikKeys, { from: month.start, toExclusive: month.endExclusive, kreditOnly: true, limit: 50 }));
+    const { month } = getCreditMonth();
+    const profile = await getProfileRow();
+    const rows = await readSales(readerDb(), [profile.nik], { from: month.start, toExclusive: month.endExclusive, kreditOnly: true, limit: MONTH_CREDIT_PURCHASE_LIMIT });
+    return { month: month.key, purchases: buildPurchases(rows) };
   });
 });
 
 export const getPpobCredit = cache(async () => {
   await requireMember();
   return attempt(async () => {
-    const month = businessMonth(new Date());
+    const { month } = getCreditMonth();
     const [profile, store] = await Promise.all([getProfileRow(), getStoreCredit()]);
     if (store.state !== 'ok') throw new Error('store credit unavailable');
     const used = await readPpobUsage(readerDb(), profile.nik, month.start, month.endExclusive);

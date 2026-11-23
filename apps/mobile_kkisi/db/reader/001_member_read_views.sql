@@ -28,6 +28,7 @@ CREATE OR REPLACE VIEW trans_potongan_bulanan AS SELECT * FROM {{LEGACY_DB}}.tra
 CREATE OR REPLACE VIEW trans_shu AS SELECT * FROM {{LEGACY_DB}}.trans_shu;
 CREATE OR REPLACE VIEW trans_shu_dtl AS SELECT * FROM {{LEGACY_DB}}.trans_shu_dtl;
 CREATE OR REPLACE VIEW db_sales AS SELECT * FROM {{LEGACY_DB}}.db_sales;
+CREATE OR REPLACE VIEW db_salesitems AS SELECT id, sales_id, company_id, item_id, sales_qty, price_per_unit, total_cost, sales_status, status, item_type FROM {{LEGACY_DB}}.db_salesitems;
 CREATE OR REPLACE VIEW db_salesreturn AS SELECT * FROM {{LEGACY_DB}}.db_salesreturn;
 CREATE OR REPLACE VIEW db_company AS SELECT * FROM {{LEGACY_DB}}.db_company;
 CREATE OR REPLACE VIEW db_items AS SELECT * FROM {{LEGACY_DB}}.db_items;
