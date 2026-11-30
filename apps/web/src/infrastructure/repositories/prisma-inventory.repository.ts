@@ -1,5 +1,5 @@
 import { Prisma, type PrismaClient } from '@prisma/client';
-import { InventoryError, calculateStockCount, type StockOpname, type StockOpnameDetail, type StockOpnameLine, type Warehouse, type WarehouseInput, type StockOpnameCreate, type StockOpnameCount } from '@koperasi/domain/inventory';
+import { InventoryError, MAX_IMPORT_ISSUES, MAX_STOCK_OPNAME_LINES, calculateStockCount, type StockOpnameImport, type StockOpnameImportIssue, type StockOpnameImportIssueReason, type StockOpnameImportResult, type StockOpname, type StockOpnameDetail, type StockOpnameLine, type Warehouse, type WarehouseInput, type StockOpnameCreate, type StockOpnameCount } from '@koperasi/domain/inventory';
 import type { InventoryContext, InventoryRepository } from '@koperasi/application/inventory';
 import { prisma } from '../db/prisma.ts';
 import { capLockWait } from '../db/lock-wait.ts';
@@ -19,10 +19,12 @@ async function documentRow(db: Db, ctx: InventoryContext, id: number, lock = fal
   const rows = await db.$queryRaw<DocumentRow[]>(Prisma.sql`SELECT ${documentFields} FROM db_inventory_so WHERE company_id = ${ctx.companyId} AND id = ${id} ${lock ? Prisma.sql`FOR UPDATE` : Prisma.empty}`);
   return rows[0];
 }
-// Writes (locked) stay capped at 500 lines. The read-only detail view also shows legacy whole-store documents
-// (production: up to 1,681 lines), so it allows 5,000.
-const MAX_LOCKED_LINES = 500;
-const MAX_READ_LINES = 5000;
+// Legacy whole-store documents reach 1,681 lines in production; locked writes and reads share one cap.
+const MAX_LOCKED_LINES = MAX_STOCK_OPNAME_LINES;
+const MAX_READ_LINES = MAX_STOCK_OPNAME_LINES;
+// Statements touching many lines are sent in chunks so a large document costs a handful of round trips, not thousands.
+const CHUNK = 200;
+const chunks = <T,>(values: T[], size = CHUNK): T[][] => { const out: T[][] = []; for (let i = 0; i < values.length; i += size) out.push(values.slice(i, i + size)); return out; };
 async function documentLines(db: Db, id: number, lock = false): Promise<LineRow[]> {
   const max = lock ? MAX_LOCKED_LINES : MAX_READ_LINES;
   const rows = await db.$queryRaw<LineRow[]>(Prisma.sql`SELECT ${lineFields} FROM db_inventory_so_dtl WHERE so_id = ${id} ORDER BY item_id,id LIMIT ${max + 1} ${lock ? Prisma.sql`FOR UPDATE` : Prisma.empty}`);
@@ -69,7 +71,7 @@ export class PrismaInventoryRepository implements InventoryRepository {
     const rows = await this.read.$queryRaw<{ id: number; item_name: string; custom_barcode: string; stock: number; status_so: number }[]>(Prisma.sql`SELECT id,item_name,custom_barcode,stock,status_so FROM db_items
       WHERE company_id = ${ctx.companyId} AND status = 1 AND type = 'Produk Jadi' AND custom_barcode <> 'SALDOPPOB'
       ${term ? Prisma.sql`AND (item_name LIKE ${like} OR item_code LIKE ${like} OR custom_barcode LIKE ${like} OR custom_barcode_pack LIKE ${like})` : Prisma.empty}
-      ORDER BY item_name,id LIMIT 25`);
+      ORDER BY (custom_barcode = ${term}) DESC,item_name,id LIMIT 25`);
     return rows.map((r) => ({ id: r.id, name: r.item_name, barcode: r.custom_barcode, stock: r.stock, locked: r.status_so !== 0 }));
   }
   async warehouses(ctx: InventoryContext): Promise<Warehouse[]> {
@@ -139,38 +141,102 @@ export class PrismaInventoryRepository implements InventoryRepository {
       const document = await documentRow(tx, ctx, input.id, true);
       if (!document) throw new InventoryError('NOT_FOUND');
       owned(document, username);
-      const lines = await documentLines(tx, input.id, true); uniqueLines(lines);
-      const line = lines.find((l) => l.item_id === input.itemId);
-      if (!line && lines.length >= 500) throw new InventoryError('INVALID_INPUT');
-      const ids = [...new Set([...lines.map((l) => l.item_id), input.itemId])];
-      const items = await lockedItems(tx, ctx, ids);
-      if (items.length !== ids.length) throw new InventoryError('NOT_FOUND');
-      const item = items.find((i) => i.id === input.itemId); activeItem(item);
+      // The locked document row serializes counts per document; only the counted line and product are read for update, so a 1,600-line document costs the same as a 5-line one.
+      const found = await tx.$queryRaw<LineRow[]>(Prisma.sql`SELECT ${lineFields} FROM db_inventory_so_dtl WHERE so_id = ${input.id} AND item_id = ${input.itemId} ORDER BY id LIMIT 2 FOR UPDATE`);
+      if (found.length > 1) throw new InventoryError('INVALID_INPUT');
+      const line = found[0];
+      if (!line) {
+        const [{ total }] = await tx.$queryRaw<{ total: bigint }[]>(Prisma.sql`SELECT COUNT(*) AS total FROM db_inventory_so_dtl WHERE so_id = ${input.id}`);
+        if (Number(total) >= MAX_LOCKED_LINES) throw new InventoryError('INVALID_INPUT');
+      }
+      const [item] = await lockedItems(tx, ctx, [input.itemId]); activeItem(item);
       await checkCompeting(tx, ctx, input.id, [input.itemId]);
       if ((line && item.status_so !== 1) || (!line && item.status_so !== 0)) throw new InventoryError('STOCK_LOCKED');
       if (line && item.stock !== line.qty_system) throw new InventoryError('STOCK_CHANGED');
       const systemQty = line?.qty_system ?? item.stock, purchasePrice = (line?.purchase_price ?? item.purchase_price).toFixed(2);
-      const { adjustmentQty, subtotal } = calculateStockCount(systemQty, input.actualQty, purchasePrice);
+      const actualQty = input.mode === 'add' ? (line?.qty_actual ?? 0) + input.actualQty : input.actualQty;
+      const { adjustmentQty, subtotal } = calculateStockCount(systemQty, actualQty, purchasePrice);
       if (line) {
-        await tx.$executeRaw`UPDATE db_inventory_so_dtl SET qty_actual = ${input.actualQty},qty_adjust = ${adjustmentQty},sub_total = ${subtotal},note = ${input.note} WHERE id = ${line.id} AND so_id = ${input.id}`;
-        Object.assign(line, { qty_actual: input.actualQty, qty_adjust: adjustmentQty, sub_total: new Prisma.Decimal(subtotal), note: input.note });
+        await tx.$executeRaw`UPDATE db_inventory_so_dtl SET qty_actual = ${actualQty},qty_adjust = ${adjustmentQty},sub_total = ${subtotal},note = ${input.note} WHERE id = ${line.id} AND so_id = ${input.id}`;
       } else {
         const { day, time } = dates(now), barcode = item.custom_barcode.slice(0, 50), expiry = item.expire_date ?? '9999-12-31';
         await tx.$executeRaw`INSERT INTO db_inventory_so_dtl (so_id,item_id,barcode,nama_barang,qty_system,qty_actual,qty_adjust,purchase_price,sub_total,note,created_by,created_date,created_time,status,konsinyasi,expire,item_type)
-          VALUES (${input.id},${item.id},${barcode},${item.item_name},${systemQty},${input.actualQty},${adjustmentQty},${purchasePrice},${subtotal},${input.note},${username},${day},${time},1,${item.konsinyasi},${expiry},${item.type})`;
+          VALUES (${input.id},${item.id},${barcode},${item.item_name},${systemQty},${actualQty},${adjustmentQty},${purchasePrice},${subtotal},${input.note},${username},${day},${time},1,${item.konsinyasi},${expiry},${item.type})`;
         const changed = await tx.$executeRaw`UPDATE db_items SET status_so = 1 WHERE company_id = ${ctx.companyId} AND id = ${item.id} AND status_so = 0`;
         if (changed !== 1) throw new InventoryError('STOCK_LOCKED');
-        lines.push({ id: 0, item_id: item.id, nama_barang: item.item_name, barcode, qty_system: systemQty, qty_actual: input.actualQty, qty_adjust: adjustmentQty, purchase_price: new Prisma.Decimal(purchasePrice), sub_total: new Prisma.Decimal(subtotal), note: input.note });
-        lines.sort((a, b) => a.item_id - b.item_id);
       }
-      return toDetail(document, lines);
+      return toDetail(document, await documentLines(tx, input.id));
+    });
+  }
+  async importCounts(ctx: InventoryContext, input: StockOpnameImport, now: Date): Promise<StockOpnameImportResult> {
+    return this.transaction(ctx, false, async (tx, username) => {
+      const document = await documentRow(tx, ctx, input.id, true);
+      if (!document) throw new InventoryError('NOT_FOUND');
+      owned(document, username);
+      const existing = await documentLines(tx, input.id, true); uniqueLines(existing);
+      const byItem = new Map(existing.map((l) => [l.item_id, l]));
+      const issues: StockOpnameImportIssue[] = [];
+      const flag = (row: { line: number; barcode: string }, reason: StockOpnameImportIssueReason) => { issues.push({ line: row.line, barcode: row.barcode, reason }); };
+      const seen = new Set<string>(), rows: StockOpnameImport['rows'] = [];
+      for (const row of input.rows) { const key = row.barcode.toLowerCase(); if (seen.has(key)) flag(row, 'DUPLICATE_BARCODE'); else { seen.add(key); rows.push(row); } }
+      const resolved = new Map<string, number | null>();
+      for (const part of chunks(rows, 1000)) {
+        const found = await tx.$queryRaw<{ id: number; custom_barcode: string }[]>(Prisma.sql`SELECT id,custom_barcode FROM db_items WHERE company_id = ${ctx.companyId} AND custom_barcode IN (${Prisma.join(part.map((r) => r.barcode))})`);
+        for (const f of found) { const key = f.custom_barcode.trim().toLowerCase(); resolved.set(key, resolved.has(key) ? null : f.id); }
+      }
+      const ids = [...new Set([...resolved.values()].filter((id): id is number => id !== null))];
+      const items = new Map((await lockedItems(tx, ctx, ids)).map((i) => [i.id, i]));
+      const competing = new Set<number>();
+      if (ids.length) {
+        const rowsFound = await tx.$queryRaw<{ item_id: number }[]>(Prisma.sql`SELECT d.item_id FROM db_inventory_so_dtl d JOIN db_inventory_so s ON s.id = d.so_id
+          WHERE s.company_id = ${ctx.companyId} AND s.doc_status = 0 AND s.id <> ${input.id} AND d.item_id IN (${Prisma.join(ids)}) FOR UPDATE`);
+        for (const r of rowsFound) competing.add(r.item_id);
+      }
+      type Plan = { row: StockOpnameImport['rows'][number]; item: ItemRow; line?: LineRow; adjustmentQty: number; subtotal: string; price: string };
+      const plan: Plan[] = [];
+      let lineCount = existing.length;
+      for (const row of rows) {
+        const itemId = resolved.get(row.barcode.trim().toLowerCase());
+        if (itemId === undefined) { flag(row, 'UNKNOWN_BARCODE'); continue; }
+        if (itemId === null) { flag(row, 'AMBIGUOUS_BARCODE'); continue; }
+        const item = items.get(itemId);
+        if (!item || item.status !== 1 || item.type !== 'Produk Jadi' || item.custom_barcode === 'SALDOPPOB') { flag(row, 'ITEM_INACTIVE'); continue; }
+        const line = byItem.get(itemId);
+        if (competing.has(itemId) || (line && item.status_so !== 1) || (!line && item.status_so !== 0)) { flag(row, 'STOCK_LOCKED'); continue; }
+        if (line && item.stock !== line.qty_system) { flag(row, 'STOCK_CHANGED'); continue; }
+        if (!line && lineCount >= MAX_LOCKED_LINES) { flag(row, 'TOO_MANY_LINES'); continue; }
+        const price = (line?.purchase_price ?? item.purchase_price).toFixed(2);
+        let calculated: ReturnType<typeof calculateStockCount>;
+        try { calculated = calculateStockCount(line?.qty_system ?? item.stock, row.actualQty, price); } catch { flag(row, 'INVALID_ROW'); continue; }
+        if (!line) lineCount++;
+        plan.push({ row, item, line, price, ...calculated });
+      }
+      if (issues.length || input.dryRun) {
+        issues.sort((a, b) => a.line - b.line);
+        return { accepted: plan.length, issues: issues.slice(0, MAX_IMPORT_ISSUES), issuesTruncated: issues.length > MAX_IMPORT_ISSUES };
+      }
+      const { day, time } = dates(now);
+      const fresh = plan.filter((p) => !p.line), known = plan.filter((p) => p.line);
+      for (const part of chunks(fresh)) {
+        await tx.$executeRaw(Prisma.sql`INSERT INTO db_inventory_so_dtl (so_id,item_id,barcode,nama_barang,qty_system,qty_actual,qty_adjust,purchase_price,sub_total,note,created_by,created_date,created_time,status,konsinyasi,expire,item_type) VALUES ${Prisma.join(part.map(({ row, item, price, adjustmentQty, subtotal }) =>
+          Prisma.sql`(${input.id},${item.id},${item.custom_barcode.slice(0, 50)},${item.item_name},${item.stock},${row.actualQty},${adjustmentQty},${price},${subtotal},${row.note},${username},${day},${time},1,${item.konsinyasi},${item.expire_date ?? '9999-12-31'},${item.type})`))}`);
+        const changed = await tx.$executeRaw(Prisma.sql`UPDATE db_items SET status_so = 1 WHERE company_id = ${ctx.companyId} AND status_so = 0 AND id IN (${Prisma.join(part.map((p) => p.item.id))})`);
+        if (changed !== part.length) throw new InventoryError('STOCK_LOCKED');
+      }
+      for (const part of chunks(known)) {
+        const by = (value: (p: Plan) => string | number) => Prisma.join(part.map((p) => Prisma.sql`WHEN ${p.line!.id} THEN ${value(p)}`), ' ');
+        await tx.$executeRaw(Prisma.sql`UPDATE db_inventory_so_dtl SET qty_actual = CASE id ${by((p) => p.row.actualQty)} END, qty_adjust = CASE id ${by((p) => p.adjustmentQty)} END,
+          sub_total = CASE id ${by((p) => p.subtotal)} END, note = CASE id ${by((p) => p.row.note || p.line!.note || '')} END WHERE so_id = ${input.id} AND id IN (${Prisma.join(part.map((p) => p.line!.id))})`);
+      }
+      return { accepted: plan.length, issues: [], issuesTruncated: false, detail: toDetail(document, await documentLines(tx, input.id)) };
     });
   }
   async approve(ctx: InventoryContext, id: number, now: Date): Promise<StockOpnameDetail> {
     return this.transaction(ctx, false, async (tx, username) => {
       const document = await documentRow(tx, ctx, id, true);
       if (!document) throw new InventoryError('NOT_FOUND');
-      owned(document, username, false);
+      if (!toDocument(document).managed) throw new InventoryError('DOCUMENT_IMMUTABLE');
+      if (document.created_by !== username && !ctx.canSupervise) throw new InventoryError('FORBIDDEN');
       const lines = await documentLines(tx, id, true);
       if (document.doc_status === 1) return toDetail(document, lines);
       if (document.doc_status !== 0) throw new InventoryError('DOCUMENT_IMMUTABLE');
@@ -188,13 +254,16 @@ export class PrismaInventoryRepository implements InventoryRepository {
         return { line, item };
       });
       const { time } = dates(now);
-      for (const { line, item } of prepared) {
-        const changed = await tx.$executeRaw`UPDATE db_items SET stock = ${line.qty_actual},status_so = 0 WHERE company_id = ${ctx.companyId} AND id = ${item.id} AND status_so = 1 AND stock = ${line.qty_system}`;
-        if (changed !== 1) throw new InventoryError('STOCK_CHANGED');
-        await tx.$executeRaw`INSERT INTO db_stockentry (entry_date,item_id,qty,expire_date,company_id,status,note) VALUES (${time},${item.id},${line.qty_adjust},${item.expire_date},${ctx.companyId},1,'Penyesuaian')`;
+      for (const part of chunks(prepared)) {
+        const stock = Prisma.join(part.map(({ line, item }) => Prisma.sql`WHEN ${item.id} THEN ${line.qty_actual}`), ' ');
+        const changed = await tx.$executeRaw(Prisma.sql`UPDATE db_items SET stock = CASE id ${stock} END, status_so = 0 WHERE company_id = ${ctx.companyId} AND status_so = 1 AND id IN (${Prisma.join(part.map((p) => p.item.id))})`);
+        if (changed !== part.length) throw new InventoryError('STOCK_CHANGED');
+        await tx.$executeRaw(Prisma.sql`INSERT INTO db_stockentry (entry_date,item_id,qty,expire_date,company_id,status,note) VALUES ${Prisma.join(part.map(({ line, item }) => Prisma.sql`(${time},${item.id},${line.qty_adjust},${item.expire_date},${ctx.companyId},1,'Penyesuaian')`))}`);
       }
-      await tx.$executeRaw`UPDATE db_inventory_so SET doc_status = 1 WHERE id = ${id} AND company_id = ${ctx.companyId} AND doc_status = 0`;
-      document.doc_status = 1;
+      // A supervisor approving someone else's draft leaves a durable trace in the document itself; the legacy table has no approver column.
+      const trace = document.created_by === username ? '' : `\n[Disetujui oleh ${username} (supervisor) pada ${time}]`;
+      await tx.$executeRaw`UPDATE db_inventory_so SET doc_status = 1,doc_remarks = CONCAT(COALESCE(doc_remarks,''),${trace}) WHERE id = ${id} AND company_id = ${ctx.companyId} AND doc_status = 0`;
+      document.doc_status = 1; document.doc_remarks = (document.doc_remarks ?? '') + trace;
       return toDetail(document, lines);
     });
   }
@@ -208,9 +277,9 @@ export class PrismaInventoryRepository implements InventoryRepository {
       if (items.length !== lines.length) throw new InventoryError('NOT_FOUND');
       await checkCompeting(tx, ctx, id, lines.map((l) => l.item_id));
       if (items.some((item) => item.status_so !== 1)) throw new InventoryError('STOCK_LOCKED');
-      for (const item of items) {
-        const changed = await tx.$executeRaw`UPDATE db_items SET status_so = 0 WHERE company_id = ${ctx.companyId} AND id = ${item.id} AND status_so = 1`;
-        if (changed !== 1) throw new InventoryError('STOCK_LOCKED');
+      for (const part of chunks(items)) {
+        const changed = await tx.$executeRaw(Prisma.sql`UPDATE db_items SET status_so = 0 WHERE company_id = ${ctx.companyId} AND status_so = 1 AND id IN (${Prisma.join(part.map((i) => i.id))})`);
+        if (changed !== part.length) throw new InventoryError('STOCK_LOCKED');
       }
       await tx.$executeRaw`DELETE FROM db_inventory_so_dtl WHERE so_id = ${id}`;
       await tx.$executeRaw`DELETE FROM db_inventory_so WHERE id = ${id} AND company_id = ${ctx.companyId} AND doc_status = 0`;
