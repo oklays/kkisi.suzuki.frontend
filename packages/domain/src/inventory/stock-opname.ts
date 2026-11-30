@@ -11,7 +11,8 @@ export type StockOpnameLine = { itemId: number; name: string; barcode: string; s
 export type StockOpnameDetail = { document: StockOpname; lines: StockOpnameLine[] };
 export type InventoryItem = { id: number; name: string; barcode: string; stock: number; locked: boolean };
 export type StockOpnameCreate = { requestKey: string; period: string; startDate: string; endDate: string; remarks: string };
-export type StockOpnameCount = { id: number; itemId: number; actualQty: number; note: string };
+export type StockOpnameCountMode = 'set' | 'add';
+export type StockOpnameCount = { id: number; itemId: number; actualQty: number; note: string; mode: StockOpnameCountMode };
 export type WarehouseInput = Omit<Warehouse, 'id'> & { id?: number };
 const fail = (): never => { throw new InventoryError('INVALID_INPUT'); };
 const int = (value: unknown, min: number, max = 2147483647): number => {
@@ -44,7 +45,72 @@ export function parseStockOpnameCreate(value: unknown): StockOpnameCreate {
 }
 export function parseStockOpnameCount(value: unknown): StockOpnameCount {
   const v = object(value);
-  return { id: inventoryId(v.id), itemId: inventoryId(v.itemId), actualQty: int(v.actualQty, 0), note: text(v.note, 1000) };
+  if (v.mode !== undefined && v.mode !== 'set' && v.mode !== 'add') return fail();
+  return { id: inventoryId(v.id), itemId: inventoryId(v.itemId), actualQty: int(v.actualQty, 0), note: text(v.note, 1000), mode: v.mode === 'add' ? 'add' : 'set' };
+}
+
+/** Legacy roles 1-3 (Administrator, Admin Koperasi, Kepala Toko) may approve a draft created by someone else; roles above that (Kasir Toko) may not. */
+export const INVENTORY_SUPERVISOR_MAX_ROLE_ID = 3;
+export const canSuperviseInventory = (roleId: number): boolean => Number.isInteger(roleId) && roleId >= 1 && roleId <= INVENTORY_SUPERVISOR_MAX_ROLE_ID;
+
+/** Locked (write) documents hold at most this many product lines; the legacy whole-store documents reach 1,681. */
+export const MAX_STOCK_OPNAME_LINES = 5000;
+export type StockOpnameImportRow = { line: number; barcode: string; actualQty: number; note: string };
+export type StockOpnameImportIssueReason = 'INVALID_ROW' | 'DUPLICATE_BARCODE' | 'UNKNOWN_BARCODE' | 'AMBIGUOUS_BARCODE' | 'ITEM_INACTIVE' | 'STOCK_LOCKED' | 'STOCK_CHANGED' | 'TOO_MANY_LINES';
+export type StockOpnameImportIssue = { line: number; barcode: string; reason: StockOpnameImportIssueReason };
+export type StockOpnameImport = { id: number; dryRun: boolean; rows: StockOpnameImportRow[] };
+export type StockOpnameImportResult = { accepted: number; issues: StockOpnameImportIssue[]; issuesTruncated: boolean; detail?: StockOpnameDetail };
+export const MAX_IMPORT_ISSUES = 100;
+export function parseStockOpnameImport(value: unknown): StockOpnameImport {
+  const v = object(value);
+  if (typeof v.dryRun !== 'boolean' || !Array.isArray(v.rows) || v.rows.length < 1 || v.rows.length > MAX_STOCK_OPNAME_LINES) return fail();
+  const rows = v.rows.map((raw): StockOpnameImportRow => {
+    const r = object(raw);
+    return { line: int(r.line, 1, 1000000), barcode: text(r.barcode, 50, true), actualQty: int(r.actualQty, 0), note: text(r.note, 1000) };
+  });
+  return { id: inventoryId(v.id), dryRun: v.dryRun, rows };
+}
+export type CountCsvIssue = { line: number; reason: 'MISSING_BARCODE' | 'INVALID_QTY' | 'NOTE_TOO_LONG' | 'BARCODE_TOO_LONG' | 'TOO_MANY_ROWS' };
+export type CountCsvResult = { rows: StockOpnameImportRow[]; issues: CountCsvIssue[] };
+function splitCsvLine(line: string, delimiter: string): string[] {
+  const cells: string[] = []; let cell = '', quoted = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (quoted) { if (ch === '"') { if (line[i + 1] === '"') { cell += '"'; i++; } else quoted = false; } else cell += ch; }
+    else if (ch === '"' && cell === '') quoted = true;
+    else if (ch === delimiter) { cells.push(cell); cell = ''; }
+    else cell += ch;
+  }
+  cells.push(cell);
+  return cells.map((c) => c.trim());
+}
+/** Reads a count sheet: barcode, physical quantity, optional note. Delimiter (comma, semicolon or tab) and an optional header row are detected. */
+export function parseCountCsv(input: string): CountCsvResult {
+  const lines = input.replace(/^\uFEFF/, '').split(/\r\n|\n|\r/);
+  const sample = lines.find((l) => l.trim() !== '') ?? '';
+  const delimiter = [';', '\t', ','].map((d) => [d, sample.split(d).length] as const).sort((a, b) => b[1] - a[1])[0][0];
+  const rows: StockOpnameImportRow[] = [], issues: CountCsvIssue[] = [];
+  let first = true;
+  lines.forEach((raw, index) => {
+    if (raw.trim() === '') return;
+    const [barcode = '', qty = '', ...rest] = splitCsvLine(raw, delimiter), note = rest.join(delimiter).trim();
+    // A first row is a title row only when its quantity cell is words ("qty", "jumlah"); anything containing a digit is data and must be a valid number.
+    const header = first && qty !== '' && !/\d/.test(qty); first = false;
+    if (header) return;
+    const line = index + 1;
+    if (rows.length + issues.length >= MAX_STOCK_OPNAME_LINES) { if (!issues.some((i) => i.reason === 'TOO_MANY_ROWS')) issues.push({ line, reason: 'TOO_MANY_ROWS' }); return; }
+    if (!barcode) issues.push({ line, reason: 'MISSING_BARCODE' });
+    else if (barcode.length > 50) issues.push({ line, reason: 'BARCODE_TOO_LONG' });
+    else if (!/^\d{1,9}$/.test(qty)) issues.push({ line, reason: 'INVALID_QTY' });
+    else if (note.length > 1000) issues.push({ line, reason: 'NOTE_TOO_LONG' });
+    else rows.push({ line, barcode, actualQty: Number(qty), note });
+  });
+  return { rows, issues };
+}
+/** Spreadsheet-safe CSV cell: quotes the value and neutralises a leading formula character. */
+export function csvCell(value: string | number): string {
+  const text = String(value), safe = /^[=+\-@\t\r]/.test(text) && !/^-?\d+(\.\d+)?$/.test(text) ? `'${text}` : text;
+  return /[",;\n\r]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
 }
 export function parseWarehouse(value: unknown): WarehouseInput {
   const v = object(value), email = text(v.email, 100);

@@ -4,6 +4,7 @@ import { inventoryWritesAvailable } from "@/infrastructure/inventory/services";
 import type { PosSession } from "@/features/pos/types";
 import { consoleEnabled } from "@/infrastructure/console/flags";
 import { isCashierRole } from "@/infrastructure/auth/cashier-role";
+import { canSuperviseInventory } from "@koperasi/domain/inventory";
 
 export const dynamic = "force-dynamic";
 
@@ -16,7 +17,7 @@ export default async function InventoryPage() {
   if (auth.kind === "unavailable") return <main className="login-shell"><section className="login-card"><h1>Layanan tidak tersedia</h1><p>Inventory belum dapat dibuka. Coba lagi nanti.</p></section></main>;
   const { ctx, services } = auth;
   let session: PosSession;
-  let capabilities: { stockOpname: boolean; warehouse: boolean; writes: boolean };
+  let capabilities: { stockOpname: boolean; warehouse: boolean; writes: boolean; canSupervise: boolean };
   try {
     const [company, companies, stockOpname, warehouse, user, canProducts, canCheckout, canSales, canReturns] = await Promise.all([
       services.deps.companies.findActive(ctx.companyId),
@@ -35,7 +36,7 @@ export default async function InventoryPage() {
       csrfToken: services.keys.csrfToken(ctx.sidHash), checkoutAvailable: false,
       canInventory: stockOpname || warehouse, canProducts, canCheckout, canSales, canReturns, consoleAvailable: consoleEnabled(), dashboardHidden: await isCashierRole(services.deps.permissions, ctx.roleId), register: { open: null, multiple: false },
     };
-    capabilities = { stockOpname, warehouse, writes: inventoryWritesAvailable() };
+    capabilities = { stockOpname, warehouse, writes: inventoryWritesAvailable(), canSupervise: canSuperviseInventory(ctx.roleId) };
   } catch {
     return <main className="login-shell"><section className="login-card"><h1>Layanan tidak tersedia</h1><p>Inventory belum dapat dibuka. Coba lagi nanti.</p></section></main>;
   }

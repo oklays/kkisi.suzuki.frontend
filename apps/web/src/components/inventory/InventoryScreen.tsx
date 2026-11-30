@@ -2,15 +2,15 @@
 
 import { useEffect, useReducer, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ClipboardCheck, Plus, RefreshCw, Search, Warehouse as WarehouseIcon, X } from "lucide-react";
-import type { InventoryItem, StockOpname, StockOpnameDetail, StockOpnameCreate, Warehouse } from "@koperasi/domain/inventory";
+import { ClipboardCheck, Download, Plus, RefreshCw, Search, Upload, Warehouse as WarehouseIcon, X } from "lucide-react";
+import { csvCell, parseCountCsv, type CountCsvIssue, type InventoryItem, type StockOpname, type StockOpnameCountMode, type StockOpnameDetail, type StockOpnameCreate, type StockOpnameImportIssueReason, type StockOpnameImportResult, type StockOpnameImportRow, type Warehouse } from "@koperasi/domain/inventory";
 import type { PosSession } from "@/features/pos/types";
 import { PosShell } from "../pos/PosShell";
 import { SessionControls } from "../pos/SessionControls";
 import "../pos/pos.css";
 import "./inventory.css";
 
-type Capabilities = { stockOpname: boolean; warehouse: boolean; writes: boolean };
+type Capabilities = { stockOpname: boolean; warehouse: boolean; writes: boolean; canSupervise?: boolean };
 const messages: Record<string, string> = {
   INVALID_INPUT: "Periksa tanggal, jumlah fisik, dan kolom yang wajib diisi.",
   FORBIDDEN: "Akun Anda tidak memiliki izin untuk tindakan ini.", CSRF: "Muat ulang halaman untuk memperbarui sesi.",
@@ -22,6 +22,14 @@ const messages: Record<string, string> = {
   NAME_EXISTS: "Nama warehouse sudah digunakan.", REQUEST_CONFLICT: "Permintaan draft sebelumnya memiliki data berbeda. Periksa daftar dokumen sebelum mencoba lagi.",
   WRITE_NOT_CONFIGURED: "Perubahan inventory belum diaktifkan. Hubungi pengelola.",
   INVENTORY_UNAVAILABLE: "Inventory belum dapat dimuat. Periksa koneksi dan coba lagi.",
+};
+const importReasons: Record<StockOpnameImportIssueReason, string> = {
+  INVALID_ROW: "Jumlah atau nilai stok tidak valid.", DUPLICATE_BARCODE: "Barcode muncul lebih dari sekali di file.", UNKNOWN_BARCODE: "Barcode tidak ditemukan di cabang ini.",
+  AMBIGUOUS_BARCODE: "Barcode dipakai lebih dari satu produk.", ITEM_INACTIVE: "Produk nonaktif atau bukan produk jadi.", STOCK_LOCKED: "Produk sedang dihitung di dokumen opname lain.",
+  STOCK_CHANGED: "Stok berubah sejak dihitung. Batalkan draft dan hitung ulang.", TOO_MANY_LINES: "Dokumen melebihi 5.000 produk.",
+};
+const csvReasons: Record<CountCsvIssue["reason"], string> = {
+  MISSING_BARCODE: "Barcode kosong.", INVALID_QTY: "Jumlah harus bilangan bulat 0 atau lebih.", NOTE_TOO_LONG: "Catatan lebih dari 1.000 karakter.", BARCODE_TOO_LONG: "Barcode lebih dari 50 karakter.", TOO_MANY_ROWS: "File melebihi 5.000 baris.",
 };
 const errorText = (error: unknown) => messages[error instanceof Error ? error.message : ""] ?? "Permintaan belum terkonfirmasi. Periksa daftar dan coba lagi.";
 const today = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Jakarta", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
@@ -40,6 +48,14 @@ export function inventoryDocumentSelection(state: DocumentSelection, action: Doc
 export function canEditInventoryDraft(document: StockOpname | undefined, username: string | undefined): boolean {
   return !!username && !!document?.managed && document.status === 0 && document.createdBy === username;
 }
+
+export function canApproveInventoryDraft(document: StockOpname | undefined, username: string | undefined, canSupervise: boolean | undefined): boolean {
+  return !!username && !!document?.managed && document.status === 0 && (document.createdBy === username || !!canSupervise);
+}
+
+type ImportPlan = { fileName: string; rows: StockOpnameImportRow[]; parseIssues: CountCsvIssue[]; result: StockOpnameImportResult };
+const MAX_VISIBLE_LINES = 300;
+const COUNT_FILE_MAX_BYTES = 800_000;
 
 export function InventoryDraftFields({ date, attempt, disabled }: { date: string; attempt: StockOpnameCreate | null; disabled: boolean }) {
   return <fieldset disabled={disabled}>
@@ -71,6 +87,14 @@ export function InventoryScreen({ session, capabilities }: { session: PosSession
   const [searchError, setSearchError] = useState("");
   const [actualQty, setActualQty] = useState("");
   const [countNote, setCountNote] = useState("");
+  const [countMode, setCountMode] = useState<StockOpnameCountMode>("set");
+  const [importPlan, setImportPlan] = useState<ImportPlan | null>(null);
+  const [lineFilter, setLineFilter] = useState("");
+  const [showAllLines, setShowAllLines] = useState(false);
+  const searchInput = useRef<HTMLInputElement>(null);
+  const quantityInput = useRef<HTMLInputElement>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const refocusScan = useRef(false);
   const [confirmation, setConfirmation] = useState<"approve" | "cancel" | null>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const tabButtons = useRef<Partial<Record<"stock" | "warehouse", HTMLButtonElement | null>>>({});
@@ -80,6 +104,10 @@ export function InventoryScreen({ session, capabilities }: { session: PosSession
   const [date] = useState(today);
   const canEdit = capabilities.writes && !busy;
   const editable = canEditInventoryDraft(detail?.document, session.userLogin);
+  const approvable = canApproveInventoryDraft(detail?.document, session.userLogin, capabilities.canSupervise);
+  useEffect(() => { if (selectedItem) quantityInput.current?.focus(); }, [selectedItem]);
+  // The scan box is disabled while a save is in flight; hand focus back once it re-enables so the next barcode can be scanned immediately.
+  useEffect(() => { if (!busy && refocusScan.current) { refocusScan.current = false; searchInput.current?.focus(); } }, [busy]);
 
   async function request<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
     const response = await fetch(`/api/inventory/${path}`, {
@@ -123,24 +151,70 @@ export function InventoryScreen({ session, capabilities }: { session: PosSession
 
   async function selectDocument(id: number) {
     const sequence = ++selectionSequence.current;
-    setError(""); select({ type: "select", id }); setSelectedItem(null); setNewDraft(false); setQuery("");
+    setError(""); select({ type: "select", id }); setSelectedItem(null); setNewDraft(false); setQuery(""); setImportPlan(null); setLineFilter(""); setShowAllLines(false);
     try {
       const data = await request<{ detail: StockOpnameDetail }>(`stock-opnames?id=${id}`);
       if (selectionSequence.current === sequence) select({ type: "loaded", detail: data.detail });
     } catch (failure) { if (selectionSequence.current === sequence) { select({ type: "failed" }); setError(errorText(failure)); } }
   }
 
-  async function mutate(action: () => Promise<void>) {
+  async function mutate(action: () => Promise<void>, reload = true) {
     if (mutation.current || !capabilities.writes) return;
     mutation.current = true; setBusy(true); setError(""); setNotice("");
-    try { await action(); setRefresh(value => value + 1); }
+    try { await action(); if (reload) setRefresh(value => value + 1); }
     catch (failure) { setError(errorText(failure)); }
     finally { mutation.current = false; setBusy(false); }
   }
 
   function pickItem(item: InventoryItem) {
     const line = detail?.lines.find(value => value.itemId === item.id);
-    setSelectedItem(item); setActualQty(line ? String(line.actualQty) : ""); setCountNote(line?.note ?? "");
+    setSelectedItem(item); setActualQty(line && countMode === "set" ? String(line.actualQty) : ""); setCountNote(line?.note ?? "");
+  }
+  function changeCountMode(mode: StockOpnameCountMode) {
+    setCountMode(mode);
+    const line = selectedItem ? detail?.lines.find(value => value.itemId === selectedItem.id) : undefined;
+    setActualQty(mode === "set" && line ? String(line.actualQty) : "");
+  }
+  // A scanner types the barcode and presses Enter before the debounced search returns, so Enter resolves the typed code itself.
+  async function resolveScan() {
+    const term = query.trim();
+    if (!term || busy || !detail) return;
+    setSearching(true); setSearchError("");
+    try {
+      const found = (await request<{ items: InventoryItem[] }>(`items?${new URLSearchParams({ q: term })}`)).items;
+      setItems(found);
+      const match = found.find(value => value.barcode.toLowerCase() === term.toLowerCase()) ?? (found.length === 1 ? found[0] : undefined);
+      if (!match) { setSearchError(found.length ? "Pilih salah satu produk dari daftar." : "Produk tidak ditemukan. Coba nama atau barcode lain."); return; }
+      if (match.locked && !detail.lines.some(line => line.itemId === match.id)) { setSearchError("Produk sedang dihitung di dokumen opname lain."); return; }
+      pickItem(match);
+    } catch (failure) { setSearchError(errorText(failure)); }
+    finally { setSearching(false); }
+  }
+  async function chooseCountFile(file: File | undefined) {
+    if (!file || !detail) return;
+    if (file.size > COUNT_FILE_MAX_BYTES) { setError("File terlalu besar. Pecah menjadi beberapa dokumen opname."); return; }
+    const parsed = parseCountCsv(await file.text());
+    if (parsed.rows.length === 0) { setImportPlan(null); setError(parsed.issues.length ? "Tidak ada baris valid di file. Periksa format: barcode, jumlah fisik, catatan." : "File kosong."); return; }
+    await mutate(async () => {
+      const result = await request<StockOpnameImportResult>("stock-opnames/import", { id: detail.document.id, dryRun: true, rows: parsed.rows });
+      setImportPlan({ fileName: file.name, rows: parsed.rows, parseIssues: parsed.issues, result });
+    }, false);
+  }
+  function applyImport(plan: ImportPlan) {
+    if (!detail) return;
+    void mutate(async () => {
+      const result = await request<StockOpnameImportResult>("stock-opnames/import", { id: detail.document.id, dryRun: false, rows: plan.rows });
+      if (result.detail) { select({ type: "loaded", detail: result.detail }); setImportPlan(null); setNotice(`${result.accepted} produk dari file disimpan sebagai hitungan fisik.`); }
+      else setImportPlan({ ...plan, result });
+    });
+  }
+  function exportCountSheet() {
+    if (!detail) return;
+    const header = ["Barcode", "Produk", "Stok sistem", "Fisik", "Selisih", "Harga beli", "Nilai fisik", "Catatan"];
+    const body = detail.lines.map(line => [line.barcode, line.name, line.systemQty, line.actualQty, line.adjustmentQty, line.purchasePrice, line.subtotal, line.note].map(csvCell).join(","));
+    const blob = new Blob(["\uFEFF" + [header.join(","), ...body].join("\r\n")], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob), link = Object.assign(document.createElement("a"), { href: url, download: `stock-opname-${detail.document.docNo}.csv` });
+    link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
   function showConfirmation(action: "approve" | "cancel") { setConfirmation(action); dialog.current?.showModal(); }
@@ -154,6 +228,11 @@ export function InventoryScreen({ session, capabilities }: { session: PosSession
     else setRefresh(value => value + 1);
   }
   function beginDraft() { selectionSequence.current++; setNewDraft(true); select({ type: "reset" }); setSelectedItem(null); setError(""); }
+
+  const needle = lineFilter.trim().toLowerCase();
+  const visibleLines = detail ? (needle ? detail.lines.filter(line => line.name.toLowerCase().includes(needle) || line.barcode.toLowerCase().includes(needle)) : detail.lines) : [];
+  const shownLines = needle || showAllLines ? visibleLines : visibleLines.slice(0, MAX_VISIBLE_LINES);
+  const hiddenLines = visibleLines.length - shownLines.length;
 
   return <PosShell session={session} branchName={session.branchName} active="inventory">
     <header className="pos-header inventory-header"><div><h1>Warehouse &amp; Stock Opname</h1><p>Lokasi gudang dan penghitungan fisik barang</p></div><SessionControls session={session} /></header>
@@ -196,17 +275,29 @@ export function InventoryScreen({ session, capabilities }: { session: PosSession
             <div className="inventory-section-title"><div><h2>{detail.document.period}</h2><p className="inventory-document-number">{detail.document.docNo}</p><p>{detail.document.startDate ?? "—"} → {detail.document.endDate ?? "—"} · Dibuat oleh {detail.document.createdBy}</p></div><span className={`inventory-badge ${detail.document.status === 1 ? "approved" : ""}`}>{detail.document.status === 1 ? "Disetujui" : "Draft"}</span></div>
             {detail.document.remarks && <p className="inventory-remarks">{detail.document.remarks}</p>}
             {!detail.document.managed && <p className="inventory-notice">Dokumen dari aplikasi lama hanya dapat dilihat. Lanjutkan perubahannya di aplikasi yang membuat dokumen tersebut.</p>}
-            {detail.document.managed && detail.document.status === 0 && !editable && <p className="inventory-notice">Draft ini dibuat oleh {detail.document.createdBy} dan hanya dapat diubah oleh pembuatnya.</p>}
-            {editable && <div className="inventory-count-area"><label className="inventory-item-search"><Search size={17} /><input aria-label="Cari atau scan produk stock opname" value={query} disabled={busy} onChange={event => setQuery(event.target.value)} placeholder="Scan barcode, nama, atau kode produk…" /></label>
+            {detail.document.managed && detail.document.status === 0 && !editable && <p className="inventory-notice">Draft ini dibuat oleh {detail.document.createdBy} dan hanya dapat diubah oleh pembuatnya.{approvable && " Sebagai supervisor, Anda dapat memeriksa hasil hitung lalu menyetujuinya."}</p>}
+            <div className="inventory-tools">
+              {detail.lines.length > 0 && <button className="inventory-button" onClick={exportCountSheet}><Download size={16} />Ekspor CSV</button>}
+              {editable && <><input ref={fileInput} type="file" accept=".csv,.txt,text/csv,text/plain" hidden aria-label="Impor hasil hitung dari CSV" onChange={event => { void chooseCountFile(event.target.files?.[0]); event.target.value = ""; }} /><button className="inventory-button" disabled={!canEdit} onClick={() => fileInput.current?.click()}><Upload size={16} />Impor hasil hitung (CSV)</button><small>Format: barcode, jumlah fisik, catatan (opsional)</small></>}
+            </div>
+            {editable && importPlan && (() => { const total = importPlan.parseIssues.length + importPlan.result.issues.length + (importPlan.result.issuesTruncated ? 1 : 0), clean = total === 0; return <div className={`inventory-import ${clean ? "" : "has-issues"}`} role="status">
+              <strong>{importPlan.fileName}</strong>
+              <p>{importPlan.rows.length} baris terbaca · {importPlan.result.accepted} siap disimpan{clean ? "." : ` · ${importPlan.parseIssues.length + importPlan.result.issues.length}${importPlan.result.issuesTruncated ? "+" : ""} bermasalah. Tidak ada yang disimpan sampai semua baris bersih; perbaiki file lalu impor ulang.`}</p>
+              {!clean && <ul>{importPlan.parseIssues.slice(0, 20).map(issue => <li key={`p${issue.line}`}>Baris {issue.line}: {csvReasons[issue.reason]}</li>)}{importPlan.result.issues.slice(0, 20).map(issue => <li key={`s${issue.line}`}>Baris {issue.line} ({issue.barcode}): {importReasons[issue.reason]}</li>)}</ul>}
+              <div className="inventory-actions"><button className="inventory-button" disabled={busy} onClick={() => setImportPlan(null)}>Tutup</button><button className="inventory-button primary" disabled={!canEdit || !clean} onClick={() => applyImport(importPlan)}>{busy ? "Menyimpan…" : `Simpan ${importPlan.result.accepted} hitungan`}</button></div>
+            </div>; })()}
+            {editable && <div className="inventory-count-area"><label className="inventory-item-search"><Search size={17} /><input ref={searchInput} aria-label="Cari atau scan produk stock opname" value={query} disabled={busy} onChange={event => setQuery(event.target.value)} onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); void resolveScan(); } }} placeholder="Scan barcode, nama, atau kode produk lalu tekan Enter…" /></label>
               <div className="inventory-item-options" aria-busy={searching}>{searching ? <p>Memuat produk…</p> : searchError ? <p role="alert">{searchError}</p> : items.length === 0 ? <p>Produk tidak ditemukan. Coba nama atau barcode lain.</p> : items.map(item => { const included = detail.lines.some(line => line.itemId === item.id); return <button key={item.id} disabled={busy || (item.locked && !included)} aria-pressed={selectedItem?.id === item.id} onClick={() => pickItem(item)}><strong>{item.name}</strong><span>{item.barcode} · Stok {quantity(item.stock)}{item.locked ? " · Dalam penghitungan" : ""}</span></button>; })}</div>
               {selectedItem && <form className="inventory-count-form" onSubmit={event => { event.preventDefault(); void mutate(async () => {
-                const result = await request<{ detail: StockOpnameDetail }>("stock-opnames", { action: "count", id: detail.document.id, itemId: selectedItem.id, actualQty: Number(actualQty), note: countNote });
-                select({ type: "loaded", detail: result.detail }); setSelectedItem(null); setActualQty(""); setCountNote(""); setNotice("Hitungan fisik disimpan. Stok akan diperbarui saat dokumen disetujui.");
-              }); }}><fieldset disabled={!canEdit}><div className="inventory-section-title"><strong>{selectedItem.name}</strong><button type="button" className="inventory-button" aria-label="Batal memilih produk" onClick={() => setSelectedItem(null)}><X size={16} /></button></div><div className="inventory-field-pair"><label>Jumlah fisik<input aria-label="Jumlah fisik" type="number" min={0} max={2147483647} step={1} required value={actualQty} onChange={event => setActualQty(event.target.value)} /></label><label>Catatan hitungan<input maxLength={1000} value={countNote} onChange={event => setCountNote(event.target.value)} /></label></div><button className="inventory-button primary" type="submit">{busy ? "Menyimpan…" : "Simpan hitungan"}</button></fieldset></form>}
+                const result = await request<{ detail: StockOpnameDetail }>("stock-opnames", { action: "count", id: detail.document.id, itemId: selectedItem.id, actualQty: Number(actualQty), note: countNote, mode: countMode });
+                select({ type: "loaded", detail: result.detail }); setSelectedItem(null); setActualQty(""); setCountNote(""); setQuery(""); setNotice("Hitungan fisik disimpan. Stok akan diperbarui saat dokumen disetujui."); refocusScan.current = true;
+              }); }}><fieldset disabled={!canEdit}><div className="inventory-section-title"><strong>{selectedItem.name}</strong><button type="button" className="inventory-button" aria-label="Batal memilih produk" onClick={() => setSelectedItem(null)}><X size={16} /></button></div><div className="inventory-mode" role="radiogroup" aria-label="Cara menyimpan hitungan"><label><input type="radio" name="count-mode" checked={countMode === "set"} onChange={() => changeCountMode("set")} />Ganti jumlah</label><label><input type="radio" name="count-mode" checked={countMode === "add"} onChange={() => changeCountMode("add")} />Tambah ke hitungan <small>(seperti scanner lama)</small></label></div>{(() => { const line = detail.lines.find(value => value.itemId === selectedItem.id); return line ? <p className="inventory-mode-hint">Sudah dihitung: {quantity(line.actualQty)}{countMode === "add" && actualQty !== "" && Number.isInteger(Number(actualQty)) ? ` → menjadi ${quantity(line.actualQty + Number(actualQty))}` : ""}</p> : null; })()}<div className="inventory-field-pair"><label>{countMode === "add" ? "Jumlah ditambahkan" : "Jumlah fisik"}<input ref={quantityInput} aria-label="Jumlah fisik" type="number" min={0} max={2147483647} step={1} required value={actualQty} onChange={event => setActualQty(event.target.value)} /></label><label>Catatan hitungan<input maxLength={1000} value={countNote} onChange={event => setCountNote(event.target.value)} /></label></div><button className="inventory-button primary" type="submit">{busy ? "Menyimpan…" : "Simpan hitungan"}</button></fieldset></form>}
             </div>}
-            <div className="inventory-table-scroll"><table className="inventory-count-table"><caption>Hasil penghitungan · {detail.lines.length} produk</caption><thead><tr><th>Produk</th><th>Stok sistem</th><th>Fisik</th><th>Selisih</th>{editable && <th>Ubah</th>}</tr></thead><tbody>{detail.lines.map(line => <tr key={line.itemId}><td><strong>{line.name}</strong><small>{line.barcode}</small>{line.note && <small>{line.note}</small>}</td><td>{quantity(line.systemQty)}</td><td>{quantity(line.actualQty)}</td><td className={line.adjustmentQty < 0 ? "negative" : ""}>{line.adjustmentQty > 0 ? "+" : ""}{quantity(line.adjustmentQty)}</td>{editable && <td><button className="inventory-button" disabled={!canEdit} onClick={() => pickItem({ id: line.itemId, name: line.name, barcode: line.barcode, stock: line.systemQty, locked: true })}>Ubah</button></td>}</tr>)}</tbody></table></div>
+            {detail.lines.length > 20 && <label className="inventory-line-filter"><Search size={15} /><input aria-label="Saring hasil penghitungan" value={lineFilter} onChange={event => { setLineFilter(event.target.value); setShowAllLines(false); }} placeholder="Saring produk atau barcode di dokumen ini…" /></label>}
+            <div className="inventory-table-scroll"><table className="inventory-count-table"><caption>Hasil penghitungan · {detail.lines.length} produk{visibleLines.length !== detail.lines.length || hiddenLines > 0 ? ` · menampilkan ${shownLines.length}` : ""}</caption><thead><tr><th>Produk</th><th>Stok sistem</th><th>Fisik</th><th>Selisih</th>{editable && <th>Ubah</th>}</tr></thead><tbody>{shownLines.map(line => <tr key={line.itemId}><td><strong>{line.name}</strong><small>{line.barcode}</small>{line.note && <small>{line.note}</small>}</td><td>{quantity(line.systemQty)}</td><td>{quantity(line.actualQty)}</td><td className={line.adjustmentQty < 0 ? "negative" : ""}>{line.adjustmentQty > 0 ? "+" : ""}{quantity(line.adjustmentQty)}</td>{editable && <td><button className="inventory-button" disabled={!canEdit} onClick={() => pickItem({ id: line.itemId, name: line.name, barcode: line.barcode, stock: line.systemQty, locked: true })}>Ubah</button></td>}</tr>)}</tbody></table></div>
+            {hiddenLines > 0 && <p className="inventory-more"><button className="inventory-button" onClick={() => setShowAllLines(true)}>Tampilkan {quantity(hiddenLines)} produk lainnya</button></p>}
             {detail.lines.length === 0 && <p className="inventory-empty">Belum ada hitungan tersimpan.{editable && " Pilih produk di atas, lalu masukkan jumlah fisiknya."}</p>}
-            {editable && <div className="inventory-actions"><button className="inventory-button danger" disabled={!canEdit} onClick={() => showConfirmation("cancel")}>Batalkan draft</button><button className="inventory-button primary" disabled={!canEdit || detail.lines.length === 0} onClick={() => showConfirmation("approve")}>Setujui &amp; perbarui stok</button></div>}
+            {approvable && <div className="inventory-actions">{editable ? <button className="inventory-button danger" disabled={!canEdit} onClick={() => showConfirmation("cancel")}>Batalkan draft</button> : <span />}<button className="inventory-button primary" disabled={!canEdit || detail.lines.length === 0} onClick={() => showConfirmation("approve")}>Setujui &amp; perbarui stok</button></div>}
           </> : selection.id !== null ? <div className="inventory-empty"><h2>Detail dokumen belum dimuat</h2><p>Gunakan Coba lagi atau Muat ulang untuk membaca dokumen yang dipilih.</p></div> : <div className="inventory-empty"><ClipboardCheck size={32} /><h2>Pilih dokumen penghitungan</h2><p>Lihat hitungan yang sudah tersimpan atau buat draft baru.</p></div>}
         </section>
       </section> : <section role="tabpanel" id="inventory-warehouse-panel" tabIndex={0} aria-labelledby="inventory-warehouse-tab" className="inventory-card">

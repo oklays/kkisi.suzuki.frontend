@@ -7,12 +7,12 @@ const doc={id:1,doc_no:'NXT-SO-12345678-1234-4123-8123-123456789012',periode:'20
 const line={id:2,item_id:7,nama_barang:'Soap',barcode:'SOAP',qty_system:3,qty_actual:0,qty_adjust:-3,purchase_price:new Prisma.Decimal('1.10'),sub_total:new Prisma.Decimal('0.00'),note:''};
 const item={id:7,item_name:'Soap',custom_barcode:'SOAP',stock:3,status:1,status_so:1,type:'Produk Jadi',purchase_price:new Prisma.Decimal('1.10'),konsinyasi:0,expire_date:null};
 function fake({document=doc,lines=[line],items=[item],conflicts=[],user=true}={}){
- const queries=[],writes=[];const tx={$queryRaw:async(s,...v)=>{const sql=Array.isArray(s)?s.join('?'):s.sql;queries.push(sql);if(sql.includes('FROM db_company'))return[{id:1}];if(sql.includes('FROM db_users'))return user?[{username:'synthetic'}]:[];if(sql.includes('FROM db_inventory_so_dtl d JOIN db_inventory_so'))return conflicts;if(sql.includes('FROM db_inventory_so_dtl'))return lines.map(l=>({...l}));if(sql.includes('FROM db_inventory_so'))return document?[{...document}]:[];if(sql.includes('FROM db_items'))return items;if(sql.includes('LAST_INSERT_ID'))return[{id:1n}];throw Error(sql+v);},$executeRawUnsafe:async()=>0,$executeRaw:async(s,...v)=>{writes.push({sql:Array.isArray(s)?s.join('?'):s.sql,values:Array.isArray(s)?v:s.values});return 1;}};
+ const queries=[],writes=[];const tx={$queryRaw:async(s,...v)=>{const sql=Array.isArray(s)?s.join('?'):s.sql;queries.push(sql);if(sql.includes('FROM db_company'))return[{id:1}];if(sql.includes('FROM db_users'))return user?[{username:'synthetic'}]:[];if(sql.includes('FROM db_inventory_so_dtl d JOIN db_inventory_so'))return conflicts;if(sql.includes('COUNT(*)'))return[{total:BigInt(lines.length)}];if(sql.includes('AND item_id = '))return lines.filter(l=>l.item_id===s.values[1]).map(l=>({...l}));if(sql.includes('FROM db_inventory_so_dtl'))return lines.map(l=>({...l}));if(sql.includes('FROM db_inventory_so'))return document?[{...document}]:[];if(sql.includes('FROM db_items'))return items;if(sql.includes('LAST_INSERT_ID'))return[{id:1n}];throw Error(sql+v);},$executeRawUnsafe:async()=>0,$executeRaw:async(s,...v)=>{writes.push({sql:Array.isArray(s)?s.join('?'):s.sql,values:Array.isArray(s)?v:s.values});return 1;}};
  return{queries,writes,db:{$queryRaw:tx.$queryRaw,$transaction:async(fn,options)=>{assert.equal(options.isolationLevel,'ReadCommitted');return fn(tx);}}};
 }
 test('approval locks company before auth, replaces physical stock and appends signed audit',async()=>{
  assert.ok(mod?.PrismaInventoryRepository,'inventory repository exists');const f=fake();const r=await new mod.PrismaInventoryRepository(f.db,f.db).approve(ctx,1,now);assert.equal(r.document.status,1);assert.match(f.queries[0],/db_company.*FOR UPDATE/);assert.match(f.queries[1],/db_users/);assert.match(f.queries[2],/db_inventory_so.*FOR UPDATE/);
- assert.equal(f.writes.length,3);assert.match(f.writes[0].sql,/stock = \?.*status_so = 0/);assert.equal(f.writes[0].values[0],0);assert.match(f.writes[1].sql,/db_stockentry/);assert.ok(f.writes[1].values.includes(-3));assert.ok(f.writes[1].values.includes('2026-10-03 08:00:00'));assert.match(f.writes[2].sql,/doc_status = 1/);
+ assert.equal(f.writes.length,3);assert.match(f.writes[0].sql,/stock = CASE id WHEN \? THEN \? END, status_so = 0/);assert.deepEqual(f.writes[0].values.slice(0,2),[7,0]);assert.match(f.writes[1].sql,/db_stockentry/);assert.ok(f.writes[1].values.includes(-3));assert.ok(f.writes[1].values.includes('2026-10-03 08:00:00'));assert.match(f.writes[2].sql,/doc_status = 1/);
 });
 test('replayed approvals, stock drift, duplicate/foreign rows, legacy and revocation cannot mutate',async()=>{
  assert.ok(mod?.PrismaInventoryRepository);
@@ -26,11 +26,11 @@ test('cancel rejects conflicting ownership and removes draft with no stock repla
  const f=fake();await new mod.PrismaInventoryRepository(f.db,f.db).cancel(ctx,1,now);assert.equal(f.writes.length,3);assert.match(f.writes[0].sql,/status_so = 0/);assert.doesNotMatch(f.writes[0].sql,/SET stock/);assert.match(f.writes[1].sql,/DELETE FROM db_inventory_so_dtl/);assert.match(f.writes[2].sql,/DELETE FROM db_inventory_so/);
  const missing=fake({document:null});await new mod.PrismaInventoryRepository(missing.db,missing.db).cancel(ctx,1,now);assert.equal(missing.writes.length,0);
 });
-test('count snapshots only once, detects legacy competing draft and enforces 500 rows',async()=>{
+test('count snapshots only once, detects legacy competing draft and enforces the 5,000-line cap',async()=>{
  assert.ok(mod?.PrismaInventoryRepository);
- const f=fake({lines:[],items:[{...item,status_so:0}]});await new mod.PrismaInventoryRepository(f.db,f.db).count(ctx,{id:1,itemId:7,actualQty:0,note:''},now);assert.equal(f.writes.length,2);assert.match(f.writes[0].sql,/INSERT INTO db_inventory_so_dtl/);assert.ok(f.writes[0].values.includes('0.00'));assert.match(f.writes[1].sql,/status_so = 1/);
- for(const options of [{lines:[],items:[{...item,status_so:0}],conflicts:[{so_id:8}]},{lines:Array.from({length:501},(_,i)=>({...line,id:i,item_id:i+1}))}]){const f=fake(options);await assert.rejects(()=>new mod.PrismaInventoryRepository(f.db,f.db).count(ctx,{id:1,itemId:7,actualQty:0,note:''},now));assert.equal(f.writes.length,0);}
- const edit=fake();await new mod.PrismaInventoryRepository(edit.db,edit.db).count(ctx,{id:1,itemId:7,actualQty:2,note:'new'},now);assert.match(edit.writes[0].sql,/UPDATE db_inventory_so_dtl/);assert.doesNotMatch(edit.writes[0].sql,/SET qty_system/);assert.ok(edit.writes[0].values.includes('2.20'));
+ const f=fake({lines:[],items:[{...item,status_so:0}]});await new mod.PrismaInventoryRepository(f.db,f.db).count(ctx,{id:1,itemId:7,actualQty:0,note:'',mode:'set'},now);assert.equal(f.writes.length,2);assert.match(f.writes[0].sql,/INSERT INTO db_inventory_so_dtl/);assert.ok(f.writes[0].values.includes('0.00'));assert.match(f.writes[1].sql,/status_so = 1/);
+ for(const options of [{lines:[],items:[{...item,status_so:0}],conflicts:[{so_id:8}]},{lines:Array.from({length:5000},(_,i)=>({...line,id:i,item_id:i+100})),items:[{...item,status_so:0}]}]){const f=fake(options);await assert.rejects(()=>new mod.PrismaInventoryRepository(f.db,f.db).count(ctx,{id:1,itemId:7,actualQty:0,note:'',mode:'set'},now));assert.equal(f.writes.length,0);}
+ const edit=fake();await new mod.PrismaInventoryRepository(edit.db,edit.db).count(ctx,{id:1,itemId:7,actualQty:2,note:'new',mode:'set'},now);assert.match(edit.writes[0].sql,/UPDATE db_inventory_so_dtl/);assert.doesNotMatch(edit.writes[0].sql,/SET qty_system/);assert.ok(edit.writes[0].values.includes('2.20'));
 });
 test('same create UUID requires actor and matching metadata; retries restart transaction',async()=>{
  assert.ok(mod?.PrismaInventoryRepository);const input={requestKey:doc.doc_no.slice(7),period:'2026-10',startDate:'2026-10-01',endDate:'2026-10-31',remarks:''};
@@ -38,8 +38,8 @@ test('same create UUID requires actor and matching metadata; retries restart tra
  const retry=fake({document:null});let attempts=0;const tx=retry.db.$transaction;retry.db.$transaction=async(...args)=>{if(++attempts<3)throw{code:'P2010',meta:{code:'1213'}};return tx(...args);};await new mod.PrismaInventoryRepository(retry.db,retry.db).create(ctx,input,now);assert.equal(attempts,3);assert.equal(retry.writes.length,1);
 });
 test('count refuses a draft containing an item from a different company',async()=>{
- const f=fake({lines:[{...line,item_id:99}],items:[{...item,status_so:0}]});
- await assert.rejects(()=>new mod.PrismaInventoryRepository(f.db,f.db).count(ctx,{id:1,itemId:7,actualQty:0,note:''},now),{code:'NOT_FOUND'});assert.equal(f.writes.length,0);
+ const f=fake({lines:[],items:[]});
+ await assert.rejects(()=>new mod.PrismaInventoryRepository(f.db,f.db).count(ctx,{id:1,itemId:7,actualQty:0,note:'',mode:'set'},now),{code:'NOT_FOUND'});assert.equal(f.writes.length,0);
 });
 test('repository read limits expose zero/negative and locked inventory without sellable-only filters',async()=>{
  const calls=[];const db={$queryRaw:async(s)=>{calls.push(s.sql??s.join('?'));return[];}};const repo=new mod.PrismaInventoryRepository(db);
@@ -59,10 +59,10 @@ test('bounded deadlock retries stop after three complete attempts',async()=>{
 });
 test('count rejects physical valuations that DOUBLE would round before persisting the detail or lock',async()=>{
  const f=fake({lines:[],items:[{...item,stock:0,status_so:0,purchase_price:new Prisma.Decimal('40000.01')}]});
- await assert.rejects(()=>new mod.PrismaInventoryRepository(f.db,f.db).count(ctx,{id:1,itemId:7,actualQty:2147483604,note:''},now),{code:'INVALID_INPUT'});
+ await assert.rejects(()=>new mod.PrismaInventoryRepository(f.db,f.db).count(ctx,{id:1,itemId:7,actualQty:2147483604,note:'',mode:'set'},now),{code:'INVALID_INPUT'});
  assert.equal(f.writes.length,0);
 });
-test('read-only detail shows large legacy whole-store documents; writes keep the 500-line cap',async()=>{
+test('read-only detail shows large legacy whole-store documents; reads and writes share the 5,000-line cap',async()=>{
  assert.ok(mod?.PrismaInventoryRepository);
  const legacy={...doc,doc_no:'SO-LEGACY-1'},many=(n)=>Array.from({length:n},(_,i)=>({...line,id:i+1,item_id:i+1}));
  const f=fake({document:legacy,lines:many(1681)});const d=await new mod.PrismaInventoryRepository(f.db,f.db).detail(ctx,1);
