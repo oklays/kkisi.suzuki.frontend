@@ -740,3 +740,17 @@ body:has(.install-toast) [data-screen="masuk"] .content {
 
 /* ------------------------------------------------------------------ offline / errors */
 .state-page { min-height: 60dvh; display: flex; flex-direction: column; justify-content: center; }
+
+/* Simpanan Wajib share link (/simpanan-wajib): the active deduction comes first, large, in the accent colour. */
+.wajib-hero { padding: 18px 18px 16px; margin: 4px 0 22px; border-radius: var(--radius-xl); background: linear-gradient(135deg, var(--navy), var(--blue)); color: #fff; }
+.wajib-hero-member { font-size: 12px; font-weight: 600; color: var(--blue-tint); overflow-wrap: anywhere; }
+.wajib-hero-member span { font-weight: 500; }
+.wajib-hero-label { margin-top: 12px; font-family: var(--font-body); font-size: 14px; font-weight: 500; color: #fff; }
+.wajib-hero-amount { margin-top: 4px; font-family: var(--font-display); font-size: clamp(30px, 10vw, 40px); line-height: 1.15; font-weight: 800; letter-spacing: -0.5px; color: var(--yellow); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.wajib-hero-meta { margin-top: 4px; font-size: 12px; line-height: 1.5; color: var(--blue-tint); }
+.wajib-hero-note { display: flex; align-items: flex-start; gap: 8px; margin-top: 14px; padding: 10px 12px; border-radius: var(--radius-md); background: #FFFFFF1A; font-size: 12px; line-height: 1.55; }
+.wajib-hero-note svg { width: 16px; height: 16px; flex: none; margin-top: 2px; }
+.wajib-hero-note strong { color: var(--yellow); font-weight: 600; }
+.masuk-context { display: flex; align-items: flex-start; gap: 9px; margin: 0 0 16px; padding: 12px 13px; border-radius: 13px; background: var(--yellow-soft); color: var(--yellow-ink); font-size: 13px; line-height: 1.55; }
+.masuk-context svg { width: 17px; height: 17px; flex: none; margin-top: 2px; }
+.masuk-context strong { color: var(--navy); font-weight: 600; }
