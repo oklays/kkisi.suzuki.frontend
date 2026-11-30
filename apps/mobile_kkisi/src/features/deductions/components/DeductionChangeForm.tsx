@@ -9,7 +9,10 @@ import { validateDeductionChange, type DeductionOption } from '../services/deduc
 const makeIdempotencyKey = (type: string, requestedRp: number) =>
   `ded-${type.replace(/[^A-Za-z0-9]/g, '')}-${requestedRp}-${crypto.randomUUID().slice(0, 12)}`;
 
-export function DeductionChangeForm({ section, options, effective, enabled = false }: { section: string; options: DeductionOption[]; effective: string; enabled?: boolean }) {
+type Intro = { step: string; title: string; text: string };
+const DEFAULT_INTRO: Intro = { step: 'PERUBAHAN POTONGAN', title: 'Atur potongan simpanan', text: 'Periksa data dan nominal sebelum melanjutkan.' };
+
+export function DeductionChangeForm({ section, options, effective, enabled = false, intro = DEFAULT_INTRO }: { section: string; options: DeductionOption[]; effective: string; enabled?: boolean; intro?: Intro }) {
   const [type, setType] = useState(options[0]?.type ?? '');
   const [amount, setAmount] = useState('');
   const [consent, setConsent] = useState(false);
@@ -48,7 +51,7 @@ export function DeductionChangeForm({ section, options, effective, enabled = fal
 
   return (
     <>
-      <div className="form-intro light"><span className="form-step">PERUBAHAN POTONGAN</span><h2>Atur potongan simpanan</h2><p>Periksa data dan nominal sebelum melanjutkan.</p></div>
+      <div className="form-intro light"><span className="form-step">{intro.step}</span><h2>{intro.title}</h2><p>{intro.text}</p></div>
       <form id="deduction-form" noValidate onSubmit={submit}>
         <section className="form-card" aria-labelledby="member-data-title">
           <h3 className="card-heading" id="member-data-title">Data pengajuan</h3>
