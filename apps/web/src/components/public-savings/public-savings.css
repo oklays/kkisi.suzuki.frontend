@@ -5,3 +5,10 @@
 
 .pss-page .money-input{min-height:48px;border-color:#aebbce;background:#fff}.pss-page .money-input input:not([type=checkbox]){border:0;border-radius:0;min-height:0;font-size:20px;font-weight:650}.pss-page .money-input-prefix{font-size:15px;padding:0 14px}
 .pss-terbilang{display:block;margin-top:4px;font-size:13px;font-weight:500;color:#475467;line-height:1.4}
+
+/* Simpanan Wajib (production secure link): the active deduction comes first, large, in the accent colour (same treatment as the PWA). */
+.pss-wajib-hero{margin-bottom:18px;background:linear-gradient(135deg,#0a1f44,var(--pss-deep));border-color:transparent;color:#fff}
+.pss-wajib-hero .pss-eyebrow{color:#dce8ff}
+.pss-wajib-hero h2{margin:8px 0 0;font-size:16px;font-weight:600;color:#fff}
+.pss-wajib-amount{margin:6px 0 0;font-size:clamp(32px,9vw,46px);line-height:1.1;font-weight:800;letter-spacing:-.5px;color:#ffc400;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.pss-wajib-meta{margin:6px 0 0;font-size:13px;line-height:1.5;color:#dce8ff}

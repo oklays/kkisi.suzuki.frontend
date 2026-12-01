@@ -102,7 +102,7 @@ export function kosipaGrantServices(env: Record<string, string | undefined> = pr
 }
 
 /** Member-request repository (console decisions and the internal PWA intake share it). Reads use the KOSIPA reader. */
-export function memberRequestRepository(env: Record<string, string | undefined> = process.env): PrismaKosipaMemberRequestRepository {
+export function memberRequestRepository(env: Record<string, string | undefined> = process.env, intakeRemarks?: 'PWA_ANGGOTA' | 'SECURE_LINK'): PrismaKosipaMemberRequestRepository {
   const writable = kosipaRequestWritesAvailable(env);
-  return new PrismaKosipaMemberRequestRepository(prisma, writable ? kosipaRequestWritePrisma() : undefined, { ledgerDatabase: writable ? validateKosipaRequestLedgerDatabase(env) : undefined, deductionShared: kosipaDeductionRequestShared(env) });
+  return new PrismaKosipaMemberRequestRepository(prisma, writable ? kosipaRequestWritePrisma() : undefined, { ledgerDatabase: writable ? validateKosipaRequestLedgerDatabase(env) : undefined, deductionShared: kosipaDeductionRequestShared(env), intakeRemarks });
 }
