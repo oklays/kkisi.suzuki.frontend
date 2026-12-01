@@ -12,7 +12,7 @@ let clock = Date.UTC(2026, 11, 1, 3, 0, 0);          // 1 Dec 2026 10:00 WIB
 const advance = (ms) => { clock += ms; };
 let nextMember = 5000 + Math.floor(Math.random() * 100000) * 10;
 
-function world() {
+function world({ whatsappOtp = true } = {}) {
   const memberId = ++nextMember;
   const state = {
     members: new Map([[memberId, { id: memberId, nik: `K${memberId}`, name: 'Budi Santoso', section: 'Produksi Assembling', location: 'Tambun', phone: '0812 3456 7890', email: 'budi@example.co.id', status: 'AKTIVE', exited: false }]]),
@@ -36,7 +36,7 @@ function world() {
   const email = { async deliver(message) { state.emails.push(message); } };
   const service = createProductionSecureLinkService({
     config: { databaseUrl: process.env.PSS_PROD_TEST_URL, production: false, publicOrigin: 'https://smart.kkisitb2.id', hashKey: '11'.repeat(32), encryptionKeyHex: '22'.repeat(32), whatsapp: null, smtp: null },
-    legacy, intake, whatsapp, email, clock: () => clock,
+    legacy, intake, whatsapp, email, whatsappOtp, clock: () => clock,
   });
   return { memberId, state, service };
 }
@@ -174,4 +174,23 @@ test('the feature account cannot delete or change the schema', { skip: !enabled 
     await assert.rejects(c.query('DELETE FROM pss_audit WHERE 1=0'), /DELETE command denied/);
     await assert.rejects(c.query('ALTER TABLE pss_audit ADD COLUMN x INT'), /ALTER command denied/);
   } finally { await c.end(); }
+});
+
+test('without a WhatsApp OTP template: link by WhatsApp, OTP by email; members without email are refused', { skip: !enabled }, async () => {
+  const w = world({ whatsappOtp: false });
+  try {
+    const actor = { actorRef: 'console:7', branch: '1' };
+    const issued = await w.service.issueLink(String(w.memberId), actor, 'WHATSAPP');
+    assert.equal(issued.delivery.status, 'SENT'); assert.equal(w.state.wa.at(-1).kind, 'LINK');
+    const token = tokenOf(issued.url);
+    assert.deepEqual((await w.service.validate(token)).contact, { channel: 'EMAIL', destination: 'bu***@example.co.id' });
+    advance(61_000);
+    const challenge = await w.service.requestChallenge(token);
+    assert.equal(challenge.channel, 'EMAIL');
+    assert.equal(w.state.wa.filter((m) => m.kind === 'OTP').length, 0, 'no WhatsApp OTP attempt');
+    const { proof } = await w.service.verifyChallenge(token, challenge.challengeRef, w.state.emails.at(-1).code);
+    assert.equal((await w.service.validate(token, proof)).state, 'READY');
+    w.state.members.get(w.memberId).email = null;
+    await assert.rejects(w.service.issueLink(String(w.memberId), actor, 'WHATSAPP'), { code: 'CONTACT_MISSING' });
+  } finally { await w.service.close(); }
 });
