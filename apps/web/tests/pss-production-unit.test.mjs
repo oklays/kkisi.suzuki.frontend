@@ -16,7 +16,8 @@ test('the feature is off unless PSS_PRODUCTION=1, and production refuses anythin
   assert.equal(config.production, true); assert.equal(config.publicOrigin, 'https://smart.kkisitb2.id'); assert.equal(config.whatsapp.linkTemplate, 'kkisi_link_simpanan_wajib');
   assert.throws(() => loadProductionConfig({ ...base, PSS_ENCRYPTION_KEY: KEY_A }), /PSS_ENCRYPTION_KEY/, 'two distinct keys');
   assert.throws(() => loadProductionConfig({ ...base, APP_ORIGIN: 'http://smart.kkisitb2.id' }), /APP_ORIGIN/);
-  assert.throws(() => loadProductionConfig({ ...base, PSS_WA_TEMPLATE_OTP: '' }), /PSS_WA_TEMPLATE_OTP/, 'WhatsApp is all or nothing');
+  assert.equal(loadProductionConfig({ ...base, PSS_WA_TEMPLATE_OTP: '' }).whatsapp.otpTemplate, null, 'WhatsApp may carry links only (OTP by email)');
+  assert.throws(() => loadProductionConfig({ ...base, PSS_WA_TEMPLATE_LINK: '' }), /PSS_WA_TEMPLATE_LINK/, 'number, token and link template are all or nothing');
   const noWa = Object.fromEntries(Object.entries(base).filter(([k]) => !k.startsWith('PSS_WA_')));
   assert.throws(() => loadProductionConfig(noWa), /PSS_DELIVERY/, 'production needs WhatsApp or SMTP');
   assert.equal(loadProductionConfig({ ...noWa, PSS_SMTP_HOST: 'mail.kkisitb2.id', PSS_SMTP_TLS: 'TLS', PSS_SMTP_USER: 'noreply@kkisitb2.id', PSS_SMTP_PASS: 'x', PSS_SMTP_FROM: 'noreply@kkisitb2.id' }).smtp.port, 465);
@@ -43,6 +44,7 @@ test('template payloads: link button carries the token, OTP body and copy button
   assert.equal(link.template.name, 'kkisi_link_simpanan_wajib'); assert.deepEqual(link.template.language, { code: 'id' });
   assert.deepEqual(link.template.components[0].parameters.map((p) => p.text), ['Budi Santoso', '3 Desember 2026 10.00 WIB']);
   assert.deepEqual(link.template.components[1], { type: 'button', sub_type: 'url', index: '0', parameters: [{ type: 'text', text: token }] });
+  assert.throws(() => templatePayload({ ...wa, otpTemplate: null }, { kind: 'OTP', to: '6281234567890', code: '012345' }), /OTP_TEMPLATE_UNCONFIGURED/);
   const otp = templatePayload(wa, { kind: 'OTP', to: '6281234567890', code: '012345' });
   assert.equal(otp.template.name, 'kkisi_otp'); assert.equal(otp.template.components[0].parameters[0].text, '012345'); assert.equal(otp.template.components[1].parameters[0].text, '012345');
   assert.throws(() => templatePayload(wa, { kind: 'OTP', to: '021888', code: '012345' }), /RECIPIENT_INVALID/);
