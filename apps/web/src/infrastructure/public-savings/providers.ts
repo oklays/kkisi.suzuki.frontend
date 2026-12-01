@@ -3,7 +3,8 @@ import path from 'node:path';
 import {publicSavingsReplicaUatEnabled} from '../../features/public-savings/flags.ts';
 import {localDirectory,openEvidence,sealEvidence} from './security.ts';
 
-export interface Delivery {id:string;kind:'OTP'|'SUBMISSION_CONFIRMATION';destination:string;code?:string;reference?:string;expiresAt?:number}
+/** LINK carries only a server-built secure-link URL of this deployment (https://<origin>/simpanan-sukarela?k=<token>). */
+export interface Delivery {id:string;kind:'OTP'|'SUBMISSION_CONFIRMATION'|'LINK';destination:string;code?:string;reference?:string;expiresAt?:number;url?:string;memberName?:string}
 export interface PublicSavingsDeliveryProvider {deliver(message:Delivery):Promise<void>}
 type CaptureConfig={mode:string;encryptionKeyHex:string};
 /** Explicit local capture provider; this implementation has no network or real delivery capability. */

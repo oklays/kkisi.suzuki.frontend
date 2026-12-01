@@ -50,7 +50,9 @@ function memberFacts(r: Row | undefined): IntakeMemberFacts | null {
   return r ? { id: Number(r.id), nik: r.nik_kar ?? '', name: r.nama_kar ?? '', status: r.status_anggota, section: r.bagian, location: r.lokasi, phone: r.no_telp, group: r.kd_group } : null;
 }
 
-export type MemberRequestRepositoryOptions = { ledgerDatabase?: string; hooks?: UnitOfWorkHooks; deductionShared?: boolean; now?: () => Date };
+export type MemberRequestRepositoryOptions = {
+  /** `remarks` of an intake row: 'PWA_ANGGOTA' (default, PWA Anggota) or 'SECURE_LINK' (public secure link, spec public-simpanan-sukarela/22). */
+  intakeRemarks?: 'PWA_ANGGOTA' | 'SECURE_LINK'; ledgerDatabase?: string; hooks?: UnitOfWorkHooks; deductionShared?: boolean; now?: () => Date };
 
 export class PrismaKosipaMemberRequestRepository implements MemberRequestRepository {
   private readonly read_: PrismaClient;
@@ -142,7 +144,7 @@ export class PrismaKosipaMemberRequestRepository implements MemberRequestReposit
             awal_potong_bulan, awal_potong_tahun, remarks, created_at, cd_usr, status_notif, is_mobile)
           VALUES (${docNo}, ${jakartaDate(now)}, ${MEMBER_REQUEST.open}, ${plan.option.type}, ${member.nik}, ${member.name.slice(0, 50)}, ${(member.phone ?? '').slice(0, 50)},
             ${(member.section ?? '').slice(0, 100)}, ${(member.location ?? '').slice(0, 100)}, ${plan.previousRp}, ${input.requestedRp}, ${plan.effectiveMonth}, ${plan.effectiveYear},
-            'PWA_ANGGOTA', ${JAKARTA_NOW}, ${member.nik.slice(0, 50)}, 0, 1)`;
+            ${this.options.intakeRemarks ?? 'PWA_ANGGOTA'}, ${JAKARTA_NOW}, ${member.nik.slice(0, 50)}, 0, 1)`;
         const stored = await this.requestRows(tx, 'deduction', docNo, false);
         if (stored.length !== 1 || stored[0].doc_status !== MEMBER_REQUEST.open || stored[0].nik_kar !== member.nik || Number(stored[0].potongan) !== input.requestedRp) throw new KosipaError('POSTCONDITION_FAILED');
         const ledger: LedgerFacts = { fromState: null, toState: MEMBER_REQUEST.open, before: null,

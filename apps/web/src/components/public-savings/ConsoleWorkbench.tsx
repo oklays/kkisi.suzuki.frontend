@@ -8,7 +8,9 @@ import { downloadPdf, requestJson, rupiah, SavingsApiError } from './client';
 type Period = { year: number; month: number } | string;
 interface Application { savingsType: string; reference: string; name: string; maskedIdentifier?: string; amount: string; originalAmount?: string | null; requestedPeriod: Period; status: string; artifactState: string; integrityState?: 'VALID' | 'INVALID'; createdAt?: number }
 interface LinkRow { savingsType: string; linkRef: string; memberRef: string; memberName?: string; maskedIdentifier?: string; state: string; expiresAt: number; createdAt?: number }
-interface Member { memberRef: string; name: string; maskedIdentifier: string; sectionName: string }
+interface Member { memberRef: string; name: string; maskedIdentifier: string; sectionName: string; contact?: { whatsapp: boolean; email: boolean } }
+type Channel = 'WHATSAPP' | 'EMAIL' | 'COPY';
+interface Delivery { channel: Channel; status: 'SENT' | 'FAILED' | 'NOT_SENT'; destination?: string }
 interface Page<T> { items: T[]; total: number; page: number; pageSize: number; counts: Record<string, number> }
 type Tab = 'applications' | 'links';
 interface ListState { q: string; status: string; page: number; pageSize: number }
@@ -81,7 +83,8 @@ function pageWindow(page: number, pages: number): (number | '…')[] {
   return out;
 }
 
-export default function ConsoleWorkbench({ csrfToken, mode='LOCAL_SYNTHETIC' }: { csrfToken: string; mode?: 'LOCAL_SYNTHETIC'|'LOCAL_REPLICA_UAT' }) {
+export default function ConsoleWorkbench({ csrfToken, mode='LOCAL_SYNTHETIC' }: { csrfToken: string; mode?: 'LOCAL_SYNTHETIC'|'LOCAL_REPLICA_UAT'|'PRODUCTION' }) {
+  const production = mode === 'PRODUCTION';
   const headers = useMemo(() => ({ 'X-CSRF-Token': csrfToken, 'Content-Type': 'application/json' }), [csrfToken]);
   // Console CSRF guard needs same-origin Referer and JSON type, including GET lookups bound to a mutating action.
   const call = useCallback(<T,>(path: string, init: RequestInit = {}) => requestJson<T>(path, { ...init, credentials: 'include', referrerPolicy: 'same-origin', headers: { ...headers, ...(init.headers as Record<string, string> | undefined) } }), [headers]);
@@ -97,13 +100,14 @@ export default function ConsoleWorkbench({ csrfToken, mode='LOCAL_SYNTHETIC' }: 
   const [toasts, setToasts] = useState<{ id: number; text: string; tone: 'ok' | 'error' }[]>([]);
   const [revoking, setRevoking] = useState<{ ref: string; reason: string; busy: boolean } | null>(null);
   const [downloading, setDownloading] = useState('');
-  const [savingsType, setSavingsType] = useState('SIMPANAN SUKARELA');
+  const [savingsType, setSavingsType] = useState(mode === 'PRODUCTION' ? 'SIMPANAN WAJIB' : 'SIMPANAN SUKARELA');
+  const [channel, setChannel] = useState<Channel>('WHATSAPP');
   const [issueOpen, setIssueOpen] = useState(false);
   const [memberQuery, setMemberQuery] = useState('');
   const [members, setMembers] = useState<Member[] | null>(null);
   const [memberBusy, setMemberBusy] = useState(false);
   const [issueError, setIssueError] = useState('');
-  const [issued, setIssued] = useState<{ linkRef: string; url: string; expiresAt: number; name: string; savingsType: string } | null>(null);
+  const [issued, setIssued] = useState<{ linkRef: string; url: string; expiresAt: number; name: string; savingsType: string; delivery?: Delivery } | null>(null);
   const [copied, setCopied] = useState(false);
   const toastSeq = useRef(0);
   const tabRefs = useRef<Record<Tab, HTMLButtonElement | null>>({ applications: null, links: null });
@@ -154,10 +158,11 @@ export default function ConsoleWorkbench({ csrfToken, mode='LOCAL_SYNTHETIC' }: 
   async function issue(member: Member) {
     setMemberBusy(true); setIssueError(''); setIssued(null); setCopied(false);
     try {
-      const body = await call<{ linkRef: string; url: string; expiresAt: number }>(`${base}/public-savings-links`, { method: 'POST', body: JSON.stringify({ memberRef: member.memberRef, savingsType }) });
+      const body = await call<{ linkRef: string; url: string; expiresAt: number; delivery?: Delivery }>(`${base}/public-savings-links`, { method: 'POST', body: JSON.stringify(production ? { memberRef: member.memberRef, savingsType, channel } : { memberRef: member.memberRef, savingsType }) });
       const url = new URL(body.url, window.location.origin); if (url.origin !== window.location.origin) throw new Error('LINK_ORIGIN_INVALID');
-      setIssued({ linkRef: body.linkRef, url: url.href, expiresAt: Number(body.expiresAt), name: member.name, savingsType }); setMembers(null); setMemberQuery('');
-      toast(`Tautan untuk ${member.name} diterbitkan.`); refresh();
+      setIssued({ linkRef: body.linkRef, url: url.href, expiresAt: Number(body.expiresAt), name: member.name, savingsType, delivery: body.delivery }); setMembers(null); setMemberQuery('');
+      const sent = body.delivery?.status === 'SENT', failed = body.delivery?.status === 'FAILED';
+      toast(sent ? `Tautan terkirim ke ${member.name} (${body.delivery?.channel === 'EMAIL' ? 'email' : 'WhatsApp'}).` : failed ? `Tautan dibuat, tetapi gagal dikirim. Salin dan kirim manual.` : `Tautan untuk ${member.name} diterbitkan.`, failed ? 'error' : undefined); refresh();
     } catch (error) { setIssueError(staffMessage(error)); } finally { setMemberBusy(false); }
   }
   async function copyIssued() {
@@ -217,11 +222,12 @@ export default function ConsoleWorkbench({ csrfToken, mode='LOCAL_SYNTHETIC' }: 
         <div className="pssc-issue-inner">
           <div className="pssc-issue-body">
             <form className="pssc-issue-search" onSubmit={searchMembers} role="search">
-              <label htmlFor="pssc-savings-type">Jenis simpanan</label><select id="pssc-savings-type" value={savingsType} disabled={memberBusy} tabIndex={issueOpen ? 0 : -1} onChange={(e) => setSavingsType(e.target.value)}><option value="SIMPANAN SUKARELA">SIMPANAN SUKARELA</option><option value="SIMPANAN WAJIB">SIMPANAN WAJIB</option></select>
-              <label htmlFor="pssc-member">Cari anggota <small>NIK atau ID, pencocokan tepat</small></label>
+              <label htmlFor="pssc-savings-type">Jenis simpanan</label><select id="pssc-savings-type" value={savingsType} disabled={memberBusy || production} tabIndex={issueOpen ? 0 : -1} onChange={(e) => setSavingsType(e.target.value)}>{!production && <option value="SIMPANAN SUKARELA">SIMPANAN SUKARELA</option>}<option value="SIMPANAN WAJIB">SIMPANAN WAJIB</option></select>
+              {production && <><label htmlFor="pssc-channel">Kirim melalui</label><select id="pssc-channel" value={channel} disabled={memberBusy} tabIndex={issueOpen ? 0 : -1} onChange={(e) => setChannel(e.target.value as Channel)}><option value="WHATSAPP">WhatsApp anggota</option><option value="EMAIL">Email anggota</option><option value="COPY">Tidak dikirim (salin link manual)</option></select></>}
+              <label htmlFor="pssc-member">Cari anggota <small>{production ? 'Nama atau NIK anggota aktif' : 'NIK atau ID, pencocokan tepat'}</small></label>
               <div className="pssc-field">
                 <UserRound size={15} aria-hidden="true" />
-                <input id="pssc-member" autoComplete="off" spellCheck={false} placeholder={mode==='LOCAL_REPLICA_UAT'?'Masukkan NIK anggota':'mis. SYN0000001'} value={memberQuery} onChange={(e) => { setMemberQuery(e.target.value); setIssueError(''); }} tabIndex={issueOpen ? 0 : -1} />
+                <input id="pssc-member" autoComplete="off" spellCheck={false} placeholder={production?'mis. Budi atau NIK':mode==='LOCAL_REPLICA_UAT'?'Masukkan NIK anggota':'mis. SYN0000001'} value={memberQuery} onChange={(e) => { setMemberQuery(e.target.value); setIssueError(''); }} tabIndex={issueOpen ? 0 : -1} />
                 <button type="submit" className="pssc-btn pssc-btn-primary pssc-btn-sm" disabled={memberBusy} tabIndex={issueOpen ? 0 : -1}>{memberBusy ? <LoaderCircle size={14} className="pssc-spin" aria-hidden="true" /> : <Search size={14} aria-hidden="true" />} Cari</button>
               </div>
               {issueError && <p className="pssc-alert" data-tone="error" role="alert"><CircleAlert size={14} aria-hidden="true" />{issueError}</p>}
@@ -230,14 +236,15 @@ export default function ConsoleWorkbench({ csrfToken, mode='LOCAL_SYNTHETIC' }: 
                 : <ul className="pssc-members">{members.map((m, i) => (
                   <li key={m.memberRef} style={{ '--i': i } as CSSProperties}>
                     <span className="pssc-avatar" aria-hidden="true">{m.name.slice(0, 1)}</span>
-                    <span className="pssc-member-copy"><strong>{m.name}</strong><small>{m.maskedIdentifier} · {m.sectionName}</small></span>
-                    <button type="button" className="pssc-btn pssc-btn-soft pssc-btn-sm" disabled={memberBusy} onClick={() => void issue(m)}><Link2 size={13} aria-hidden="true" /> Terbitkan</button>
+                    <span className="pssc-member-copy"><strong>{m.name}</strong><small>{m.maskedIdentifier} · {m.sectionName}</small>{m.contact && <small>{m.contact.whatsapp ? 'WhatsApp ✓' : 'WhatsApp —'} · {m.contact.email ? 'Email ✓' : 'Email —'}</small>}</span>
+                    <button type="button" className="pssc-btn pssc-btn-soft pssc-btn-sm" disabled={memberBusy || (production && channel === 'WHATSAPP' && m.contact?.whatsapp === false) || (production && channel === 'EMAIL' && m.contact?.email === false)} onClick={() => void issue(m)}><Link2 size={13} aria-hidden="true" /> {production && channel !== 'COPY' ? 'Buat & kirim' : 'Terbitkan'}</button>
                   </li>))}</ul>)}
             </form>
             {issued ? (
               <div className="pssc-ticket" role="status">
                 <div className="pssc-ticket-top"><span><Check size={13} aria-hidden="true" /> Tautan diterbitkan</span><small>{issued.linkRef.slice(0, 8)}</small></div>
                 <strong className="pssc-ticket-name">{issued.name}</strong><p>{issued.savingsType}</p>
+                {issued.delivery && issued.delivery.channel !== 'COPY' && <p className="pssc-alert" data-tone={issued.delivery.status === 'SENT' ? 'success' : 'error'} role="status">{issued.delivery.status === 'SENT' ? `Terkirim via ${issued.delivery.channel === 'EMAIL' ? 'email' : 'WhatsApp'} ke ${issued.delivery.destination ?? 'kontak anggota'}.` : `Gagal dikirim via ${issued.delivery.channel === 'EMAIL' ? 'email' : 'WhatsApp'}. Salin link di bawah dan kirim manual.`}</p>}
                 <div className="pssc-ticket-url"><input readOnly value={issued.url} aria-label="Tautan privat anggota" onFocus={(e) => e.target.select()} tabIndex={issueOpen ? 0 : -1} />
                   <button type="button" className="pssc-btn pssc-btn-soft pssc-btn-sm" data-done={copied} onClick={() => void copyIssued()} tabIndex={issueOpen ? 0 : -1}>{copied ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}{copied ? 'Disalin' : 'Salin'}</button></div>
                 <div className="pssc-ticket-foot"><Clock size={12} aria-hidden="true" /> Berlaku sampai {when(issued.expiresAt)} · {remaining(issued.expiresAt, now)}</div>

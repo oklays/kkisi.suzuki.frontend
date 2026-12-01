@@ -30,7 +30,10 @@ export interface SubmissionPdfInput {
   verifiedAtEpochMs?: number;
 }
 
-export function createPublicSavingsArtifactStore(config: { directory: string; encryptionKeyHex: string }) {
+/** Encrypted-artifact persistence other than the local directory (production: the feature database). Bytes are already sealed. */
+export interface ArtifactBlobStore { put(storageRef: string, sealed: Uint8Array): Promise<void>; get(storageRef: string): Promise<Uint8Array | null> }
+
+export function createPublicSavingsArtifactStore(config: { directory: string; encryptionKeyHex: string; blobs?: ArtifactBlobStore }) {
   if (!/^[0-9a-f]{64}$/iu.test(config.encryptionKeyHex)) fail('ARTIFACT_STORAGE_INVALID');
   const key = Buffer.from(config.encryptionKeyHex, 'hex');
   const directory = resolve(config.directory);
@@ -57,6 +60,7 @@ export function createPublicSavingsArtifactStore(config: { directory: string; en
   }
 
   async function ensureDirectory() {
+    if (config.blobs) return;
     try {
       ready ??= checkComponents();
       await ready;
@@ -74,6 +78,9 @@ export function createPublicSavingsArtifactStore(config: { directory: string; en
     cipher.setAAD(Buffer.from(`KKISI-PSS-ARTIFACT/v1:${storageRef}`));
     const ciphertext = Buffer.concat([cipher.update(plaintext), cipher.final()]);
     const bytes = Buffer.concat([MAGIC, nonce, cipher.getAuthTag(), ciphertext]);
+    if (config.blobs) {
+      try { await config.blobs.put(storageRef, bytes); return storageRef; } catch { fail('ARTIFACT_STORAGE_INVALID'); }
+    }
     let handle;
     let created = false;
     try {
@@ -93,12 +100,19 @@ export function createPublicSavingsArtifactStore(config: { directory: string; en
     let handle;
     try {
       if (typeof storageRef !== 'string' || !REF.test(storageRef)) fail('ARTIFACT_UNAVAILABLE');
-      await ensureDirectory();
-      handle = await open(join(directory, storageRef), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-      const st = await handle.stat();
-      if (!st.isFile() || st.nlink !== 1 || st.size < 36 || st.size > MAX_ARTIFACT_BYTES + 36 || (st.mode & 0o077) !== 0 || (process.getuid && st.uid !== process.getuid())) fail('ARTIFACT_UNAVAILABLE');
-      const bytes = await handle.readFile();
-      await ensureDirectory();
+      let bytes: Buffer;
+      if (config.blobs) {
+        const sealed = await config.blobs.get(storageRef);
+        if (!sealed || sealed.length < 36 || sealed.length > MAX_ARTIFACT_BYTES + 36) fail('ARTIFACT_UNAVAILABLE');
+        bytes = Buffer.from(sealed);
+      } else {
+        await ensureDirectory();
+        handle = await open(join(directory, storageRef), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+        const st = await handle.stat();
+        if (!st.isFile() || st.nlink !== 1 || st.size < 36 || st.size > MAX_ARTIFACT_BYTES + 36 || (st.mode & 0o077) !== 0 || (process.getuid && st.uid !== process.getuid())) fail('ARTIFACT_UNAVAILABLE');
+        bytes = await handle.readFile();
+        await ensureDirectory();
+      }
       if (!bytes.subarray(0, 8).equals(MAGIC)) fail('ARTIFACT_UNAVAILABLE');
       const decipher = createDecipheriv('aes-256-gcm', key, bytes.subarray(8, 20));
       decipher.setAAD(Buffer.from(`KKISI-PSS-ARTIFACT/v1:${storageRef}`));
