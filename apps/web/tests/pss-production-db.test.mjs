@@ -57,6 +57,15 @@ async function submission(w, token, proof, amount = '200000') {
     formVersion: f.formVersion, reviewFingerprint: f.reviewFingerprint, consent: true, signature: await signature(), idempotencyKey: 'idem-' + crypto.randomUUID() };
 }
 
+test('the production reader preserves a missing payroll deduction instead of converting it to zero', async () => {
+  const { createLegacyReader } = await import('../src/infrastructure/public-savings/production/legacy.ts');
+  const reader = createLegacyReader({ async $queryRaw(query) {
+    assert.doesNotMatch(query.sql, /COALESCE\(potongan_payroll/i);
+    return [{ type: 'SIMPANAN WAJIB', amount: null, status: '1' }];
+  } });
+  assert.deepEqual(await reader.deductions('SYN123'), [{ type: 'SIMPANAN WAJIB', amount: null, status: 1 }]);
+});
+
 test('issue -> WhatsApp link -> OTP -> current Wajib first -> submit through KOSIPA intake -> receipt and PDF', { skip: !enabled }, async () => {
   const w = world();
   try {
@@ -67,10 +76,24 @@ test('issue -> WhatsApp link -> OTP -> current Wajib first -> submit through KOS
     assert.match(token, /^[A-Za-z0-9_-]{43}$/);
     assert.equal(w.state.wa[0].kind, 'LINK'); assert.equal(w.state.wa[0].to, '6281234567890'); assert.equal(w.state.wa[0].token, token);
 
-    const before = await w.service.validate(token);
-    assert.equal(before.state, 'VERIFICATION_REQUIRED');
-    assert.equal(before.form, undefined, 'no member data before OTP');
-    assert.deepEqual(before.contact, { channel: 'WHATSAPP', destination: '+62 812-****-7890' });
+    assert.deepEqual(await w.service.validate(token), {
+      state: 'VERIFICATION_REQUIRED', savingsType: 'SIMPANAN WAJIB', currentDeduction: '150000',
+      contact: { channel: 'WHATSAPP', destination: '+62 812-****-7890' },
+    }, 'before OTP expose the current Wajib deduction and existing masked destination only');
+    w.state.deductions[0].amount = '175000.00';
+    assert.equal((await w.service.validate(token)).currentDeduction, '175000', 'read the active deduction each time an existing link is opened');
+    w.state.deductions[0].status = 0;
+    assert.equal((await w.service.validate(token)).currentDeduction, undefined, 'an inactive deduction cannot be previewed');
+    w.state.deductions[0].status = 1;
+    w.state.deductions[0].amount = null;
+    assert.equal((await w.service.validate(token)).currentDeduction, undefined, 'an unknown amount cannot appear as Rp0');
+    w.state.deductions[0].amount = '0.00';
+    assert.equal((await w.service.validate(token)).currentDeduction, '0', 'a recorded zero remains visible');
+    w.state.deductions[0].amount = '150000.00';
+    const member = w.state.members.get(w.memberId);
+    member.exited = true;
+    assert.equal((await w.service.validate(token)).currentDeduction, undefined, 'an inactive member cannot be previewed');
+    member.exited = false;
 
     const challenge = await w.service.requestChallenge(token);
     assert.equal(challenge.channel, 'WHATSAPP');
@@ -96,7 +119,7 @@ test('issue -> WhatsApp link -> OTP -> current Wajib first -> submit through KOS
     const again = await w.service.submit(token, proof, body);
     assert.deepEqual(again, receipt, 'a replay returns the same receipt');
     assert.equal(w.state.intakeCalls.length, 1, 'no second KOSIPA request');
-    assert.equal((await w.service.validate(token)).state, 'CONSUMED');
+    assert.deepEqual(await w.service.validate(token), { state: 'CONSUMED', canVerifyReceipt: true, savingsType: 'SIMPANAN WAJIB' });
     const pdf = Buffer.from(await w.service.pdf(token, proof));
     assert.equal(pdf.subarray(0, 5).toString(), '%PDF-');
     assert.equal(Buffer.from(await w.service.operatorPdf(receipt.reference)).subarray(0, 5).toString(), '%PDF-');
@@ -148,7 +171,7 @@ test('reissue revokes the previous link; revoke and contact change close a link;
     const actor = { actorRef: 'console:7', branch: '1' };
     const first = await w.service.issueLink(String(w.memberId), actor, 'COPY');
     const second = await w.service.issueLink(String(w.memberId), actor, 'COPY');
-    assert.equal((await w.service.validate(tokenOf(first.url))).state, 'REVOKED');
+    assert.deepEqual(await w.service.validate(tokenOf(first.url)), { state: 'REVOKED', savingsType: 'SIMPANAN WAJIB' });
     const token = tokenOf(second.url);
     advance(61_000);
     const challenge = await w.service.requestChallenge(token);
@@ -156,14 +179,14 @@ test('reissue revokes the previous link; revoke and contact change close a link;
     await assert.rejects(w.service.verifyChallenge(token, challenge.challengeRef, w.state.wa.at(-1).code), { code: 'CHALLENGE_LOCKED' });
     const third = await w.service.issueLink(String(w.memberId), actor, 'COPY');
     w.state.members.get(w.memberId).phone = '0813 0000 1111';
-    assert.equal((await w.service.validate(tokenOf(third.url))).state, 'REVOKED', 'changed contact closes the link');
+    assert.deepEqual(await w.service.validate(tokenOf(third.url)), { state: 'REVOKED', savingsType: 'SIMPANAN WAJIB' }, 'changed contact closes the link');
     const fourth = await w.service.issueLink(String(w.memberId), actor, 'COPY');
     await w.service.revokeLink(fourth.linkRef, 'salah kirim', actor);
     assert.equal((await w.service.validate(tokenOf(fourth.url))).state, 'REVOKED');
     advance(49 * 3_600_000);
     const fifth = await w.service.issueLink(String(w.memberId), actor, 'COPY');
     advance(48 * 3_600_000 + 1);
-    assert.equal((await w.service.validate(tokenOf(fifth.url))).state, 'EXPIRED');
+    assert.deepEqual(await w.service.validate(tokenOf(fifth.url)), { state: 'EXPIRED', savingsType: 'SIMPANAN WAJIB' });
   } finally { await w.service.close(); }
 });
 

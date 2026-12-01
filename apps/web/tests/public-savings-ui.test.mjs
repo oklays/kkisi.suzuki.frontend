@@ -171,18 +171,23 @@ test('issuance exposes labelled immutable savings type options while public subm
 
 test('public Wajib rendering follows validated server type through verification, review and receipt',()=>{
  const React=require('react'),{renderToStaticMarkup}=require('react-dom/server');
- function render(state,serverForm,receipt=null,review=false,contact=null){
-  const values={0:state,1:serverForm,6:'150000',9:review,11:receipt,13:'SIMPANAN WAJIB',16:contact};let index=0;
+ function render(state,serverForm,receipt=null,review=false,contact=null,currentDeduction=null){
+  const values={0:state,1:serverForm,6:'150000',9:review,11:receipt,13:'SIMPANAN WAJIB',16:contact,17:currentDeduction};let index=0;
   const component=loadComponent('PublicSavings.tsx',{...React,useState(initial){const position=index++;return [position in values?values[position]:typeof initial==='function'?initial():initial,()=>{}];}}).default;
   return renderToStaticMarkup(React.createElement(component));
  }
  const wajibForm={...form,savingsType:'SIMPANAN WAJIB'};
- const verification=render('VERIFICATION_REQUIRED',wajibForm,null,false,{channel:'EMAIL',destination:'si***@example.test'});
+ const verification=render('VERIFICATION_REQUIRED',wajibForm,null,false,{channel:'EMAIL',destination:'si***@example.test'},'310000');
  assert.match(verification,/<h1>Tingkatkan Simpanan Wajib Anda<\/h1>/);
- assert.match(verification,/Contoh nominal/);
- assert.match(verification,/Rp250\.000/);
+ assert.match(verification,/Potongan Simpanan Wajib saat ini/);
+ assert.match(verification,/<strong>Rp310\.000<\/strong><span>\/bulan<\/span>/);
  assert.match(verification,/si\*\*\*@example\.test/);
- assert.doesNotMatch(verification,/pss-wajib-current|Rp100\.000|SYNTH MEMBER/, 'the illustrative amount must never expose retained member data before verification');
+ assert.doesNotMatch(verification,/ilustrasi|contoh|Rp250\.000|Rp100\.000|SYNTH MEMBER|NIK tersamarkan|Nominal potongan baru/i, 'only the separate preview amount may appear before verification');
+ assert.doesNotMatch(render('VERIFICATION_REQUIRED',wajibForm),/Potongan Simpanan Wajib saat ini|Rp[0-9]|ilustrasi|contoh/i, 'missing amounts must not fall back to a sample or zero');
+ assert.match(render('VERIFICATION_REQUIRED',null,null,false,null,'0'),/<strong>Rp0<\/strong><span>\/bulan<\/span>/);
+ for(const state of ['INVALID','EXPIRED','REVOKED','CONSUMED']){
+  assert.doesNotMatch(render(state,wajibForm,null,false,null,'310000'),/Rp310\.000/);
+ }
  for(const html of [render('READY',wajibForm),render('READY',wajibForm,null,true),render('CONSUMED',null,{reference:'W-1',savingsType:'SIMPANAN WAJIB',artifactState:'READY'})]){
   assert.match(html,/<h1>Pengajuan simpanan wajib<\/h1>/);assert.doesNotMatch(html,/simpanan sukarela|Potongan sukarela/i);
  }

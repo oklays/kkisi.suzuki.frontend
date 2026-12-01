@@ -135,7 +135,23 @@ export function createPublicSavingsService(rawConfig:StagingConfig,options:Servi
   if(Number(l.expires_ms)<=now())return {state:'EXPIRED',savingsType};
   if(l.contact_version!==boundContact(m))deny('VERIFICATION_REQUIRED');
   if(l.state==='CONSUMED')return {state:'CONSUMED',canVerifyReceipt:true,savingsType};
-  if(!proofValue)return {state:'VERIFICATION_REQUIRED',savingsType};
+  if(!proofValue){
+   const verification={state:'VERIFICATION_REQUIRED',savingsType};
+   if(savingsType!=='SIMPANAN WAJIB'||l.state!=='ACTIVE')return verification;
+   try{
+    await ensureEligible(c,m,savingsType);
+    const currentDeduction=await originalDeduction(c,m,false,savingsType);
+    if(currentDeduction===null)return verification;
+    const current=await link(c,token);
+    if(current.state==='REVOKED'||current.revoked_ms!=null)return {state:'REVOKED',savingsType};
+    if(Number(current.expires_ms)<=now())return {state:'EXPIRED',savingsType};
+    if(current.state==='CONSUMED')return {state:'CONSUMED',canVerifyReceipt:true,savingsType};
+    return current.state==='ACTIVE'&&current.contact_version===l.contact_version?{...verification,currentDeduction}:verification;
+   }catch(error){
+    if(!(error instanceof PublicSavingsServiceError))throw error;
+    return verification;
+   }
+  }
   await proof(c,l,m,proofValue);await ensureEligible(c,m,savingsType);const r=await review(c,m,false,savingsType),cipher=sealEvidence(r,config.encryptionKeyHex,'review:'+String(l.id));
   await c.execute('UPDATE pss_link SET review_cipher=?,review_hash=? WHERE id=?',[cipher,hash(JSON.stringify(r)),l.id]);
   return {state:'READY',savingsType,form:{memberName:r.member.name,maskedIdentifier:mask(r.member.nik),sectionId:r.member.sectionId,sectionName:r.member.sectionName,savingsType,originalDeduction:r.original,requestedPeriod:r.period,consentVersion:contract.consentVersion,consentText:contract.consentText,formVersion:contract.formVersion,reviewFingerprint:hash(JSON.stringify(r)),policy:policyForSavingsType(savingsType)!.rules.monetary}};

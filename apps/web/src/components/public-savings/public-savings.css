@@ -135,20 +135,6 @@
   overflow-wrap: anywhere;
 }
 .pss-deduction-value > span { color: #274d83; font-size: clamp(13px, 2.5vw, 23px); font-weight: 650; }
-.pss-member .pss-example {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  width: fit-content;
-  margin: 13px 0 0;
-  padding: 6px 11px;
-  border-radius: 12px;
-  color: #16437b;
-  background: #dceafd;
-  font-size: clamp(12px, 1.85vw, 16px);
-  line-height: 1.35;
-}
-.pss-example svg { flex-shrink: 0; }
 .pss-deduction-verified { grid-template-columns: clamp(64px, 14vw, 110px) minmax(0, 1fr); margin: 0 0 18px; padding-block: 10px; }
 .pss-deduction-verified .pss-deduction-value strong { font-size: clamp(26px, 6.3vw, 50px); letter-spacing: -.045em; }
 
@@ -277,7 +263,6 @@
   .pss-member[data-landing=true] .pss-jar { max-width: 212px; }
   .pss-member[data-landing=true] .pss-deduction-value strong { font-size: clamp(76px, 8.6vw, 87px); }
   .pss-member[data-landing=true] .pss-deduction-value > span { font-size: 29px; }
-  .pss-member[data-landing=true] .pss-example { padding: 9px 12px; font-size: 17px; }
   .pss-benefit { margin-top: 34px; }
   .pss-benefit h2 { max-width: 650px; font-size: 32px; text-wrap: wrap; }
   .pss-benefit p { font-size: 23px; line-height: 1.45; }
@@ -316,8 +301,6 @@
   .pss-deduction h2 { font-size: 15px; }
   .pss-deduction-copy { padding-inline-start: 10px; }
   .pss-deduction-value { gap: 1px 5px; }
-  .pss-member .pss-example { margin-top: 7px; padding: 5px 7px; }
-  .pss-example svg { width: 14px; }
   .pss-deduction-verified { margin: 0 0 13px; }
   .pss-benefit { margin-top: 17px; padding-inline: 0; }
   .pss-benefit h2 { font-size: clamp(16px, 4.3vw, 20px); }
