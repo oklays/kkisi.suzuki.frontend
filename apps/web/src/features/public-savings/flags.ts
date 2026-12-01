@@ -9,9 +9,19 @@ export function publicSavingsStagingEnabled(env: Env = process.env): boolean {
   return env.PSS_LOCAL_STAGING === '1';
 }
 
-/** Console management needs real console auth AND the staging service it manages. */
+/** Production secure link (spec 22): the real feature database, WhatsApp/SMTP delivery and the live KOSIPA intake. */
+export function publicSavingsProductionEnabled(env: Env = process.env): boolean {
+  return env.PSS_PRODUCTION === '1';
+}
+
+/** The member-facing page: local staging or production. */
+export function publicSavingsPageEnabled(env: Env = process.env): boolean {
+  return publicSavingsStagingEnabled(env) || publicSavingsProductionEnabled(env);
+}
+
+/** Console management needs real console auth AND a service it manages (staging or production). */
 export function publicSavingsConsoleEnabled(env: Env = process.env): boolean {
-  return publicSavingsStagingEnabled(env) && env.PSS_OPERATOR_AUTH === 'CONSOLE';
+  return publicSavingsPageEnabled(env) && env.PSS_OPERATOR_AUTH === 'CONSOLE';
 }
 
 /** Existing-member UAT remains capture-only and requires its own local opt-in. */

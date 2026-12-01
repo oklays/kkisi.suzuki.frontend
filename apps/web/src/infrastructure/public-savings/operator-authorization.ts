@@ -67,7 +67,30 @@ export async function authorizePublicSavingsOperator(request: Request, action: P
 }
 
 /** Private operator policy is reread for every authorization, so removing a grant takes effect immediately. */
-export async function loadPublicSavingsOperatorPolicy(file: string | undefined = process.env.PSS_OPERATOR_POLICY_FILE): Promise<PublicSavingsOperatorPolicy> {
+/** The same strict shape from either source; anything else is OPERATOR_AUTHORIZATION_UNCONFIGURED. */
+export function parsePublicSavingsOperatorPolicy(value: unknown): PublicSavingsOperatorPolicy {
+  const invalid = () => new Error('OPERATOR_AUTHORIZATION_UNCONFIGURED');
+  const object = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+  if (!object(value) || Object.keys(value).sort().join(',') !== 'branchesByCompanyId,capabilitiesByAction,rolesByRoleId' || !object(value.branchesByCompanyId) || !object(value.rolesByRoleId) || !object(value.capabilitiesByAction)) throw invalid();
+  const actions: readonly string[] = ['VIEW_SUBMISSIONS','ISSUE_LINK','REISSUE_LINK','REVOKE_LINK','VERIFY_CONTACT','REBIND_CONTACT_MAKE','REBIND_CONTACT_CHECK','APPROVE_EXCEPTION','VIEW_ESCALATIONS','VIEW_AUDIT','CONFIGURE_SYSTEM'];
+  if (Object.entries(value.branchesByCompanyId).some(([id, branch]) => !/^[1-9]\d{0,8}$/.test(id) || typeof branch !== 'string' || !branch.trim() || branch !== branch.trim() || branch.length > 64)) throw invalid();
+  if (Object.entries(value.rolesByRoleId).some(([id, roles]) => !/^[1-9]\d{0,8}$/.test(id) || !Array.isArray(roles) || !roles.length || roles.some(role => !ROLES.includes(role)) || new Set(roles).size !== roles.length)) throw invalid();
+  if (Object.entries(value.capabilitiesByAction).some(([action, caps]) => !actions.includes(action) || !Array.isArray(caps) || !caps.length || caps.some(cap => !ALL_CAPABILITIES.includes(cap)) || new Set(caps).size !== caps.length)) throw invalid();
+  if (!Object.keys(value.branchesByCompanyId).length || !Object.keys(value.rolesByRoleId).length || !Object.keys(value.capabilitiesByAction).length) throw invalid();
+  return value as PublicSavingsOperatorPolicy;
+}
+
+/**
+ * Policy source: PSS_OPERATOR_POLICY_FILE (absolute path, regular file, mode 600, owned by this process), or, when no file is configured,
+ * PSS_OPERATOR_POLICY_JSON in the server environment (production container: survives redeploys without an extra mount).
+ */
+export async function loadPublicSavingsOperatorPolicy(file: string | undefined = process.env.PSS_OPERATOR_POLICY_FILE, json: string | undefined = process.env.PSS_OPERATOR_POLICY_JSON): Promise<PublicSavingsOperatorPolicy> {
+  if (!file && json) {
+    if (json.length > 32768) throw new Error('OPERATOR_AUTHORIZATION_UNCONFIGURED');
+    let value: unknown;
+    try { value = JSON.parse(json); } catch { throw new Error('OPERATOR_AUTHORIZATION_UNCONFIGURED'); }
+    return parsePublicSavingsOperatorPolicy(value);
+  }
   const [{ open, lstat }, { constants }, { isAbsolute }] = await Promise.all([import('node:fs/promises'), import('node:fs'), import('node:path')]);
   const invalid = () => new Error('OPERATOR_AUTHORIZATION_UNCONFIGURED');
   if (!file || !isAbsolute(file)) throw invalid();
@@ -77,14 +100,6 @@ export async function loadPublicSavingsOperatorPolicy(file: string | undefined =
   try {
     const stat = await handle.stat();
     if (!stat.isFile() || (stat.mode & 0o777) !== 0o600 || stat.size > 32768 || (process.getuid && stat.uid !== process.getuid())) throw invalid();
-    const value: unknown = JSON.parse(await handle.readFile('utf8'));
-    const object = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
-    if (!object(value) || Object.keys(value).sort().join(',') !== 'branchesByCompanyId,capabilitiesByAction,rolesByRoleId' || !object(value.branchesByCompanyId) || !object(value.rolesByRoleId) || !object(value.capabilitiesByAction)) throw invalid();
-    const actions: readonly string[] = ['VIEW_SUBMISSIONS','ISSUE_LINK','REISSUE_LINK','REVOKE_LINK','VERIFY_CONTACT','REBIND_CONTACT_MAKE','REBIND_CONTACT_CHECK','APPROVE_EXCEPTION','VIEW_ESCALATIONS','VIEW_AUDIT','CONFIGURE_SYSTEM'];
-    if (Object.entries(value.branchesByCompanyId).some(([id, branch]) => !/^[1-9]\d{0,8}$/.test(id) || typeof branch !== 'string' || !branch.trim() || branch !== branch.trim() || branch.length > 64)) throw invalid();
-    if (Object.entries(value.rolesByRoleId).some(([id, roles]) => !/^[1-9]\d{0,8}$/.test(id) || !Array.isArray(roles) || !roles.length || roles.some(role => !ROLES.includes(role)) || new Set(roles).size !== roles.length)) throw invalid();
-    if (Object.entries(value.capabilitiesByAction).some(([action, caps]) => !actions.includes(action) || !Array.isArray(caps) || !caps.length || caps.some(cap => !ALL_CAPABILITIES.includes(cap)) || new Set(caps).size !== caps.length)) throw invalid();
-    if (!Object.keys(value.branchesByCompanyId).length || !Object.keys(value.rolesByRoleId).length || !Object.keys(value.capabilitiesByAction).length) throw invalid();
-    return value as PublicSavingsOperatorPolicy;
+    return parsePublicSavingsOperatorPolicy(JSON.parse(await handle.readFile('utf8')));
   } finally { await handle.close(); }
 }

@@ -77,3 +77,15 @@ Semua rahasia hanya disimpan di `.env.production` server (mode 600); tidak perna
 ## 8. Rollback
 
 `PSS_INTAKE_ENABLED=0` menghentikan pembuatan link dan pengiriman baru (bukti yang sudah ada tetap bisa diunduh). Mematikan `PSS_PRODUCTION=1` menutup semua halaman (404). Database `kkisi_pss` dan baris `OPEN` di KOSIPA tidak pernah dihapus untuk "membatalkan" rilis; pengajuan yang sudah masuk diproses/ditolak di KOSIPA.
+
+## 9. Status implementasi (1 Des 2026)
+
+**F1 selesai di branch `feat/pss-secure-link-production-20261201`:**
+- Kode: `apps/web/src/infrastructure/public-savings/production/` (config, legacy reader, layanan, WhatsApp Cloud API, runtime), cabang production di `http.ts`, halaman anggota (token `?k=`, tujuan OTP tersamar, hero potongan Wajib), workbench console (kanal kirim, Wajib saja), policy operator lewat `PSS_OPERATOR_POLICY_JSON`, artifact store ke tabel `pss_blob`, email `LINK` + waktu WIB, intake `remarks=SECURE_LINK`.
+- Skema: `integration/public-savings/production/001_kkisi_pss.sql` (7 tabel, idempoten, tanpa DROP/DELETE/akses `smart_kopkar`).
+- Skrip: `deploy/genesis/provision-secure-link-db.sh` (F2) dan `deploy/genesis/enable-secure-link.sh` (aktivasi), plus blok nginx tanpa access log.
+- Tes: `tests/pss-production-db.test.mjs` di MariaDB 10.11.19 dengan hak akun SELECT/INSERT/UPDATE (alur penuh, fallback email, retry intake, revoke/lock/expired, akun tidak bisa DELETE/ALTER) dan `tests/pss-production-unit.test.mjs` (konfigurasi, nomor HP, payload template, HTTP origin/host, policy).
+
+Catatan desain production: link tidak dibatasi per cabang (satu koperasi; semua perusahaan dipetakan ke satu cabang di policy). Konfirmasi setelah pengajuan hanya via email (WhatsApp butuh template ketiga).
+
+**Berikutnya:** F2 (persetujuan owner), deploy image ke .178 (fitur OFF), kredensial Meta/SMTP, aktivasi, UAT.

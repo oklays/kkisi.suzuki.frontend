@@ -4,11 +4,11 @@ import ConsoleWorkbench from '@/components/public-savings/ConsoleWorkbench';
 import '@/components/public-savings/console-workbench.css';
 import { requireConsoleSession } from '@/infrastructure/auth/page-guard';
 import { consoleEnabled } from '@/infrastructure/console/flags';
-import { publicSavingsConsoleEnabled } from '@/features/public-savings/flags';
+import { publicSavingsConsoleEnabled, publicSavingsProductionEnabled } from '@/features/public-savings/flags';
 import { createPublicSavingsOperatorAuthorizer, loadPublicSavingsOperatorPolicy } from '@/infrastructure/public-savings/operator-authorization';
 
 export const dynamic = 'force-dynamic';
-export const metadata = { title: 'Pengajuan simpanan sukarela · KOSIPA · KKISI TB2', robots: { index: false, follow: false } };
+export const metadata = { title: 'Link pengajuan simpanan · KOSIPA · KKISI TB2', robots: { index: false, follow: false } };
 
 export default async function PublicSavingsManagementPage() {
   if (!consoleEnabled() || !publicSavingsConsoleEnabled()) notFound();
@@ -25,8 +25,9 @@ export default async function PublicSavingsManagementPage() {
     allowed = 'actor' in result;
     if (allowed) csrfToken = auth.services.keys.csrfToken(auth.ctx.sidHash);
   } catch { unavailable = true; }
-  if (unavailable) return <p role="alert">Konfigurasi akses pengajuan simpanan sukarela belum tersedia.</p>;
-  if (!allowed) return <p role="alert">Akses pengajuan simpanan sukarela tidak tersedia untuk akun ini.</p>;
+  if (unavailable) return <p role="alert">Konfigurasi akses link pengajuan simpanan belum tersedia.</p>;
+  if (!allowed) return <p role="alert">Akses link pengajuan simpanan tidak tersedia untuk akun ini.</p>;
+  if (publicSavingsProductionEnabled()) return <ConsoleWorkbench csrfToken={csrfToken} mode="PRODUCTION" />;
   const config=await loadStagingConfig();
   return <ConsoleWorkbench csrfToken={csrfToken} mode={config.mode} />;
 }

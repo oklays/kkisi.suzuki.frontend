@@ -54,7 +54,7 @@ async function submission(w, token, proof, amount = '200000') {
   const validated = await w.service.validate(token, proof);
   const f = validated.form;
   return { amountRupiah: amount, sectionId: f.sectionId, startMonth: String(f.requestedPeriod.month), startYear: String(f.requestedPeriod.year), consentVersion: f.consentVersion,
-    formVersion: f.formVersion, reviewFingerprint: f.reviewFingerprint, consent: true, signature: await signature(), idempotencyKey: 'idem-' + Math.random().toString(36).slice(2, 14) };
+    formVersion: f.formVersion, reviewFingerprint: f.reviewFingerprint, consent: true, signature: await signature(), idempotencyKey: 'idem-' + crypto.randomUUID() };
 }
 
 test('issue -> WhatsApp link -> OTP -> current Wajib first -> submit through KOSIPA intake -> receipt and PDF', { skip: !enabled }, async () => {

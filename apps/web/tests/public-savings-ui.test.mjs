@@ -181,6 +181,8 @@ test('public Wajib rendering follows validated server type through verification,
   assert.match(html,/<h1>Pengajuan simpanan wajib<\/h1>/);assert.doesNotMatch(html,/simpanan sukarela|Potongan sukarela/i);
  }
  assert.match(render('READY',wajibForm),/<h2>Potongan wajib<\/h2>/);
+ assert.match(render('READY',wajibForm),/<h2 id="pss-wajib-hero-title">Potongan Simpanan Wajib Anda saat ini<\/h2><p class="pss-wajib-amount" data-testid="pss-wajib-current">Rp/, 'the current Wajib deduction is shown first');
+ assert.doesNotMatch(render('VERIFICATION_REQUIRED',null),/pss-wajib-current/, 'never before verification');
  assert.match(render('CONSUMED',null,{reference:'W-1',savingsType:'SIMPANAN WAJIB',artifactState:'READY'}),/<dt>Jenis simpanan<\/dt><dd>SIMPANAN WAJIB<\/dd>/);
 });
 

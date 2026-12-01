@@ -17,7 +17,7 @@ test('the feature is off unless PSS_PRODUCTION=1, and production refuses anythin
   assert.throws(() => loadProductionConfig({ ...base, PSS_ENCRYPTION_KEY: KEY_A }), /PSS_ENCRYPTION_KEY/, 'two distinct keys');
   assert.throws(() => loadProductionConfig({ ...base, APP_ORIGIN: 'http://smart.kkisitb2.id' }), /APP_ORIGIN/);
   assert.throws(() => loadProductionConfig({ ...base, PSS_WA_TEMPLATE_OTP: '' }), /PSS_WA_TEMPLATE_OTP/, 'WhatsApp is all or nothing');
-  const { PSS_WA_PHONE_NUMBER_ID, PSS_WA_ACCESS_TOKEN, PSS_WA_TEMPLATE_LINK, PSS_WA_TEMPLATE_OTP, ...noWa } = base;
+  const noWa = Object.fromEntries(Object.entries(base).filter(([k]) => !k.startsWith('PSS_WA_')));
   assert.throws(() => loadProductionConfig(noWa), /PSS_DELIVERY/, 'production needs WhatsApp or SMTP');
   assert.equal(loadProductionConfig({ ...noWa, PSS_SMTP_HOST: 'mail.kkisitb2.id', PSS_SMTP_TLS: 'TLS', PSS_SMTP_USER: 'noreply@kkisitb2.id', PSS_SMTP_PASS: 'x', PSS_SMTP_FROM: 'noreply@kkisitb2.id' }).smtp.port, 465);
 });
@@ -59,4 +59,47 @@ test('the sender posts to the Cloud API and reports Meta errors by code only', a
   await assert.rejects(rejected.send({ kind: 'OTP', to: '6281234567890', code: '123456' }), (e) => e.code === 'META_132001' && !/123456/.test(e.message));
   const down = createWhatsAppSender(wa, async () => { throw new Error('ECONNRESET'); });
   await assert.rejects(down.send({ kind: 'OTP', to: '6281234567890', code: '123456' }), { code: 'UNREACHABLE' });
+});
+
+test('the private token is read once from ?k= (WhatsApp button) or #token= and removed from the address bar', async () => {
+  const { consumeFragmentToken } = await import('../src/components/public-savings/client.ts');
+  const token = 'T'.repeat(43);
+  const replaced = [];
+  const history = { replaceState: (_s, _t, url) => replaced.push(url) };
+  assert.equal(consumeFragmentToken({ hash: '', pathname: '/simpanan-sukarela', search: `?k=${token}&utm=wa` }, history), token);
+  assert.deepEqual(replaced, ['/simpanan-sukarela?utm=wa']);
+  assert.equal(consumeFragmentToken({ hash: `#token=${token}`, pathname: '/simpanan-sukarela', search: '' }, history), token);
+  assert.equal(consumeFragmentToken({ hash: `#token=${token}`, pathname: '/simpanan-sukarela', search: `?k=${token}` }, history), '', 'both forms at once are refused');
+  assert.equal(consumeFragmentToken({ hash: '', pathname: '/simpanan-sukarela', search: `?k=a&k=b` }, history), '');
+});
+
+test('production HTTP accepts only the public origin and needs console operators for staff routes', async () => {
+  const saved = { ...process.env };
+  Object.assign(process.env, { PSS_PRODUCTION: '1', APP_ORIGIN: 'https://smart.kkisitb2.id' });
+  delete process.env.PSS_OPERATOR_AUTH;
+  try {
+    const { handlePublicSavingsRequest } = await import('../src/infrastructure/public-savings/http.ts');
+    const req = (host, extra = {}) => new Request('http://127.0.0.1:3000/api/x', { method: 'POST', headers: { host, ...extra }, body: '{}' });
+    const code = async (r) => (await r.json()).error.code;
+    let r = await handlePublicSavingsRequest(req('127.0.0.1:3000'), 'validate');
+    assert.equal(r.status, 503); assert.equal(await code(r), 'ACTIVATION_BLOCKED');
+    r = await handlePublicSavingsRequest(req('smart.kkisitb2.id', { origin: 'https://evil.example' }), 'validate');
+    assert.equal(r.status, 403); assert.equal(await code(r), 'ORIGIN_REJECTED');
+    r = await handlePublicSavingsRequest(req('smart.kkisitb2.id', { origin: 'https://smart.kkisitb2.id' }), 'links-create');
+    assert.equal(r.status, 503); assert.equal(await code(r), 'OPERATOR_AUTHORIZATION_UNCONFIGURED');
+  } finally { for (const k of Object.keys(process.env)) if (!(k in saved)) delete process.env[k]; Object.assign(process.env, saved); }
+});
+
+test('the operator policy written by enable-secure-link.sh is accepted from PSS_OPERATOR_POLICY_JSON', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const { readFileSync } = await import('node:fs');
+  const script = readFileSync(new URL('../../../deploy/genesis/enable-secure-link.sh', import.meta.url), 'utf8');
+  const python = script.match(/POLICY=\$\(ROLES="\$ROLES" python3 -c '([\s\S]*?)'\)/)[1];
+  const json = execFileSync('python3', ['-c', python], { env: { ...process.env, ROLES: '1,2' } }).toString().trim();
+  const { loadPublicSavingsOperatorPolicy } = await import('../src/infrastructure/public-savings/operator-authorization.ts');
+  const policy = await loadPublicSavingsOperatorPolicy(undefined, json);
+  assert.deepEqual(policy.rolesByRoleId['2'], ['STAFF_OPERATOR', 'KOSIPA_SUPERVISOR']);
+  assert.equal(policy.branchesByCompanyId['1'], 'KKISI');
+  assert.deepEqual(policy.capabilitiesByAction.ISSUE_LINK, ['kosipa.member.view', 'kosipa.savings.view']);
+  await assert.rejects(loadPublicSavingsOperatorPolicy(undefined, '{"rolesByRoleId":{}}'), /OPERATOR_AUTHORIZATION_UNCONFIGURED/);
 });

@@ -7,10 +7,20 @@ export interface SavingsForm {
   policy: { minAmount: string; increment: string; maxAmount: string };
 }
 
+/**
+ * Reads the private token once and removes it from the address bar: `#token=` (console copy) or `?k=` (WhatsApp URL button, which can only
+ * append a suffix). Other query parameters are kept. A URL carrying both forms is refused.
+ */
 export function consumeFragmentToken(location: Pick<Location, 'hash' | 'pathname' | 'search'>, history: Pick<History, 'replaceState'>): string {
   const fragment = location.hash;
-  if (fragment) history.replaceState(null, '', location.pathname + location.search);
-  const tokens = new URLSearchParams(fragment.replace(/^#/, '')).getAll('token');
+  const query = new URLSearchParams(location.search);
+  const fromQuery = query.getAll('k');
+  if (fromQuery.length) query.delete('k');
+  const rest = query.toString();
+  if (fragment || fromQuery.length) history.replaceState(null, '', location.pathname + (fromQuery.length ? (rest ? `?${rest}` : '') : location.search));
+  const fromFragment = new URLSearchParams(fragment.replace(/^#/, '')).getAll('token');
+  if (fromQuery.length && fromFragment.length) return '';
+  const tokens = fromQuery.length ? fromQuery : fromFragment;
   return tokens.length === 1 && tokens[0].length <= 1024 ? tokens[0] : '';
 }
 
