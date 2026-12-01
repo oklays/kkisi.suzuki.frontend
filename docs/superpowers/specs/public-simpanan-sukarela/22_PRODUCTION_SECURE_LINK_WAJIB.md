@@ -1,7 +1,7 @@
 # 22 — Secure link Simpanan Wajib ke production (rencana & estimasi)
 
 **Tanggal:** 1 Desember 2026 · **Branch:** `feat/pss-secure-link-production-20261201` · **Status:** rencana disetujui owner, implementasi berjalan
-**Tujuan:** admin/supervisor KOSIPA membuat link aman per anggota, anggota membuka link **tanpa login**, verifikasi OTP, melihat potongan Simpanan Wajib saat ini, lalu mengajukan kenaikan. Persetujuan tetap di KOSIPA.
+**Tujuan:** admin/supervisor KOSIPA membuat link aman per anggota. Anggota membuka link **tanpa login**, melihat potongan Simpanan Wajib saat ini, lalu memverifikasi OTP untuk mengajukan kenaikan. Persetujuan tetap di KOSIPA.
 
 ## 1. Keputusan owner (1 Des 2026)
 
@@ -27,13 +27,13 @@ Desain CP2 (dok. 20) menaruh tabel `pss_*` dan trigger **di dalam** `smart_kopka
 | Pengiriman | WhatsApp: template **link** (utility, tombol URL) + template **OTP** (authentication). Cadangan email SMTP. Console juga bisa "salin link" | K-01 |
 | Operator | Sesi console + file policy (peran → PSS role, perusahaan → cabang), audit per aksi | Komponen yang sudah ada |
 
-Token link 32 byte acak, hanya hash-nya yang disimpan; link berlaku 48 jam dan sekali pakai; OTP 6 digit, 5 menit, maksimal 5 salah, kirim ulang dibatasi (policy domain yang sudah ada). Data potongan baru tampil **setelah OTP**: link yang diteruskan ke orang lain tidak membuka data anggota.
+Token link berisi 32 byte acak dan penyimpanan hanya menyimpan hash. Link berlaku 48 jam dan sekali pakai. OTP berisi 6 digit, berlaku 5 menit, mengizinkan maksimal 5 percobaan salah, dan pengiriman ulang dibatasi. Pemegang link aktif dapat melihat nominal potongan Wajib bulanan dan tujuan OTP tersamar. OTP diperlukan untuk melihat data anggota lainnya dan mengirim pengajuan.
 
 ## 3. Alur
 
 1. Supervisor membuka **Console → KOSIPA → Pengajuan simpanan (link aman)**, mencari anggota, memilih Simpanan Wajib, klik **Buat & kirim** (WhatsApp; email jika dipilih/cadangan; atau salin link).
-2. Anggota membuka link → tombol **Kirim kode verifikasi** → OTP via WhatsApp (cadangan email) → masukkan kode.
-3. Halaman menampilkan **potongan Simpanan Wajib saat ini** (besar, tebal, warna aksen), lalu form nominal baru, persetujuan, tanda tangan.
+2. Anggota membuka link, melihat **potongan Simpanan Wajib saat ini**, lalu mengirim dan memasukkan kode verifikasi.
+3. Setelah kode terverifikasi, anggota mengisi nominal baru, persetujuan, dan tanda tangan.
 4. Kirim → baris `OPEN` di KOSIPA + bukti PDF bisa diunduh + konfirmasi WhatsApp/email.
 5. Admin KOSIPA menyetujui/menolak di layar pengajuan mobile seperti biasa.
 

@@ -6,7 +6,7 @@ import { nikLookupKeys } from '@koperasi/domain/kosipa';
  * in SQL: non-strict legacy data (zero dates, decimals) never reaches the driver as a typed value.
  */
 export type LegacyMember = { id: number; nik: string; name: string; section: string | null; location: string | null; phone: string | null; email: string | null; status: string | null; exited: boolean };
-export type LegacyDeduction = { type: string; amount: string; status: number | null };
+export type LegacyDeduction = { type: string; amount: string | null; status: number | null };
 export interface LegacyPort {
   member(id: number): Promise<LegacyMember | null>;
   deductions(nik: string): Promise<LegacyDeduction[]>;
@@ -39,9 +39,9 @@ export function createLegacyReader(db: PrismaClient): LegacyPort {
       return rows.length === 1 ? toMember(rows[0]) : null;
     },
     async deductions(nik) {
-      const rows = await db.$queryRaw<Row[]>(Prisma.sql`SELECT CAST(jenis_simpanan AS CHAR) AS type, CAST(CAST(COALESCE(potongan_payroll, 0) AS DECIMAL(24,2)) AS CHAR) AS amount,
+      const rows = await db.$queryRaw<Row[]>(Prisma.sql`SELECT CAST(jenis_simpanan AS CHAR) AS type, CAST(CAST(potongan_payroll AS DECIMAL(24,2)) AS CHAR) AS amount,
         CAST(status AS CHAR) AS status FROM m_simpanan_aktif WHERE nik_kar IN (${Prisma.join(keys(nik))}) ORDER BY id DESC LIMIT 30`);
-      return rows.map((r) => ({ type: (r.type ?? '').trim(), amount: r.amount ?? '0', status: r.status === null ? null : Number(r.status) }));
+      return rows.map((r) => ({ type: (r.type ?? '').trim(), amount: r.amount, status: r.status === null ? null : Number(r.status) }));
     },
     async openRequests(nik, types) {
       if (!types.length) return 0;

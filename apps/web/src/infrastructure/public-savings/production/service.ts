@@ -79,15 +79,19 @@ export function createProductionSecureLinkService(deps: ProductionDeps) {
 
   // ------------------------------------------------------------------------------------------------ eligibility and review
   const contactHash = (m: LegacyMember) => digest('contact', JSON.stringify([m.id, m.nik, normalizeIndonesianMobile(m.phone), (m.email ?? '').toLowerCase()]));
+  const activeMember = (member: LegacyMember) => (member.status ?? '').toUpperCase() === rules.eligibility.requiredMembershipStatus && !member.exited;
+  async function activeWajibDeduction(member: LegacyMember) {
+    const wajib = (await legacy.deductions(member.nik)).filter((d) => d.status === 1 && isWajib(d.type));
+    return wajib.length === 1 ? wajib[0] : null;
+  }
   async function eligible(memberId: number, opts: { ignoreOpen?: boolean } = {}): Promise<Eligible> {
     const member = await legacy.member(memberId);
     if (!member) return deny('MEMBER_UNAVAILABLE');
-    if ((member.status ?? '').toUpperCase() !== rules.eligibility.requiredMembershipStatus || member.exited) deny('MEMBER_INACTIVE');
-    const wajib = (await legacy.deductions(member.nik)).filter((d) => d.status === 1 && isWajib(d.type));
-    if (wajib.length !== 1) deny('ASSISTED_REQUIRED');
-    const originalRp = wholeRupiah(wajib[0].amount) ?? deny('ASSISTED_REQUIRED');
-    if (!opts.ignoreOpen && await legacy.openRequests(member.nik, [wajib[0].type, SAVINGS_TYPE]) > 0) deny('PENDING_CONFLICT');
-    return { member, legacyType: wajib[0].type, originalRp, phone: normalizeIndonesianMobile(member.phone), email: validEmail(member.email) ? member.email : null };
+    if (!activeMember(member)) deny('MEMBER_INACTIVE');
+    const deduction = await activeWajibDeduction(member) ?? deny('ASSISTED_REQUIRED');
+    const originalRp = wholeRupiah(deduction.amount ?? '0') ?? deny('ASSISTED_REQUIRED');
+    if (!opts.ignoreOpen && await legacy.openRequests(member.nik, [deduction.type, SAVINGS_TYPE]) > 0) deny('PENDING_CONFLICT');
+    return { member, legacyType: deduction.type, originalRp, phone: normalizeIndonesianMobile(member.phone), email: validEmail(member.email) ? member.email : null };
   }
   function nextPeriod(): { year: number; month: number } {
     const jakarta = new Date(now() + 7 * 3_600_000);
@@ -183,7 +187,16 @@ export function createProductionSecureLinkService(deps: ProductionDeps) {
     if (l.state === 'CONSUMED') return { state: 'CONSUMED', canVerifyReceipt: true, savingsType: SAVINGS_TYPE };
     if (!proofValue) {
       const contact = contactOf({ phone: normalizeIndonesianMobile(member.phone), email: validEmail(member.email) ? member.email : null });
-      return { state: 'VERIFICATION_REQUIRED', savingsType: SAVINGS_TYPE, contact };
+      const verification = { state: 'VERIFICATION_REQUIRED', savingsType: SAVINGS_TYPE, contact };
+      if (l.state !== 'ACTIVE' || !contact || !activeMember(member)) return verification;
+      const deduction = await activeWajibDeduction(member);
+      const currentDeduction = deduction?.amount == null ? null : wholeRupiah(deduction.amount);
+      if (currentDeduction === null) return verification;
+      const current = await link(pool, token);
+      if (current.contact_hash !== l.contact_hash || current.state === 'REVOKED') return { state: 'REVOKED', savingsType: SAVINGS_TYPE };
+      if (current.state === 'CONSUMED') return { state: 'CONSUMED', canVerifyReceipt: true, savingsType: SAVINGS_TYPE };
+      if (Number(current.expires_ms) <= now()) return { state: 'EXPIRED', savingsType: SAVINGS_TYPE };
+      return current.state === 'ACTIVE' ? { ...verification, currentDeduction } : verification;
     }
     await proofRow(l, member, proofValue);
     const e = await eligible(member.id, { ignoreOpen: l.doc_no === 'PENDING' });

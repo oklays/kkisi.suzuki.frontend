@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import { ArrowLeft, ArrowRight, BarChart3, Check, CircleAlert, CircleCheck, Download, Info, LockKeyhole, Mail, MessageCircle, ShieldCheck } from 'lucide-react';
+import { ArrowLeft, ArrowRight, BarChart3, Check, CircleAlert, CircleCheck, Download, LockKeyhole, Mail, MessageCircle, ShieldCheck } from 'lucide-react';
 import { consumeFragmentToken, downloadPdf, freezeSubmission, requestJson, rupiah, SavingsApiError, submissionBody, validateDraft } from './client';
 import type { SavingsForm, SubmissionSnapshot } from './client';
 import { SignaturePad } from './SignaturePad';
@@ -12,7 +12,7 @@ import { formatRupiahTerbilang } from '../money/format';
 const base='/api/public/simpanan-sukarela';
 type State='LOADING'|'VERIFICATION_REQUIRED'|'READY'|'CONSUMED'|'EXPIRED'|'REVOKED'|'INVALID'|'UNAVAILABLE'|'SUBMITTED';
 interface Contact { channel: 'WHATSAPP'|'EMAIL'; destination: string }
-interface Validation { state: State; savingsType?: string; form?: SavingsForm; reference?: string; canVerifyReceipt?: boolean; contact?: Contact|null }
+interface Validation { state: State; savingsType?: string; currentDeduction?: string; form?: SavingsForm; reference?: string; canVerifyReceipt?: boolean; contact?: Contact|null }
 interface Receipt { reference: string; savingsType: string; artifactState: 'PENDING'|'READY'; pdfAvailable?: boolean }
 const terminal: Partial<Record<State,[string,string]>>={
   INVALID:['Tautan tidak valid','Buka tautan lengkap yang dikirim oleh petugas koperasi. Jika masih bermasalah, minta tautan baru.'],
@@ -30,8 +30,8 @@ export default function PublicSavings({mode='LOCAL_SYNTHETIC'}:{mode?:'LOCAL_SYN
   const [frozen,setFrozen]=useState(false),[receipt,setReceipt]=useState<Receipt | null>(null),[canVerifyReceipt,setCanVerifyReceipt]=useState(false);
   const [savingsType,setSavingsType]=useState('');
   const [retryUntil,setRetryUntil]=useState(0),[seconds,setSeconds]=useState(0);
-  // Declared last: the render tests address useState slots by position.
   const [contact,setContact]=useState<Contact|null>(null);
+  const [currentDeduction,setCurrentDeduction]=useState<string|null>(null);
   const headers=(): Record<string,string>=>({Authorization:`Bearer ${token.current ?? ''}`,...(proof.current?{'X-Public-Proof':proof.current}:{})});
   function handleError(error: unknown) {
     const api=error instanceof SavingsApiError?error:null;
@@ -47,6 +47,7 @@ export default function PublicSavings({mode='LOCAL_SYNTHETIC'}:{mode?:'LOCAL_SYN
     const data=await requestJson<Validation>(`${base}/validate`,{method:'POST',headers:headers()});
     if(data.state==='READY' && !data.form) throw new SavingsApiError('UNAVAILABLE',503);
     setState(data.state); setSavingsType(data.savingsType ?? data.form?.savingsType ?? ''); if(data.form) setForm(data.form); setCanVerifyReceipt(Boolean(data.canVerifyReceipt)); if(data.contact) setContact(data.contact);
+    setCurrentDeduction(data.state==='VERIFICATION_REQUIRED' && data.savingsType==='SIMPANAN WAJIB' ? data.currentDeduction ?? null : null);
     if(data.state==='CONSUMED' && proof.current) await refreshReceipt();
   }
   async function run(action:()=>Promise<void>) { if(busy) return; setBusy(true);setErrors([]);try{await action();}catch(error){handleError(error);}finally{setBusy(false);} }
@@ -153,14 +154,15 @@ export default function PublicSavings({mode='LOCAL_SYNTHETIC'}:{mode?:'LOCAL_SYN
 
         {landing && (
           <>
-            <section className="pss-deduction" aria-labelledby="pss-example-title">
-              <span className="pss-jar" aria-hidden="true" />
-              <div className="pss-deduction-copy">
-                <h2 id="pss-example-title">Ilustrasi potongan simpanan wajib</h2>
-                <div className="pss-deduction-value"><strong>Rp250.000</strong><span>/bulan</span></div>
-                <p className="pss-example"><Info size={17} aria-hidden="true" /> Contoh nominal. Potongan Anda tampil setelah verifikasi.</p>
-              </div>
-            </section>
+            {currentDeduction !== null && (
+              <section className="pss-deduction" aria-labelledby="pss-current-deduction-title">
+                <span className="pss-jar" aria-hidden="true" />
+                <div className="pss-deduction-copy">
+                  <h2 id="pss-current-deduction-title">Potongan Simpanan Wajib saat ini</h2>
+                  <div className="pss-deduction-value"><strong>{rupiah(currentDeduction)}</strong><span>/bulan</span></div>
+                </div>
+              </section>
+            )}
             <section className="pss-benefit" aria-labelledby="pss-benefit-title">
               <span className="pss-icon-tile" aria-hidden="true"><BarChart3 /></span>
               <div>
