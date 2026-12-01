@@ -1,0 +1,84 @@
+/* Link Simpanan Wajib (console). Builds on the mform standard; the member table becomes cards at 900px and below. */
+.wl-page .wl-notes { margin: 4px 0 0; padding-left: 18px; display: grid; gap: 3px; }
+.wl-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; align-items: start; }
+.wl-members { grid-column: 1 / -1; }
+.wl-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.wl-field > span { font-size: 12.5px; font-weight: 600; color: #475467; }
+.wl-field > span em { margin-left: 4px; color: var(--c-blue); font-style: normal; font-weight: 700; }
+.wl-field input, .wl-field select, .wl-field textarea { width: 100%; min-width: 0; min-height: 40px; padding: 0 11px; border: 1px solid #cfd8e6; border-radius: 9px; background: #fff; color: var(--c-ink); font: inherit; font-size: 14px; }
+.wl-field textarea { padding: 8px 11px; line-height: 1.5; resize: vertical; }
+.wl-field input:focus-visible, .wl-field select:focus-visible, .wl-field textarea:focus-visible, .wl-table input:focus-visible, .wl-check input:focus-visible { outline: 2px solid var(--c-blue); outline-offset: 1px; }
+.wl-field input[readonly] { background: #f5f8fd; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
+.wl-page small { color: #5b6b82; font-size: 12px; line-height: 1.45; }
+.wl-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; }
+.wl-btn { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 40px; padding: 0 14px; border: 1px solid #cfd8e6; border-radius: 9px; background: #fff; color: var(--c-ink); font: inherit; font-size: 13.5px; font-weight: 650; text-decoration: none; cursor: pointer; }
+.wl-btn:hover:not(:disabled):not(.is-disabled) { background: #f3f7fd; }
+.wl-btn:focus-visible { outline: 2px solid var(--c-blue); outline-offset: 2px; }
+.wl-btn:disabled, .wl-btn.is-disabled { opacity: .55; cursor: not-allowed; }
+.wl-btn[data-done="true"] { border-color: #12805c; color: #0b6b4c; }
+.wl-btn-wa { border-color: #1e8e5a; background: #1e8e5a; color: #fff; }
+.wl-btn-wa:hover:not(:disabled):not(.is-disabled) { background: #177649; }
+.wl-live { min-height: 1.2em; margin: 6px 0 0; font-size: 12.5px; color: #0b6b4c; }
+.wl-error { margin: 8px 0 0; padding: 8px 10px; border-radius: 8px; background: #fff1f0; color: #a02a22; font-size: 13px; }
+.wl-preview-title { margin: 12px 0 6px; font-size: 13px; font-weight: 700; }
+.wl-preview { max-height: 260px; overflow: auto; padding: 10px 12px; border-radius: 10px; background: #e7f6ec; color: #102a1c; font-size: 13.5px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.wl-filter { display: grid; grid-template-columns: minmax(180px, 2fr) repeat(2, minmax(140px, 1fr)) auto auto; gap: 10px 12px; align-items: end; }
+.wl-check { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; font-size: 13px; font-weight: 600; color: #475467; }
+.wl-check input, .wl-table input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--c-blue); }
+.wl-selbar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px 12px; margin-top: 12px; padding: 10px 12px; border-radius: 10px; background: #f5f8fd; }
+.wl-selbar[data-active="true"] { background: #eaf1ff; }
+.wl-selbar p { margin: 0; font-size: 13px; font-weight: 600; }
+.wl-selbar .wl-actions { margin-top: 0; }
+.wl-queue { margin-top: 12px; padding: 12px 14px; border: 1px solid #b9d7c6; border-radius: 12px; background: #f6fcf8; display: grid; gap: 8px; }
+.wl-queue > header { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; }
+.wl-queue h3 { margin: 0; font-size: 14px; }
+.wl-current p { margin: 0; overflow-wrap: anywhere; }
+.wl-skipped ul { margin: 6px 0 0; padding-left: 18px; font-size: 12.5px; }
+.wl-members { min-width: 0; }
+.wl-table-wrap { max-width: 100%; margin-top: 12px; overflow-x: auto; }
+.wl-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.wl-table th, .wl-table td { padding: 9px 10px; border-bottom: 1px solid #e6edf8; text-align: left; vertical-align: top; }
+.wl-table th { font-size: 12px; font-weight: 700; color: #475467; background: #f8faff; white-space: nowrap; }
+.wl-table td small { display: block; }
+.wl-table .num { text-align: right; font-variant-numeric: tabular-nums; }
+.wl-table tr[data-selected="true"] td { background: #f3f7ff; }
+.wl-cb { width: 36px; }
+.wl-wa { display: inline-block; padding: 2px 8px; border-radius: 99px; font-size: 12px; font-weight: 700; }
+.wl-wa[data-state="VALID"] { background: #ddf3e7; color: #0a5a37; }
+.wl-wa[data-state="INVALID"] { background: #fff0cc; color: #7a4300; }
+.wl-wa[data-state="EMPTY"] { background: #e4e8f0; color: #3b4a63; }
+.wl-sent { font-size: 12px; font-weight: 600; }
+.wl-sent[data-state="SENT"] { color: #0a5a37; }
+.wl-sent[data-state="SKIPPED"] { color: #7a4300; }
+.wl-reason { max-width: 220px; }
+.wl-pager { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 10px; font-size: 13px; }
+.wl-size { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; }
+.wl-size select { min-height: 32px; border: 1px solid #cfd8e6; border-radius: 8px; padding: 0 8px; font: inherit; }
+.wl-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.wl-spin { animation: wl-spin 1s linear infinite; }
+@keyframes wl-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .wl-spin { animation: none; } }
+
+@media (max-width: 1100px) {
+  .wl-grid { grid-template-columns: minmax(0, 1fr); }
+  .wl-filter { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .wl-filter .wl-q { grid-column: 1 / -1; }
+}
+@media (max-width: 760px) {
+  .wl-filter { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 900px) {
+  .wl-table-wrap { overflow-x: visible; }
+  .wl-table thead tr { display: flex; align-items: center; gap: 8px; }
+  .wl-table thead th:not(.wl-cb) { display: none; }
+  .wl-table thead th.wl-cb { width: auto; border: 0; background: transparent; }
+  .wl-table thead th.wl-cb::after { content: "Pilih semua di halaman ini"; margin-left: 8px; font-weight: 600; }
+  .wl-table, .wl-table tbody, .wl-table tr, .wl-table td { display: block; width: 100%; }
+  .wl-table tr { position: relative; margin-bottom: 10px; padding: 10px 12px 10px 44px; border: 1px solid #dce5f3; border-radius: 12px; background: #fff; }
+  .wl-table td { padding: 3px 0; border: 0; }
+  .wl-table td.wl-cb { position: absolute; top: 12px; left: 12px; width: auto; padding: 0; }
+  .wl-table td[data-label]:not([data-label="Nama"])::before { content: attr(data-label) ": "; color: #5b6b82; font-size: 12px; }
+  .wl-table td.num { text-align: left; }
+  .wl-table td small { display: inline; margin-left: 6px; }
+  .wl-size { margin-left: 0; }
+}
