@@ -39,6 +39,7 @@ export function productionSecureLinkService(env: Env = process.env): ProductionS
     config, legacy: createLegacyReader(prisma), intake: intakeBridge(env),
     whatsapp: config.whatsapp ? createWhatsAppSender(config.whatsapp) : null,
     email: config.smtp ? createSmtpDeliveryProvider(config.smtp) : null,
+    whatsappOtp: !!config.whatsapp?.otpTemplate,
     intakeEnabled: () => env.PSS_INTAKE_ENABLED !== '0',
   });
   return holder.kkisiSecureLink;

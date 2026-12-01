@@ -5,7 +5,8 @@ import type { SmtpDeliveryConfig } from '../smtp-provider.ts';
  * has a default secret. The feature is off unless PSS_PRODUCTION=1, and the loader refuses anything incomplete (fail closed).
  */
 export type Env = Record<string, string | undefined>;
-export type WhatsAppConfig = { phoneNumberId: string; accessToken: string; linkTemplate: string; otpTemplate: string; language: string; apiVersion: string };
+/** otpTemplate null: WhatsApp sends links only (an Authentication template needs a verified Meta business); OTP then goes by email. */
+export type WhatsAppConfig = { phoneNumberId: string; accessToken: string; linkTemplate: string; otpTemplate: string | null; language: string; apiVersion: string };
 export type ProductionConfig = {
   databaseUrl: string; production: boolean; publicOrigin: string;
   hashKey: string; encryptionKeyHex: string;
@@ -33,18 +34,18 @@ export function validateFeatureDatabaseUrl(raw: string | undefined, production: 
 }
 
 function whatsappConfig(env: Env): WhatsAppConfig | null {
-  const keys = ['PSS_WA_PHONE_NUMBER_ID', 'PSS_WA_ACCESS_TOKEN', 'PSS_WA_TEMPLATE_LINK', 'PSS_WA_TEMPLATE_OTP'] as const;
+  const keys = ['PSS_WA_PHONE_NUMBER_ID', 'PSS_WA_ACCESS_TOKEN', 'PSS_WA_TEMPLATE_LINK'] as const;
   const present = keys.filter((k) => (env[k] ?? '').trim() !== '');
   if (present.length === 0) return null;
   if (present.length !== keys.length) throw new PssConfigError(keys.find((k) => !present.includes(k))!);
   const config = {
     phoneNumberId: env.PSS_WA_PHONE_NUMBER_ID!.trim(), accessToken: env.PSS_WA_ACCESS_TOKEN!.trim(),
-    linkTemplate: env.PSS_WA_TEMPLATE_LINK!.trim(), otpTemplate: env.PSS_WA_TEMPLATE_OTP!.trim(),
+    linkTemplate: env.PSS_WA_TEMPLATE_LINK!.trim(), otpTemplate: (env.PSS_WA_TEMPLATE_OTP ?? '').trim() || null,
     language: (env.PSS_WA_LANG ?? 'id').trim(), apiVersion: (env.PSS_WA_API_VERSION ?? 'v21.0').trim(),
   };
   if (!/^\d{5,20}$/.test(config.phoneNumberId)) throw new PssConfigError('PSS_WA_PHONE_NUMBER_ID');
   if (!/^[A-Za-z0-9_-]{20,1024}$/.test(config.accessToken)) throw new PssConfigError('PSS_WA_ACCESS_TOKEN');
-  for (const [field, name] of [['PSS_WA_TEMPLATE_LINK', config.linkTemplate], ['PSS_WA_TEMPLATE_OTP', config.otpTemplate]] as const) if (!/^[a-z0-9_]{1,512}$/.test(name)) throw new PssConfigError(field);
+  for (const [field, name] of [['PSS_WA_TEMPLATE_LINK', config.linkTemplate], ['PSS_WA_TEMPLATE_OTP', config.otpTemplate ?? 'none']] as const) if (!/^[a-z0-9_]{1,512}$/.test(name)) throw new PssConfigError(field);
   if (!/^[a-z]{2,3}(_[A-Z]{2})?$/.test(config.language)) throw new PssConfigError('PSS_WA_LANG');
   if (!/^v\d{1,2}\.\d$/.test(config.apiVersion)) throw new PssConfigError('PSS_WA_API_VERSION');
   return config;

@@ -28,7 +28,8 @@ secret() { # secret <file-or-empty> <prompt>
 }
 WA_TOKEN=""; SMTP_PASS=""
 if [[ -n "$WA_ID" ]]; then
-  [[ "$WA_ID" =~ ^[0-9]{5,20}$ && "$WA_LINK" =~ ^[a-z0-9_]{1,512}$ && "$WA_OTP" =~ ^[a-z0-9_]{1,512}$ ]] || die "WhatsApp needs --wa-phone-number-id, --wa-link-template, --wa-otp-template"
+  [[ "$WA_ID" =~ ^[0-9]{5,20}$ && "$WA_LINK" =~ ^[a-z0-9_]{1,512}$ && ( -z "$WA_OTP" || "$WA_OTP" =~ ^[a-z0-9_]{1,512}$ ) ]] || die "WhatsApp needs --wa-phone-number-id and --wa-link-template (--wa-otp-template optional: without it OTP goes by email)"
+  [[ -n "$WA_OTP" || -n "$SMTP_HOST" ]] || die "without --wa-otp-template the OTP needs SMTP (--smtp-*)"
   WA_TOKEN=$(secret "$WA_TOKEN_FILE" "WhatsApp Cloud API access token"); [[ "$WA_TOKEN" =~ ^[A-Za-z0-9_-]{20,1024}$ ]] || die "access token looks invalid"
 fi
 if [[ -n "$SMTP_HOST" ]]; then

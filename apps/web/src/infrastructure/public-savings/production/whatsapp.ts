@@ -42,7 +42,7 @@ export function templatePayload(config: WhatsAppConfig, message: TemplateMessage
       return [{ type: 'body', parameters: [text(message.code)] }, { type: 'button', sub_type: 'url', index: '0', parameters: [text(message.code)] }];
     })();
   return { messaging_product: 'whatsapp', recipient_type: 'individual', to: message.to, type: 'template',
-    template: { name: message.kind === 'LINK' ? config.linkTemplate : config.otpTemplate, language: { code: config.language }, components } };
+    template: { name: message.kind === 'LINK' ? config.linkTemplate : config.otpTemplate ?? (() => { throw new WhatsAppDeliveryError('OTP_TEMPLATE_UNCONFIGURED'); })(), language: { code: config.language }, components } };
 }
 
 export function createWhatsAppSender(config: WhatsAppConfig, fetchImpl: Fetch = globalThis.fetch as unknown as Fetch, timeoutMs = 8000) {
