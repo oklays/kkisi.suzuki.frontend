@@ -50,7 +50,8 @@ try {
   for (const g of relevant) console.log(`   ${on(g)}: ${privs(g).replace(/\([^)]*\)/g, "(…)")}`);
   if (r.db !== "n1608204_smart_kopkar" || r.h !== "srv149.niagahoster.com") { console.error("   wrong server or database"); process.exit(2); }
   if (relevant.some((g) => /ALL PRIVILEGES|\bCREATE\b|\bDROP\b|\bALTER\b|\bINDEX\b|\bTRIGGER\b|\bDELETE\b/.test(privs(g)) || /WITH GRANT OPTION/.test(g))) { console.error("   account holds DDL/DELETE/ALL/GRANT OPTION: refuse (use the reviewed SQL exactly)"); process.exit(3); }
-  if (!relevant.some((g) => /\bINSERT\b/.test(privs(g)) && on(g) === "n1608204_smart_kopkar.trans_simpanan_pengajuan")) { console.error("   missing INSERT on trans_simpanan_pengajuan"); process.exit(3); }
+  // Column-level GRANTs are refused by this host (1 Dec 2026), so a database-wide SELECT, INSERT (owner decision) is accepted as well.
+  if (!relevant.some((g) => /\bINSERT\b/.test(privs(g)) && ["n1608204_smart_kopkar.trans_simpanan_pengajuan", "n1608204_smart_kopkar.*"].includes(on(g)))) { console.error("   missing INSERT on trans_simpanan_pengajuan"); process.exit(3); }
   if (!relevant.some((g) => /\bINSERT\b/.test(privs(g)) && on(g) === `${process.env.LEDGER}.*`)) { console.error(`   missing INSERT on the ledger ${process.env.LEDGER}`); process.exit(3); }
 } catch (e) { console.error("   login failed:", e.errorCode ?? e.code ?? e.name); process.exit(4); }
 finally { await p.$disconnect(); }' || die "account test failed; nothing was changed"
