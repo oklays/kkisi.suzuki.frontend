@@ -62,5 +62,7 @@ export const AUDIT_ACTIONS = ['identity_link.create', 'identity_link.revoke', 'i
   'kosipa.loan.post', 'kosipa.loan.approve', 'kosipa.loan.reject',
   'kosipa.request.approve', 'kosipa.request.reject',
   'kosipa.master.create', 'kosipa.master.update', 'kosipa.master.deactivate', 'kosipa.master.reactivate', 'kosipa.command.denied', 'kosipa.command.failed',
-  'kosipa.grant.request', 'kosipa.grant.approve', 'kosipa.grant.reject', 'kosipa.grant.revoke', 'kosipa.grant.denied'] as const;
+  'kosipa.grant.request', 'kosipa.grant.approve', 'kosipa.grant.reject', 'kosipa.grant.revoke', 'kosipa.grant.denied',
+  // Link Simpanan Wajib (share-only: one PWA link, no business write). Sent/skipped per member also serve as the permanent send status.
+  'kosipa.wajib_link.copy', 'kosipa.wajib_link.share', 'kosipa.wajib_link.sent', 'kosipa.wajib_link.skipped', 'kosipa.wajib_link.export', 'kosipa.wajib_link.denied'] as const;
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
