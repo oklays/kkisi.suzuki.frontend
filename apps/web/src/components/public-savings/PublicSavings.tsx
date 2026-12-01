@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
+import { ArrowLeft, ArrowRight, BarChart3, Check, CircleAlert, CircleCheck, Download, Info, LockKeyhole, Mail, MessageCircle, ShieldCheck } from 'lucide-react';
 import { consumeFragmentToken, downloadPdf, freezeSubmission, requestJson, rupiah, SavingsApiError, submissionBody, validateDraft } from './client';
 import type { SavingsForm, SubmissionSnapshot } from './client';
 import { SignaturePad } from './SignaturePad';
@@ -22,6 +23,7 @@ const terminal: Partial<Record<State,[string,string]>>={
 export default function PublicSavings({mode='LOCAL_SYNTHETIC'}:{mode?:'LOCAL_SYNTHETIC'|'LOCAL_REPLICA_UAT'|'PRODUCTION'}={}) {
   const token=useRef<string | null>(null), proof=useRef(''), snapshot=useRef<SubmissionSnapshot | null>(null);
   const canvas=useRef<HTMLCanvasElement>(null), errorRef=useRef<HTMLDivElement>(null), heading=useRef<HTMLHeadingElement>(null);
+  const codeInput=useRef<HTMLInputElement>(null);
   const [state,setState]=useState<State>('LOADING'),[form,setForm]=useState<SavingsForm | null>(null);
   const [busy,setBusy]=useState(false),[errors,setErrors]=useState<string[]>([]),[code,setCode]=useState(''),[challenge,setChallenge]=useState('');
   const [amount,setAmount]=useState(''),[signature,setSignature]=useState(false),[consent,setConsent]=useState(false),[review,setReview]=useState(false);
@@ -60,7 +62,12 @@ export default function PublicSavings({mode='LOCAL_SYNTHETIC'}:{mode?:'LOCAL_SYN
   useEffect(()=>{if(errors.length)errorRef.current?.focus();},[errors]);
   // Opening a different private link in the same tab must discard every credential/draft from the previous member.
   useEffect(()=>{const changed=()=>{if(window.location.hash)window.location.reload();};window.addEventListener('hashchange',changed);return ()=>window.removeEventListener('hashchange',changed);},[]);
-  useEffect(()=>{if(review || state==='SUBMITTED' || state==='CONSUMED')heading.current?.focus();},[review,state]);
+  useEffect(()=>{
+    if(state==='READY' || state==='SUBMITTED' || state==='CONSUMED')heading.current?.focus();
+  },[review,state]);
+  useEffect(()=>{
+    if(challenge && state==='VERIFICATION_REQUIRED')codeInput.current?.focus();
+  },[challenge,state]);
   useEffect(()=>{
     if(state!=='READY' || !snapshot.current || !canvas.current) return;
     const element=canvas.current;
@@ -100,28 +107,272 @@ export default function PublicSavings({mode='LOCAL_SYNTHETIC'}:{mode?:'LOCAL_SYN
       }
     });
   }
-  const step=state==='READY'?(review?2:1):state==='SUBMITTED'||state==='CONSUMED'?2:0;
-  const period=form?new Intl.DateTimeFormat('id-ID',{month:'long',year:'numeric',timeZone:'UTC'}).format(new Date(Date.UTC(form.requestedPeriod.year,form.requestedPeriod.month-1,1))):'';
-  const receiptMode=state==='SUBMITTED'||state==='CONSUMED';
-  return <div className="pss-page">
-    <header className="pss-header"><div className="pss-brand"><span aria-hidden="true">K</span><div><strong>KKISI</strong><small>Koperasi Karyawan Suzuki</small></div></div><span className="pss-private">Layanan anggota</span></header>
-    <main className="pss-main">{mode==='LOCAL_REPLICA_UAT'&&<aside className="pss-info" role="note"><strong>LOCAL REPLICA UAT · SIMULASI</strong><p>Data anggota berasal dari replika lokal. OTP simulasi tersedia pada terminal operator (capture lokal), tidak dikirim ke kontak anggota; bukan verifikasi kontak asli. Pengajuan ini hanya simulasi lokal dan bukan persetujuan keuangan.</p></aside>}<div className="pss-heading"><span className="pss-eyebrow">SIMPANAN ANGGOTA</span><h1>Pengajuan {savingsType?savingsType.toLocaleLowerCase('id-ID'):'simpanan'}</h1><p>Periksa nominal dan periode permohonan sebelum menyatakan persetujuan.</p></div>
-      <ol className="pss-steps" aria-label="Tahapan pengajuan">{['Verifikasi','Isi pengajuan','Tinjau & kirim'].map((label,index)=><li key={label} aria-current={step===index?'step':undefined} data-active={step===index}><span>{index+1}</span>{label}</li>)}</ol>
-      {errors.length>0&&<div className="pss-error" ref={errorRef} tabIndex={-1} role="alert"><strong>Periksa permintaan Anda</strong><ul>{errors.map(error=><li key={error}>{error}</li>)}</ul></div>}
-      {state==='LOADING'?<section className="pss-card pss-centered" role="status" aria-busy="true"><h2>Memeriksa tautan…</h2></section>
-      :terminal[state]?<section className="pss-card pss-centered"><h2>{terminal[state]?.[0]}</h2><p>{terminal[state]?.[1]}</p>{state==='UNAVAILABLE'&&<button disabled={busy} onClick={()=>run(validate)}>Coba lagi</button>}</section>
-      :receiptMode?<section className="pss-card pss-centered"><span className="pss-eyebrow">BUKTI PENGAJUAN</span><h2 ref={heading} tabIndex={-1}>{state==='SUBMITTED'?'Pengajuan telah tercatat':'Tautan telah digunakan'}</h2><p>Pengajuan tetap memerlukan proses petugas koperasi. Nominal dan periode efektif payroll mengikuti hasil proses koperasi.</p>
-        {receipt?<><dl className="pss-receipt"><div><dt>Jenis simpanan</dt><dd>{receipt.savingsType}</dd></div><div><dt>Nomor referensi</dt><dd>{receipt.reference}</dd></div><div><dt>Bukti PDF</dt><dd>{receipt.artifactState==='READY'?'Tersedia':'Sedang disiapkan'}</dd></div></dl><div className="pss-actions"><button className="pss-secondary" disabled={busy} onClick={()=>run(refreshReceipt)}>Perbarui status bukti</button>{(receipt.pdfAvailable||receipt.artifactState==='READY')&&<button disabled={busy} onClick={()=>run(()=>downloadPdf(`${base}/pdf`,headers(),`bukti-${(receipt.savingsType || savingsType).toLowerCase().replaceAll(' ','-')}.pdf`))}>Unduh bukti PDF</button>}</div></>
-        :canVerifyReceipt?<><p>Verifikasi kembali untuk membuka bukti pengajuan Anda.</p><button disabled={busy} onClick={()=>{setState('VERIFICATION_REQUIRED');setChallenge('');}}>Verifikasi untuk melihat bukti</button></>:<p>Hubungi petugas koperasi untuk memeriksa pengajuan atau mendapatkan kembali bukti Anda.</p>}
-      </section>
-      :state==='VERIFICATION_REQUIRED'?<section className="pss-card pss-verify"><span className="pss-eyebrow">AKSES PRIBADI</span><h2>Verifikasi anggota</h2><p>{mode==='LOCAL_REPLICA_UAT'?'OTP simulasi tersedia pada terminal operator, tidak dikirim ke kontak anggota. Kontak anggota asli tidak diverifikasi.':contact?`Kode ${challenge?'telah dikirim':'akan dikirim'} ke ${contact.channel==='WHATSAPP'?'WhatsApp':'email'} ${contact.destination}. Jangan bagikan kode atau tautan ini kepada orang lain.`:'Kode dikirim ke kontak anggota yang telah dikonfirmasi koperasi. Jangan bagikan kode atau tautan ini kepada orang lain.'}</p><button className="pss-secondary" disabled={busy||seconds>0} onClick={sendCode}>{challenge?'Kirim ulang kode':'Kirim kode verifikasi'}{seconds>0?` (${seconds} dtk)`:''}</button>{challenge&&<form onSubmit={verify}><label htmlFor="pss-code">Kode verifikasi 6 digit</label><input id="pss-code" inputMode="numeric" autoComplete="one-time-code" value={code} onChange={event=>setCode(event.target.value)} maxLength={6} disabled={busy} required/><button disabled={busy}>{busy?'Memeriksa…':'Verifikasi & lanjutkan'}</button></form>}</section>
-      :state==='READY'&&form?<>{form.savingsType==='SIMPANAN WAJIB'&&<section className="pss-card pss-wajib-hero" aria-labelledby="pss-wajib-hero-title"><span className="pss-eyebrow">POTONGAN SAAT INI</span><h2 id="pss-wajib-hero-title">Potongan Simpanan Wajib Anda saat ini</h2><p className="pss-wajib-amount" data-testid="pss-wajib-current">{rupiah(form.originalDeduction)}</p><p className="pss-wajib-meta">per bulan · dipotong dari payroll · nominal baru minimal {rupiah(form.policy.minAmount)}</p></section>}<div className="pss-grid"><div className="pss-form-column"><section className="pss-card"><div className="pss-section-title"><span className="pss-number">01</span><h2>Data anggota</h2><small>Hanya baca</small></div><dl><div><dt>Nama anggota</dt><dd>{form.memberName}</dd></div><div><dt>NIK tersamarkan</dt><dd>{form.maskedIdentifier}</dd></div><div><dt>Bagian</dt><dd>{form.sectionName}</dd></div><div><dt>Jenis simpanan</dt><dd>{form.savingsType}</dd></div></dl></section>
-        {review&&<section className="pss-card"><div className="pss-section-title"><span className="pss-number">02</span><h2 ref={heading} tabIndex={-1}>Tinjau pengajuan</h2></div><p>Pastikan nominal, periode, dan tanda tangan di bawah sesuai dengan permohonan Anda.</p><dl><div><dt>Nominal baru per bulan</dt><dd>{rupiah(amount)}<small className="pss-terbilang">Terbilang: {formatRupiahTerbilang(amount,{fallback:'—'})}</small></dd></div><div><dt>Periode permohonan</dt><dd>{period}</dd></div></dl><p className="pss-consent-copy">{form.consentText}</p><p className="pss-help">Persetujuan telah dicentang. Versi {form.consentVersion}.</p>{frozen&&<p className="pss-info">Pengiriman belum dapat dipastikan. Gunakan “Coba kirim kembali” untuk mengirim permohonan yang sama. Jangan tutup atau muat ulang halaman ini.</p>}</section>}
-        <form id="pss-draft-form" className="pss-card pss-form" onSubmit={reviewDraft} hidden={review}><div className="pss-section-title"><span className="pss-number">02</span><h2>Rencana potongan</h2></div><div><label htmlFor="pss-amount">Nominal potongan baru (rupiah) <span aria-hidden="true">*</span></label><CurrencyInput id="pss-amount" allowDecimals={false} maxIntegerDigits={16} value={amount} onValueChange={value=>{setAmount(value);setErrors([]);}} placeholder="Contoh: 150.000" aria-required="true" aria-describedby="pss-amount-help"/><p className="pss-help" id="pss-amount-help">Minimum {rupiah(form.policy.minAmount)}, maksimum {rupiah(form.policy.maxAmount)}, kelipatan {rupiah(form.policy.increment)}. Nilai baru harus berbeda dari potongan sebelumnya.</p></div><div className="pss-info"><strong>Periode permohonan: {period}</strong><p>Periode ini bukan jaminan tanggal efektif payroll. Permohonan akan diperiksa oleh koperasi.</p></div><div className="pss-consent"><input id="pss-consent" type="checkbox" checked={consent} onChange={event=>{setConsent(event.target.checked);setErrors([]);}} aria-required="true"/><label htmlFor="pss-consent">{form.consentText}</label></div><p className="pss-help">Versi persetujuan {form.consentVersion}.</p>
-          </form>
-        <section className="pss-card" hidden={state!=='READY'}><SignaturePad canvasRef={canvas} onChange={value=>{setSignature(value);setErrors([]);}} disabled={busy||review}/>{review&&<p className="pss-help">Tanda tangan yang akan disertakan pada pengajuan Anda.</p>}{review?<div className="pss-actions"><button className="pss-secondary" disabled={busy||frozen} onClick={()=>setReview(false)}>Ubah isian</button><button disabled={busy} onClick={submit}>{busy?'Mengirim…':frozen?'Coba kirim kembali':'Kirim pengajuan'}</button></div>:<button type="submit" form="pss-draft-form">Tinjau pengajuan</button>}</section>
-      </div><aside className="pss-card pss-summary"><span className="pss-eyebrow">RINGKASAN PERMOHONAN</span><h2>Potongan {form.savingsType.toLowerCase().replace('simpanan ','')}</h2><div className="pss-old">Potongan sebelumnya<strong>{rupiah(form.originalDeduction)}</strong></div><div className="pss-new">Potongan baru<strong>{rupiah(amount)}</strong><small>per bulan yang dimohonkan</small></div><dl><div><dt>Periode permohonan</dt><dd>{period}</dd></div></dl><p className="pss-help">Pengajuan tidak langsung mengubah potongan payroll atau saldo simpanan.</p></aside></div></>:null}
-      <footer className="pss-footer">Koperasi Karyawan Suzuki · Layanan simpanan anggota</footer>
-    </main>
-  </div>;
+  const receiptMode = state === 'SUBMITTED' || state === 'CONSUMED';
+  const wajib = savingsType === 'SIMPANAN WAJIB';
+  const landing = wajib && state === 'VERIFICATION_REQUIRED' && !canVerifyReceipt;
+  const verifiedForm = state === 'READY' ? form : null;
+  const step = receiptMode ? 2 : verifiedForm ? (review ? 2 : 1) : 0;
+  const complete = Boolean(receiptMode && receipt);
+  const period = verifiedForm ? new Intl.DateTimeFormat('id-ID', { month: 'long', year: 'numeric', timeZone: 'UTC' })
+    .format(new Date(Date.UTC(verifiedForm.requestedPeriod.year, verifiedForm.requestedPeriod.month - 1, 1))) : '';
+  const channel = contact?.channel === 'WHATSAPP' ? 'WhatsApp' : 'email';
+  const ContactIcon = contact?.channel === 'WHATSAPP' ? MessageCircle : Mail;
+
+  return (
+    <div className="pss-page pss-member" data-landing={landing}>
+      <header className="pss-header">
+        <div className="pss-brand">
+          <span aria-hidden="true">K</span>
+          <div><strong>KKISI</strong><small>Koperasi Karyawan Suzuki</small></div>
+        </div>
+        <span className="pss-private">Layanan anggota</span>
+      </header>
+      <main className="pss-main">
+        {mode === 'LOCAL_REPLICA_UAT' && (
+          <aside className="pss-info" role="note">
+            <strong>LOCAL REPLICA UAT · SIMULASI</strong>
+            <p>Data anggota berasal dari replika lokal. OTP simulasi tersedia pada terminal operator (capture lokal), bukan verifikasi kontak asli. Pengajuan ini hanya simulasi lokal.</p>
+          </aside>
+        )}
+        <div className="pss-heading" data-landing={landing}>
+          <span className="pss-eyebrow">Simpanan anggota</span>
+          <div className="pss-heading-copy">
+            {landing ? (
+              <>
+                <h1>Tingkatkan Simpanan Wajib Anda</h1>
+                <p>Bangun simpanan yang lebih besar untuk rencana masa depan Anda.</p>
+              </>
+            ) : (
+              <>
+                <h1>Pengajuan {savingsType ? savingsType.toLocaleLowerCase('id-ID') : 'simpanan'}</h1>
+                {verifiedForm && <p>{review ? 'Periksa kembali isian Anda sebelum mengirim.' : 'Tentukan nominal potongan baru dan lengkapi pengajuan Anda.'}</p>}
+              </>
+            )}
+          </div>
+        </div>
+
+        {landing && (
+          <>
+            <section className="pss-deduction" aria-labelledby="pss-example-title">
+              <span className="pss-jar" aria-hidden="true" />
+              <div className="pss-deduction-copy">
+                <h2 id="pss-example-title">Ilustrasi potongan simpanan wajib</h2>
+                <div className="pss-deduction-value"><strong>Rp250.000</strong><span>/bulan</span></div>
+                <p className="pss-example"><Info size={17} aria-hidden="true" /> Contoh nominal. Potongan Anda tampil setelah verifikasi.</p>
+              </div>
+            </section>
+            <section className="pss-benefit" aria-labelledby="pss-benefit-title">
+              <span className="pss-icon-tile" aria-hidden="true"><BarChart3 /></span>
+              <div>
+                <h2 id="pss-benefit-title">Mulai dari langkah kecil, untuk manfaat jangka panjang.</h2>
+                <p>Ajukan kenaikan sesuai kemampuan Anda dan tambah simpanan secara bertahap setiap bulan.</p>
+              </div>
+            </section>
+          </>
+        )}
+
+        <ol className="pss-steps" aria-label="Tahapan pengajuan">
+          {['Verifikasi', 'Isi pengajuan', 'Tinjau & kirim'].map((label, index) => (
+            <li key={label} aria-current={!complete && step === index ? 'step' : undefined} data-complete={complete || index < step}>
+              <span className="pss-step-number" aria-hidden="true">{complete || index < step ? <Check size={17} /> : index + 1}</span>
+              <span className="pss-step-label">{label}</span>
+            </li>
+          ))}
+        </ol>
+
+        {errors.length > 0 && (
+          <div className="pss-error" ref={errorRef} tabIndex={-1} role="alert">
+            <strong>Periksa permintaan Anda</strong>
+            <ul>{errors.map(error => <li key={error}>{error}</li>)}</ul>
+          </div>
+        )}
+
+        {state === 'LOADING' && (
+          <section className="pss-card pss-centered" role="status" aria-busy="true"><h2>Memeriksa tautan…</h2></section>
+        )}
+
+        {terminal[state] && (
+          <section className="pss-card pss-centered">
+            <span className="pss-icon-tile" aria-hidden="true"><CircleAlert /></span>
+            <h2>{terminal[state]?.[0]}</h2>
+            <p>{terminal[state]?.[1]}</p>
+            {state === 'UNAVAILABLE' && <button disabled={busy} onClick={() => run(validate)}>Coba lagi</button>}
+          </section>
+        )}
+
+        {receiptMode && (
+          <section className="pss-card pss-centered">
+            <span className="pss-icon-tile" aria-hidden="true">{receipt ? <CircleCheck /> : <LockKeyhole />}</span>
+            <h2 ref={heading} tabIndex={-1}>{state === 'SUBMITTED' ? 'Pengajuan telah tercatat' : 'Tautan telah digunakan'}</h2>
+            <p>Petugas koperasi akan memproses pengajuan. Nominal dan periode efektif potongan mengikuti hasil pemeriksaan.</p>
+            {receipt ? (
+              <>
+                <dl className="pss-receipt">
+                  <div><dt>Nomor referensi</dt><dd>{receipt.reference}</dd></div>
+                  <div><dt>Jenis simpanan</dt><dd>{receipt.savingsType}</dd></div>
+                  <div><dt>Bukti PDF</dt><dd role="status">{receipt.artifactState === 'READY' ? 'Tersedia' : 'Sedang disiapkan'}</dd></div>
+                </dl>
+                <div className="pss-actions">
+                  <button className="pss-secondary" disabled={busy} onClick={() => run(refreshReceipt)}>Perbarui status bukti</button>
+                  {(receipt.pdfAvailable || receipt.artifactState === 'READY') && (
+                    <button disabled={busy} onClick={() => run(() => downloadPdf(`${base}/pdf`, headers(), `bukti-${(receipt.savingsType || savingsType).toLowerCase().replaceAll(' ', '-')}.pdf`))}>
+                      <Download size={19} aria-hidden="true" /> Unduh bukti PDF
+                    </button>
+                  )}
+                </div>
+              </>
+            ) : canVerifyReceipt ? (
+              <button disabled={busy} onClick={() => { setState('VERIFICATION_REQUIRED'); setChallenge(''); }}>
+                Verifikasi untuk melihat bukti
+              </button>
+            ) : <p>Hubungi petugas koperasi untuk memeriksa pengajuan atau mendapatkan kembali bukti Anda.</p>}
+          </section>
+        )}
+
+        {state === 'VERIFICATION_REQUIRED' && (
+          <section className="pss-card pss-verify" aria-labelledby="pss-verification-title">
+            <div className="pss-verify-intro">
+              <span className="pss-icon-tile pss-shield" aria-hidden="true"><ShieldCheck /></span>
+              <div className="pss-verify-copy">
+                <h2 id="pss-verification-title">{challenge ? 'Masukkan kode verifikasi' : 'Verifikasi anggota'}</h2>
+                <p id="pss-code-help">
+                  {mode === 'LOCAL_REPLICA_UAT'
+                    ? 'Kode simulasi tersedia di terminal operator.'
+                    : contact
+                      ? `Kode verifikasi ${challenge ? 'telah dikirim' : 'akan dikirim'} ke ${channel} terdaftar Anda.`
+                      : `Kode verifikasi ${challenge ? 'telah dikirim' : 'akan dikirim'} ke kontak yang dikonfirmasi koperasi.`}
+                </p>
+                {contact && mode !== 'LOCAL_REPLICA_UAT' && (
+                  <div className="pss-contact" id="pss-code-destination"><ContactIcon size={23} aria-hidden="true" /><bdi>{contact.destination}</bdi></div>
+                )}
+              </div>
+            </div>
+            {challenge ? (
+              <>
+                <form onSubmit={verify}>
+                  <label htmlFor="pss-code">Kode verifikasi 6 digit</label>
+                  <input
+                    ref={codeInput}
+                    id="pss-code"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    enterKeyHint="go"
+                    aria-describedby={contact && mode !== 'LOCAL_REPLICA_UAT' ? 'pss-code-help pss-code-destination' : 'pss-code-help'}
+                    value={code}
+                    onChange={event => setCode(event.target.value)}
+                    maxLength={6}
+                    disabled={busy}
+                    required
+                  />
+                  <button disabled={busy}>{busy ? 'Memproses…' : 'Verifikasi & lanjutkan'} <ArrowRight size={21} aria-hidden="true" /></button>
+                </form>
+                <button className="pss-secondary pss-resend" disabled={busy || seconds > 0} onClick={sendCode}>
+                  Kirim ulang kode{seconds > 0 ? ` (${seconds} dtk)` : ''}
+                </button>
+              </>
+            ) : (
+              <button className="pss-send-code" disabled={busy || seconds > 0} onClick={sendCode}>
+                {busy ? 'Mengirim kode…' : 'Kirim kode verifikasi'}{seconds > 0 ? ` (${seconds} dtk)` : ''} <ArrowRight size={24} aria-hidden="true" />
+              </button>
+            )}
+            <p className="pss-security"><LockKeyhole size={18} aria-hidden="true" /> Jangan bagikan kode atau tautan ini kepada siapa pun.</p>
+          </section>
+        )}
+
+        {verifiedForm && (
+          <>
+            {wajib && !review && (
+              <section className="pss-deduction pss-deduction-verified" aria-labelledby="pss-wajib-hero-title">
+                <span className="pss-jar" aria-hidden="true" />
+                <div className="pss-deduction-copy">
+                  <h2 id="pss-wajib-hero-title" ref={heading} tabIndex={-1}>Potongan Simpanan Wajib Anda saat ini</h2>
+                  <div className="pss-deduction-value">
+                    <strong data-testid="pss-wajib-current">{rupiah(verifiedForm.originalDeduction)}</strong>
+                    {verifiedForm.originalDeduction !== null && <span>/bulan</span>}
+                  </div>
+                </div>
+              </section>
+            )}
+            <div className="pss-grid" data-review={review} data-wajib={wajib}>
+              <aside className="pss-details">
+                <section className="pss-card pss-member-data">
+                  <h2>Data anggota</h2>
+                  <dl>
+                    <div><dt>Nama anggota</dt><dd>{verifiedForm.memberName}</dd></div>
+                    <div><dt>NIK tersamarkan</dt><dd>{verifiedForm.maskedIdentifier}</dd></div>
+                    <div><dt>Bagian</dt><dd>{verifiedForm.sectionName}</dd></div>
+                    <div><dt>Jenis simpanan</dt><dd>{verifiedForm.savingsType}</dd></div>
+                  </dl>
+                </section>
+                {!review && (
+                  <section className="pss-card pss-summary">
+                    <h2>Potongan {verifiedForm.savingsType.toLowerCase().replace('simpanan ', '')}</h2>
+                    {!wajib && <div className="pss-old">Potongan sebelumnya<strong>{rupiah(verifiedForm.originalDeduction)}</strong></div>}
+                    <div className="pss-new">Potongan baru<strong>{rupiah(amount)}</strong><small>per bulan yang dimohonkan</small></div>
+                    <p className="pss-help">Pengajuan akan diperiksa koperasi sebelum potongan gaji berubah.</p>
+                  </section>
+                )}
+              </aside>
+              <div className="pss-form-column">
+                {review && (
+                  <section className="pss-card pss-review">
+                    <h2 ref={heading} tabIndex={-1}>Tinjau pengajuan</h2>
+                    <p>Pastikan nominal, periode, dan tanda tangan sesuai dengan pengajuan Anda.</p>
+                    <dl className="pss-comparison">
+                      <div><dt>Potongan sebelumnya per bulan</dt><dd>{rupiah(verifiedForm.originalDeduction)}</dd></div>
+                      <div>
+                        <dt>Potongan baru per bulan</dt>
+                        <dd>{rupiah(amount)}<small className="pss-terbilang">Terbilang: {formatRupiahTerbilang(amount, { fallback: '—' })}</small></dd>
+                      </div>
+                    </dl>
+                    <dl><div><dt>Periode permohonan</dt><dd>{period}</dd></div></dl>
+                    <p className="pss-consent-copy">{verifiedForm.consentText}</p>
+                    <p className="pss-help">Persetujuan telah dicentang. Versi {verifiedForm.consentVersion}.</p>
+                    {frozen && (
+                      <p className="pss-info">Pengiriman belum dapat dipastikan. Gunakan “Coba kirim kembali” untuk mengirim permohonan yang sama. Jangan tutup atau muat ulang halaman ini.</p>
+                    )}
+                  </section>
+                )}
+                <form id="pss-draft-form" className="pss-card pss-form" onSubmit={reviewDraft} hidden={review}>
+                  <h2 ref={review || wajib ? undefined : heading} tabIndex={-1}>Rencana potongan</h2>
+                  <div>
+                    <label htmlFor="pss-amount">Nominal potongan baru (rupiah) <span aria-hidden="true">*</span></label>
+                    <CurrencyInput
+                      id="pss-amount" allowDecimals={false} maxIntegerDigits={16} value={amount}
+                      onValueChange={value => { setAmount(value); setErrors([]); }}
+                      placeholder="0" aria-required="true" aria-describedby="pss-amount-help"
+                    />
+                    <p className="pss-help" id="pss-amount-help">
+                      Minimum {rupiah(verifiedForm.policy.minAmount)}, maksimum {rupiah(verifiedForm.policy.maxAmount)}, kelipatan {rupiah(verifiedForm.policy.increment)}. Nilai baru harus berbeda dari potongan sebelumnya.
+                    </p>
+                  </div>
+                  <div className="pss-info">
+                    <strong>Periode permohonan {period}</strong>
+                    <p>Potongan baru mengikuti hasil pemeriksaan koperasi dan jadwal penggajian.</p>
+                  </div>
+                  <div className="pss-consent">
+                    <input id="pss-consent" type="checkbox" checked={consent} onChange={event => { setConsent(event.target.checked); setErrors([]); }} aria-required="true" />
+                    <label htmlFor="pss-consent">{verifiedForm.consentText}</label>
+                  </div>
+                  <p className="pss-help pss-consent-version">Versi persetujuan {verifiedForm.consentVersion}.</p>
+                </form>
+                <section className="pss-card pss-signature-card">
+                  <SignaturePad canvasRef={canvas} onChange={value => { setSignature(value); setErrors([]); }} disabled={busy || review} readOnly={review} />
+                  {review ? (
+                    <div className="pss-actions">
+                      <button className="pss-secondary" disabled={busy || frozen} onClick={() => setReview(false)}><ArrowLeft size={18} aria-hidden="true" /> Ubah isian</button>
+                      <button disabled={busy} onClick={submit}>{busy ? 'Mengirim…' : frozen ? 'Coba kirim kembali' : 'Kirim pengajuan'} <ArrowRight size={19} aria-hidden="true" /></button>
+                    </div>
+                  ) : (
+                    <button className="pss-review-button" type="submit" form="pss-draft-form">Tinjau pengajuan <ArrowRight size={19} aria-hidden="true" /></button>
+                  )}
+                </section>
+              </div>
+            </div>
+          </>
+        )}
+      </main>
+      <footer className="pss-footer">Koperasi Karyawan Suzuki</footer>
+    </div>
+  );
 }
