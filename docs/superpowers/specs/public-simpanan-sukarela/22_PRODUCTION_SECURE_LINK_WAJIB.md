@@ -1,0 +1,79 @@
+# 22 — Secure link Simpanan Wajib ke production (rencana & estimasi)
+
+**Tanggal:** 1 Desember 2026 · **Branch:** `feat/pss-secure-link-production-20261201` · **Status:** rencana disetujui owner, implementasi berjalan
+**Tujuan:** admin/supervisor KOSIPA membuat link aman per anggota, anggota membuka link **tanpa login**, verifikasi OTP, melihat potongan Simpanan Wajib saat ini, lalu mengajukan kenaikan. Persetujuan tetap di KOSIPA.
+
+## 1. Keputusan owner (1 Des 2026)
+
+| # | Keputusan |
+|---|---|
+| K-01 | Link dan OTP dikirim lewat **WhatsApp Cloud API (akun Meta Business milik koperasi)**. **Email SMTP** disediakan sebagai cadangan. |
+| K-02 | Database production: cari cara lain agar fitur jalan tanpa mengubah tabel legacy. → lihat §2. |
+| K-03 | Persetujuan pengajuan tetap di KOSIPA (layar pengajuan mobile yang sudah ada). |
+
+## 2. Arsitektur production (berbeda dari desain CP2)
+
+Desain CP2 (dok. 20) menaruh tabel `pss_*` dan trigger **di dalam** `smart_kopkar`, lalu butuh *hook* di PHP KOSIPA untuk memproses pengajuan. Itu tidak bisa di production: owner tidak mengizinkan DDL di database legacy, hosting menolak GRANT per kolom, dan hook PHP belum ada. Rancangan production:
+
+| Bagian | Production | Alasan |
+|---|---|---|
+| Data fitur (link, OTP, bukti verifikasi, pengajuan, audit, log pengiriman) | **Database terpisah `n1608204_kkisi_pss`** dengan akun sendiri `n1608204_nxpss` (SELECT, INSERT, UPDATE hanya di DB itu) | Tidak ada DDL/trigger di `smart_kopkar`; pola sama dengan console store dan ledger yang sudah live |
+| Baca data anggota & potongan | Reader yang sudah ada (`nxread`, SELECT saja) | Tidak ada akun baru di DB legacy |
+| Tulis pengajuan ke legacy | **Intake anggota yang sudah live** (`nxkreq`, SELECT+INSERT): satu baris `PPS-MBL-…` status `OPEN` di `trans_simpanan_pengajuan`, plus baris ledger | Terverifikasi dari source CI2: layar `pengajuan_mobile_c` menampilkan semua baris tanpa filter `is_mobile`/`remarks`, dan persetujuan memakai `nik_kar`, `jenis_simpanan`, `potongan` baris itu untuk `m_simpanan_aktif`. **Tanpa perubahan PHP, tanpa trigger.** `remarks` = `SECURE_LINK` untuk penelusuran |
+| Konsistensi dua database | Kunci idempotensi intake = turunan id link: kirim ulang setelah gangguan selalu menghasilkan dokumen yang sama (ledger) | Tidak ada transaksi lintas database |
+| Kelayakan anggota | Dari data live: status AKTIVE tanpa tanggal keluar, tepat satu potongan Simpanan Wajib aktif, tidak ada pengajuan simpanan OPEN, ada tujuan kirim (HP dan/atau email) | Menggantikan `pss_member_evidence`/`pss_calendar` sintetis yang tidak punya sumber resmi |
+| Periode berlaku | Bulan berikutnya, nominal baru harus lebih besar (aturan yang sama dengan PWA) | Satu aturan di domain |
+| PDF bukti | Dirender ulang dari *envelope* terenkripsi (AES-256-GCM) yang disimpan di `kkisi_pss` | Kontainer tidak punya penyimpanan file permanen |
+| Pengiriman | WhatsApp: template **link** (utility, tombol URL) + template **OTP** (authentication). Cadangan email SMTP. Console juga bisa "salin link" | K-01 |
+| Operator | Sesi console + file policy (peran → PSS role, perusahaan → cabang), audit per aksi | Komponen yang sudah ada |
+
+Token link 32 byte acak, hanya hash-nya yang disimpan; link berlaku 48 jam dan sekali pakai; OTP 6 digit, 5 menit, maksimal 5 salah, kirim ulang dibatasi (policy domain yang sudah ada). Data potongan baru tampil **setelah OTP**: link yang diteruskan ke orang lain tidak membuka data anggota.
+
+## 3. Alur
+
+1. Supervisor membuka **Console → KOSIPA → Pengajuan simpanan (link aman)**, mencari anggota, memilih Simpanan Wajib, klik **Buat & kirim** (WhatsApp; email jika dipilih/cadangan; atau salin link).
+2. Anggota membuka link → tombol **Kirim kode verifikasi** → OTP via WhatsApp (cadangan email) → masukkan kode.
+3. Halaman menampilkan **potongan Simpanan Wajib saat ini** (besar, tebal, warna aksen), lalu form nominal baru, persetujuan, tanda tangan.
+4. Kirim → baris `OPEN` di KOSIPA + bukti PDF bisa diunduh + konfirmasi WhatsApp/email.
+5. Admin KOSIPA menyetujui/menolak di layar pengajuan mobile seperti biasa.
+
+## 4. Fase & estimasi
+
+| Fase | Isi | Pelaksana | Estimasi |
+|---|---|---|---|
+| F1 | Mode production di kode: store `kkisi_pss`, layanan, jembatan intake, provider WhatsApp + SMTP, console kirim link, halaman anggota (hero potongan), tes | Claude | 2–3 hari kerja |
+| F2 | Provisioning DB `n1608204_kkisi_pss` + akun `nxpss` + tabel (via UAPI, pola console store) | Claude, **dengan persetujuan owner** | ½ hari |
+| F3 | Meta: nomor WhatsApp bisnis terdaftar di Cloud API, *System User* access token permanen, dua template diajukan & disetujui; SMTP: akun email pengirim | Owner (Claude menyiapkan teks template) | Template 1–24 jam (bisa sampai 2 hari) |
+| F4 | Deploy ke .178 dengan flag OFF → aktifkan untuk operator uji → UAT dengan 2–3 anggota sungguhan (terima WA, OTP, ajukan, setujui di KOSIPA) | Claude + owner | 1–2 hari |
+| F5 | Pilot satu bagian/cabang, rekonsiliasi harian, lalu dibuka bertahap | Owner + operator | ±1 minggu |
+
+**Total kalender realistis: 1–2 minggu**, terutama ditentukan oleh persetujuan template Meta dan UAT. Kode (F1) bisa selesai lebih dulu dan menunggu kredensial.
+
+## 5. Yang dibutuhkan dari owner
+
+- [ ] Persetujuan F2 (DB + akun baru, hanya di database fitur sendiri).
+- [ ] WhatsApp Cloud API: **Phone Number ID**, **WhatsApp Business Account ID**, **access token permanen** (System User, izin `whatsapp_business_messaging`), dan persetujuan dua template (teks disiapkan di §7).
+- [ ] SMTP cadangan: host, port, user, password, alamat pengirim (mis. `noreply@kkisitb2.id`).
+- [ ] Daftar akun console yang boleh membuat link (peran + cabang) untuk file policy.
+- [ ] Anggota uji untuk UAT (nomor WhatsApp aktif).
+
+Semua rahasia hanya disimpan di `.env.production` server (mode 600); tidak pernah di repo atau di chat.
+
+## 6. Risiko & mitigasi
+
+| Risiko | Mitigasi |
+|---|---|
+| Nomor HP di `m_anggota.no_telp` kosong/salah format | Normalisasi 08…→628…; console menolak kirim WA jika tidak valid dan menawarkan email/salin link; laporan jumlah anggota tanpa kontak sebelum pilot |
+| Template Meta ditolak/tertunda | Email cadangan + salin link manual tetap berfungsi; teks template mengikuti kategori yang benar |
+| Anggota juga mengajukan lewat aplikasi lama/PWA bersamaan | Intake mengunci baris `m_anggota` dan menolak bila ada pengajuan OPEN untuk jenis yang sama |
+| Gangguan antara tulis legacy dan simpan bukti | Idempotensi intake: kirim ulang menghasilkan dokumen yang sama; link baru dikonsumsi setelah bukti tersimpan |
+| Kuota koneksi DB hosting | Pool fitur 2 koneksi pada akun sendiri; reader/intake memakai pool yang sudah ada |
+
+## 7. Draf template WhatsApp (diajukan owner di Meta)
+
+- **`kkisi_link_simpanan_wajib`** (kategori *Utility*, bahasa `id`): "Halo {{1}}, berikut link aman untuk mengajukan kenaikan Simpanan Wajib Anda di Koperasi KKISI Tambun 2. Link berlaku sampai {{2}} dan hanya untuk Anda. Jangan bagikan link ini." Tombol URL dinamis: `https://smart.kkisitb2.id/simpanan-sukarela?k={{1}}` (Meta hanya menambah sufiks di akhir URL, jadi token tidak bisa di fragmen `#`). Halaman langsung memindahkan token ke memori dan menghapusnya dari address bar (`history.replaceState`), `Referrer-Policy: no-referrer`, dan nginx tidak mencatat access log untuk path ini.
+- **`kkisi_otp`** (kategori *Authentication*, bahasa `id`, tombol *Copy code*): teks standar Meta "{{1}} adalah kode verifikasi Anda. Demi keamanan, jangan bagikan kode ini." dengan masa berlaku 5 menit.
+
+## 8. Rollback
+
+`PSS_INTAKE_ENABLED=0` menghentikan pembuatan link dan pengiriman baru (bukti yang sudah ada tetap bisa diunduh). Mematikan `PSS_PRODUCTION=1` menutup semua halaman (404). Database `kkisi_pss` dan baris `OPEN` di KOSIPA tidak pernah dihapus untuk "membatalkan" rilis; pengajuan yang sudah masuk diproses/ditolak di KOSIPA.
