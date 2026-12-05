@@ -65,6 +65,7 @@ export class PrismaKosipaMemberReader implements KosipaMemberReader {
   /**
    * Savings movements per type and HEADER status (legacy updates the detail status only for some flows, so the header is
    * authoritative). Duplicate header doc_no values with conflicting statuses are reported as AMBIGUOUS (counted as void).
+   * Wajib SALDO AWAL is a yearly restatement: Wajib rows of years before the latest opening are superseded (see kosipa-savings.repository.ts).
    */
   async savings(nik: string): Promise<SavingsAggregate[]> {
     const rows = await this.db.$queryRaw<{ type: string; doc_status: string; credit: Prisma.Decimal; debit: Prisma.Decimal; interest: Prisma.Decimal }[]>`SET STATEMENT max_statement_time=5 FOR
@@ -73,9 +74,15 @@ export class PrismaKosipaMemberReader implements KosipaMemberReader {
         CAST(COALESCE(SUM(COALESCE(d.debit, 0)), 0) AS DECIMAL(18,2)) AS debit,
         CAST(COALESCE(SUM(COALESCE(d.jasa_kredit, 0)), 0) AS DECIMAL(18,2)) AS interest
       FROM trans_simpanan_dtl d
-      LEFT JOIN (SELECT doc_no, MAX(jenis_simpanan) AS jenis_simpanan, IF(COUNT(DISTINCT doc_status) = 1, MAX(doc_status), 'AMBIGUOUS') AS doc_status
+      LEFT JOIN (SELECT doc_no, MAX(jenis_simpanan) AS jenis_simpanan, IF(COUNT(DISTINCT doc_status) = 1, MAX(doc_status), 'AMBIGUOUS') AS doc_status,
+                   MAX(periode_th) AS periode_th
                  FROM trans_simpanan GROUP BY doc_no) h ON h.doc_no = d.doc_no
+      CROSS JOIN (SELECT MAX(CAST(h3.periode_th AS UNSIGNED)) AS sa_year FROM trans_simpanan_dtl d3 JOIN trans_simpanan h3 ON h3.doc_no = d3.doc_no
+                  WHERE d3.nik_kar IN (${Prisma.join(keysFor(nik))}) AND h3.jenis_simpanan = 'SIMPANAN WAJIB' AND h3.jenis_transaksi = 'SALDO AWAL'
+                    AND h3.doc_status = 'APPROVED') sa
       WHERE d.nik_kar IN (${Prisma.join(keysFor(nik))})
+        AND NOT (COALESCE(d.jenis_simpanan, h.jenis_simpanan) = 'SIMPANAN WAJIB' AND sa.sa_year IS NOT NULL AND h.periode_th REGEXP '^[0-9]{4}$'
+                 AND CAST(h.periode_th AS UNSIGNED) < sa.sa_year)
       GROUP BY 1, 2`;
     return rows.map((r) => ({ type: r.type, docStatus: r.doc_status, creditSen: sen(r.credit), debitSen: sen(r.debit), interestSen: sen(r.interest) }));
   }
