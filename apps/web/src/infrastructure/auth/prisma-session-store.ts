@@ -9,6 +9,9 @@ type Row = {
   idle_expires_at: Date; abs_expires_at: Date; revoked_at: Date | null; revoked_reason: RevokeReason | null;
 };
 
+/** A malformed limit falls back to the multi-device default; it is never 0 (that would revoke the new session too). */
+const activeLimit = (n: number) => (Number.isSafeInteger(n) && n >= 1 && n <= MAX_ACTIVE_SESSIONS ? n : MAX_ACTIVE_SESSIONS);
+
 const WARN_ROWS = 50_000;
 const ALARM_ROWS = 100_000;
 const GROWTH_CHECK_MS = 10 * 60 * 1000;
@@ -31,13 +34,14 @@ export class PrismaSessionStore implements SessionStore {
         await tx.$executeRaw`INSERT INTO auth_session
           (sid_hash, user_id, company_id, pwf, created_at, last_seen_at, idle_expires_at, abs_expires_at, purge_after)
           VALUES (${s.sidHash}, ${s.userId}, ${s.companyId}, UNHEX(${s.pwf}), ${s.now}, ${s.now}, ${s.idleExpiresAt}, ${s.absExpiresAt}, ${s.purgeAfter})`;
-        // valid = un-revoked, not idle-expired, not absolute-expired. Keep the 5 most recently ACTIVE valid sessions.
+        // valid = un-revoked, not idle-expired, not absolute-expired. The new session always survives (a same-second login
+        // would tie on last_seen_at); of the others keep the `maxActive - 1` most recently ACTIVE (none for a store cashier).
         await tx.$executeRaw`UPDATE auth_session SET revoked_at = ${s.now}, revoked_reason = 'superseded'
-          WHERE user_id = ${s.userId} AND revoked_at IS NULL AND idle_expires_at > ${s.now} AND abs_expires_at > ${s.now}
+          WHERE user_id = ${s.userId} AND sid_hash <> ${s.sidHash} AND revoked_at IS NULL AND idle_expires_at > ${s.now} AND abs_expires_at > ${s.now}
             AND sid_hash NOT IN (SELECT sid_hash FROM (
               SELECT sid_hash FROM auth_session
-               WHERE user_id = ${s.userId} AND revoked_at IS NULL AND idle_expires_at > ${s.now} AND abs_expires_at > ${s.now}
-               ORDER BY last_seen_at DESC, created_at DESC LIMIT ${MAX_ACTIVE_SESSIONS}) keep)`;
+               WHERE user_id = ${s.userId} AND sid_hash <> ${s.sidHash} AND revoked_at IS NULL AND idle_expires_at > ${s.now} AND abs_expires_at > ${s.now}
+               ORDER BY last_seen_at DESC, created_at DESC LIMIT ${activeLimit(s.maxActive) - 1}) keep)`;
         // Row cap per user: trim ONLY dead rows (revoked or expired); a still-valid session is never deleted here.
         await tx.$executeRaw`DELETE FROM auth_session
           WHERE user_id = ${s.userId} AND (revoked_at IS NOT NULL OR idle_expires_at <= ${s.now} OR abs_expires_at <= ${s.now})

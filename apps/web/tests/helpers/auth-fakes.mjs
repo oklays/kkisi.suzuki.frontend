@@ -37,8 +37,8 @@ export class MemorySessionStore {
     this.rows.set(hex(s.sidHash), { sidHash: s.sidHash, userId: s.userId, companyId: s.companyId, pwf: s.pwf, createdAt: s.now, lastSeenAt: s.now,
       idleExpiresAt: s.idleExpiresAt, absExpiresAt: s.absExpiresAt, revokedAt: null, revokedReason: null, purgeAfter: s.purgeAfter });
     const mine = [...this.rows.values()].filter((r) => r.userId === s.userId);
-    const valid = mine.filter((r) => isSessionValid(r, s.now)).sort((a, b) => b.lastSeenAt - a.lastSeenAt || b.createdAt - a.createdAt);
-    for (const r of valid.slice(MAX_ACTIVE_SESSIONS)) { r.revokedAt = s.now; r.revokedReason = 'superseded'; }
+    const valid = mine.filter((r) => r.sidHash !== s.sidHash && isSessionValid(r, s.now)).sort((a, b) => b.lastSeenAt - a.lastSeenAt || b.createdAt - a.createdAt);
+    for (const r of valid.slice((s.maxActive ?? MAX_ACTIVE_SESSIONS) - 1)) { r.revokedAt = s.now; r.revokedReason = 'superseded'; }
     const all = [...this.rows.values()].filter((r) => r.userId === s.userId);
     const rank = (r) => (isSessionValid(r, s.now) ? 1 : 0);
     const keep = new Set(all.sort((a, b) => rank(b) - rank(a) || b.createdAt - a.createdAt).slice(0, MAX_ROWS_PER_USER).map((r) => hex(r.sidHash)));

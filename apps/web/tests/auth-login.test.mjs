@@ -128,7 +128,8 @@ test('behind a trusted proxy (hops=1) the pair and ip keys are active and use th
 });
 
 test('fixation: every login mints a NEW id; a pre-login cookie is never adopted; older sessions are untouched', async () => {
-  const w = world();
+  // A multi-device account (administrator). Store cashier accounts keep one device: see pos-multidevice.test.mjs.
+  const w = makeWorld(); w.addUser({ id: 1, username: 'kasir', roleId: 1, passwordHash: legacyStyleHash(PW) });
   const planted = 'A'.repeat(43);
   const a = await login(w, { username: 'kasir', password: PW }, { cookie: `kkisi_sid=${planted}` });
   const b = await login(w, { username: 'kasir', password: PW });

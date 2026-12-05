@@ -2,18 +2,20 @@
 
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Info, LayoutGrid, ShoppingBag } from "lucide-react";
+import { Info, LayoutGrid, ShoppingBag, TriangleAlert } from "lucide-react";
 import { CATALOG_PAGE_SIZE, type CatalogStatus, type PosCategory, type PosProduct, type PosSession, type PreviewCartLine } from "@/features/pos/types";
 import { PosHeader, PosShell } from "./PosShell";
 import { ProductGrid, ProductSearch } from "./ProductCatalog";
 import { TransactionPanel } from "./TransactionPanel";
 import { CenterCart, ClearCartButton } from "./CenterCart";
-import { changeQuantity, setQuantity, hasPrice } from "./preview";
+import { changeQuantity, setQuantity, hasPrice, cartLinesFull, MAX_CART_LINES } from "./preview";
 import { createCartScanGuard } from "@/features/pos/checkout-state";
 import { addCartProduct } from "@/features/pos/cart-state";
+import { useRegisterWatch } from "./useRegisterWatch";
 import "./pos.css";
 
 class SessionEnded extends Error {}
+const CART_FULL = `Keranjang sudah berisi ${MAX_CART_LINES} jenis produk (batas per transaksi). Selesaikan pembayaran ini, lalu lanjutkan di transaksi baru.`;
 
 async function fetchProducts(params: URLSearchParams, signal?: AbortSignal): Promise<PosProduct[]> {
   const response = await fetch(`/api/pos/products?${params}`, { signal, cache: "no-store" });
@@ -24,6 +26,7 @@ async function fetchProducts(params: URLSearchParams, signal?: AbortSignal): Pro
 
 export function PosScreen({ products: initialProducts, catalogStatus = "ready", session }: { products: PosProduct[]; categories?: readonly PosCategory[]; catalogStatus?: CatalogStatus; session: PosSession }) {
   const router = useRouter();
+  const registerWatch = useRegisterWatch(session.register);
   const [query, setQuery] = useState("");
   const [tab, setTab] = useState<"product" | "cart">("product");
   const tabButtons = useRef<(HTMLButtonElement | null)[]>([]);
@@ -77,7 +80,7 @@ export function PosScreen({ products: initialProducts, catalogStatus = "ready", 
       if (!active) return;
       try {
         const saved = JSON.parse(localStorage.getItem(storageKey) ?? "[]");
-        if (Array.isArray(saved) && saved.length <= 80) {
+        if (Array.isArray(saved) && saved.length <= MAX_CART_LINES) {
           const restored: PreviewCartLine[] = saved.filter((line) => line?.product?.companyId === String(session.companyId) && Number.isSafeInteger(line.quantity) && line.quantity > 0 && Number.isSafeInteger(line.product.priceSen) && Number.isSafeInteger(line.product.discountSen))
             .map(line => ({ ...line, lastAdded: Number.isSafeInteger(line.lastAdded) && line.lastAdded > 0 ? line.lastAdded : 0 }));
           actionOrder.current = Math.max(actionOrder.current, ...restored.map(line => line.lastAdded ?? 0));
@@ -101,6 +104,7 @@ export function PosScreen({ products: initialProducts, catalogStatus = "ready", 
 
   function add(product: PosProduct, order = ++actionOrder.current) {
     if (checkoutLocked.current) return;
+    if (cartLinesFull(cart, product)) { setMessage(CART_FULL); setTab("cart"); return; }
     setCart(current => addCartProduct(current, product, order));
     setMessage(`${product.name} ditambahkan ke keranjang.`);
     setTab("cart");
@@ -151,9 +155,11 @@ export function PosScreen({ products: initialProducts, catalogStatus = "ready", 
       <PosHeader session={session} locked={locked} />
       <main className="pos-content" id="pos-workspace">
         <div className="pos-preview-notice"><Info size={16} /><span><strong>POS / Kasir</strong> · Harga, stok, dan limit anggota diperiksa kembali saat pembayaran.</span></div>
+        {registerWatch.changed && <div className="pos-inline-error pos-register-changed" role="alert"><TriangleAlert size={15} aria-hidden="true" /><span>Sesi kasir untuk akun ini berubah (ditutup, dibuka, atau digandakan) dari perangkat atau aplikasi kasir lain. Muat ulang sebelum melanjutkan; keranjang tetap tersimpan.</span><button type="button" onClick={() => window.location.reload()}>Muat ulang</button></div>}
         <div className="pos-workspace">
           <section className="pos-catalog" aria-label="Produk dan keranjang">
             <ProductSearch query={query} onQuery={setQuery} onScan={scan} disabled={locked} />
+            {cart.length >= MAX_CART_LINES && <p className="pos-inline-error pos-cart-full" role="alert"><TriangleAlert size={15} aria-hidden="true" />{CART_FULL}</p>}
             <div className="pos-tab-actions">
               <div className="pos-tabs" role="tablist" aria-label="Tampilan kasir" onKeyDown={(event) => {
                 if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
@@ -174,7 +180,7 @@ export function PosScreen({ products: initialProducts, catalogStatus = "ready", 
               <CenterCart cart={cart} locked={locked} onChange={adjust} onSetQuantity={setItemQuantity} onScan={scan} onRemove={(id) => { if (!checkoutLocked.current) setCart((current) => current.filter((line) => line.product.id !== id)); }} />
             </div>
           </section>
-          <TransactionPanel key={storageKey} cart={cart} session={session} storageKey={storageKey} onLockChange={updateLock} onClear={() => { clearCart(); setQuery(""); loadedKey.current = null; setRetry((count) => count + 1); }} />
+          <TransactionPanel key={storageKey} cart={cart} session={session} storageKey={storageKey} registerChanged={registerWatch.changed} onRegisterError={registerWatch.check} onLockChange={updateLock} onClear={() => { clearCart(); setQuery(""); loadedKey.current = null; setRetry((count) => count + 1); }} />
         </div>
         <p className="pos-sr-only" role="status">{message}</p>
       </main>

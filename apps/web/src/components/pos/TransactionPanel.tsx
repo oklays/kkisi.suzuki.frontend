@@ -3,10 +3,11 @@
 import { useEffect, useRef, useState } from "react";
 import { Banknote, Check, LoaderCircle, Minus, Percent, Plus, Printer, QrCode, Search, ShoppingBag, Trash2, TriangleAlert, UserRound, X } from "lucide-react";
 import type { PosMember, PosProduct, PosSession, CheckoutResult, PreviewCartLine, PreviewPayment } from "@/features/pos/types";
-import { formatRupiah, netPriceSen, previewSubtotal, quantityError, MAX_CART_QUANTITY } from "./preview";
+import { formatRupiah, netPriceSen, previewSubtotal, quantityError, MAX_CART_QUANTITY, MAX_CART_LINES } from "./preview";
 import { CurrencyInput } from "../money/CurrencyInput";
 import { ProductIllustration } from "./ProductCatalog";
 import { checkoutBlockingReasons } from "@/features/pos/checkout-state";
+import { REGISTER_ERRORS } from "@/features/pos/register-watch";
 import { MemberKindPicker } from "./MemberKindPicker";
 
 const errors: Record<string, string> = {
@@ -18,8 +19,14 @@ const errors: Record<string, string> = {
   REGISTER_AMBIGUOUS: "Ada lebih dari satu sesi kasir terbuka. Hubungi pengelola.", WRITE_NOT_CONFIGURED: "Pembayaran belum diaktifkan untuk lingkungan ini.",
   QR_NOT_CONFIGURED: "QR terenkripsi belum dikonfigurasi. Gunakan NIK atau ID card.", INVALID_QR: "QR anggota tidak valid.", QR_EXPIRED: "QR anggota sudah kedaluwarsa. Minta anggota membuka ulang QR di aplikasi.", QR_ALREADY_USED: "QR ini sudah dipindai. Minta anggota menampilkan QR terbaru.", PAYMENT_PRECISION: "Total Kredit mengandung pecahan rupiah yang belum didukung pencatatan pembayaran.",
   IDEMPOTENCY_CONFLICT: "Kunci pembayaran telah digunakan untuk transaksi berbeda.", CSRF: "Muat ulang halaman untuk memperbarui sesi pembayaran.", FORBIDDEN: "Akses POS ditolak.", INVALID_DATE: "Tanggal transaksi tidak valid. Maksimal 7 hari ke belakang dan tidak boleh melewati hari ini.",
+  CART_TOO_LARGE: `Keranjang melebihi ${MAX_CART_LINES} jenis produk per transaksi. Pecah menjadi beberapa transaksi.`,
+  INVALID_INPUT: "Data keranjang tidak valid. Muat ulang halaman, periksa keranjang, lalu coba lagi.", BAD_REQUEST: "Data permintaan tidak valid. Muat ulang halaman lalu coba lagi.",
+  INVALID_AMOUNT: "Nominal transaksi tidak valid. Periksa uang bayar dan jumlah produk.", INVALID_PRICE: "Ada produk dengan harga atau HPP tidak valid di keranjang. Hubungi pengelola untuk memperbaiki data produk.",
+  INVOICE_CONFIG: "Kode invoice cabang belum diatur. Hubungi pengelola.", INVOICE_EXHAUSTED: "Nomor invoice bulan ini sudah habis. Hubungi pengelola.",
+  INVOICE_CONFLICT: "Nomor invoice bentrok dengan transaksi lain yang sedang dibuat. Tekan Proses Pembayaran sekali lagi.", TOO_MANY_ATTEMPTS: "Terlalu banyak percobaan. Tunggu sebentar lalu coba lagi.",
 };
-const errorText = (code: string) => errors[code] ?? "Permintaan belum dapat diproses. Coba lagi.";
+/** Unknown codes still name themselves, so a screenshot from the counter is enough to trace the cause. */
+const errorText = (code: unknown) => errors[String(code)] ?? `Permintaan belum dapat diproses${typeof code === "string" && /^[A-Z_]{2,40}$/.test(code) ? ` (kode: ${code})` : ""}. Coba lagi.`;
 
 function printReceipt(saleId: number | string) {
   if (typeof window === "undefined") return;
@@ -185,7 +192,7 @@ export function CheckoutButton({ processing, disabled, retry, onClick }: { proce
 
 type PendingCheckout = { items: { itemId: number; quantity: number }[]; memberId: number | null; paymentType: PreviewPayment; paidAmount: string; idempotencyKey: string; saleDate?: string };
 
-export function TransactionPanel({ cart, session, storageKey, onLockChange, onClear }: { cart: PreviewCartLine[]; session: PosSession; storageKey: string; onLockChange: (locked: boolean) => void; onClear: () => void }) {
+export function TransactionPanel({ cart, session, storageKey, onLockChange, onClear, registerChanged = false, onRegisterError }: { cart: PreviewCartLine[]; session: PosSession; storageKey: string; onLockChange: (locked: boolean) => void; onClear: () => void; registerChanged?: boolean; onRegisterError?: () => void }) {
   const [payment, setPayment] = useState<PreviewPayment>("Cash");
   const [member, setMember] = useState<PosMember | null>(null);
   const [memberSearchKey, setMemberSearchKey] = useState(0);
@@ -206,7 +213,7 @@ export function TransactionPanel({ cart, session, storageKey, onLockChange, onCl
   const total = previewSubtotal(cart);
   const paidSen = /^\d{1,10}$/.test(paidAmount) ? Number(paidAmount) * 100 : 0;
   const locked = processing || uncertain;
-  const blockers = checkoutBlockingReasons({ session, payment, itemCount: cart.length, totalSen: total, paidSen, remainingSen: member?.remainingSen ?? null });
+  const blockers = checkoutBlockingReasons({ session, payment, itemCount: cart.length, totalSen: total, paidSen, remainingSen: member?.remainingSen ?? null, registerChanged });
   const ready = blockers.length === 0 && !backdateInvalid;
   const pendingKey = `kkisi-payment:${session.userId}:${session.companyId}`;
   useEffect(() => {
@@ -241,6 +248,7 @@ export function TransactionPanel({ cart, session, storageKey, onLockChange, onCl
       if (response.status === 403) { setUncertain(true); onLockChange(true); setMessage(errorText(data.error)); return; }
       if (!response.ok) {
         localStorage.removeItem(pendingKey); pending.current = null; setUncertain(false); onLockChange(false);
+        if (REGISTER_ERRORS.has(data.error)) onRegisterError?.();
         setMessage(errorText(data.error)); return;
       }
       localStorage.removeItem(pendingKey); localStorage.removeItem(storageKey); pending.current = null;

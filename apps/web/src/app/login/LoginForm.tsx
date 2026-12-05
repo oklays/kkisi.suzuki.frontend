@@ -12,7 +12,7 @@ const MESSAGES: Record<number, string> = {
   503: "Layanan masuk sedang tidak tersedia. Coba lagi nanti.",
 };
 
-export function LoginForm({ fallback = "/pos" }: { fallback?: "/pos" | "/console?entry=login" }) {
+export function LoginForm({ fallback = "/pos", notice = "" }: { fallback?: "/pos" | "/console?entry=login"; notice?: string }) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const hydrated = useHydrated();   // no native (GET) submission of the credentials before React owns the form
@@ -46,6 +46,7 @@ export function LoginForm({ fallback = "/pos" }: { fallback?: "/pos" | "/console
       <label className="login-field">Password
         <span className="login-input-wrap"><LockKeyhole size={19} aria-hidden="true" /><input name="password" type="password" autoComplete="current-password" placeholder="Masukkan password Anda" required maxLength={128} /></span>
       </label>
+      {notice && !error && <p className="login-notice" role="status">{notice}</p>}
       {error && <p className="login-error" role="alert">{error}</p>}
       <button type="submit" disabled={busy || !hydrated}>{busy ? "Memeriksa…" : "Masuk"}<ArrowRight size={19} aria-hidden="true" /></button>
     </form>
