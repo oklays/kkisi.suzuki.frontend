@@ -39,7 +39,7 @@ test('confirmed checkout callback clears an outstanding barcode query', async ()
     '@/features/pos/types': {}, './PosShell': { PosShell() {}, PosHeader() {} },
     './ProductCatalog': { ProductSearch, ProductGrid() {} }, './TransactionPanel': { TransactionPanel },
     './CenterCart': { CenterCart() {}, ClearCartButton() {} }, './preview': {}, '@/features/pos/checkout-state': state, './pos.css': {},
-    '@/features/pos/cart-state': {},
+    '@/features/pos/cart-state': {}, './useRegisterWatch': { useRegisterWatch: () => ({ changed: false, check() {} }) },
   }, { localStorage: { getItem: () => null, setItem() {} } });
   const render = () => view.render('PosScreen', { products: [], session });
   find(render(), node => node.type === ProductSearch).props.onQuery('BARCODE-LEFTOVER');
@@ -54,7 +54,7 @@ for (const outcome of ['success', 'rejected', 'uncertain']) test(`member search 
   const store = new Map(); let cleared = 0;
   const view = component('TransactionPanel', {
     './preview': preview, '../money/CurrencyInput': { CurrencyInput() { return null; } }, './ProductCatalog': { ProductIllustration() {} },
-    '@/features/pos/checkout-state': state, './MemberKindPicker': { MemberKindPicker() {} },
+    '@/features/pos/checkout-state': state, './MemberKindPicker': { MemberKindPicker() {} }, '@/features/pos/register-watch': { REGISTER_ERRORS: new Set() },
   }, {
     localStorage: { getItem: key => store.get(key), setItem: (key, value) => store.set(key, value), removeItem: key => store.delete(key) },
     crypto: { randomUUID: () => 'SYNTHETIC-KEY' }, window: {}, document: { getElementById: () => ({}) },
@@ -77,7 +77,7 @@ for (const outcome of ['success', 'rejected', 'uncertain']) test(`member search 
 test('unmounting member search invalidates a pending lookup', async () => {
   let resolve; const selected = [];
   const view = component('TransactionPanel', {
-    './preview': preview, '../money/CurrencyInput': { CurrencyInput() { return null; } }, './ProductCatalog': {}, '@/features/pos/checkout-state': state, './MemberKindPicker': {},
+    './preview': preview, '../money/CurrencyInput': { CurrencyInput() { return null; } }, './ProductCatalog': {}, '@/features/pos/checkout-state': state, './MemberKindPicker': {}, '@/features/pos/register-watch': { REGISTER_ERRORS: new Set() },
   }, { fetch: () => new Promise(r => { resolve = r; }) });
   const render = () => view.render('MemberSearch', { member: null, disabled: false, onMember: value => selected.push(value) });
   find(render(), node => node.type === 'input').props.onChange({ target: { value: '0007' } });

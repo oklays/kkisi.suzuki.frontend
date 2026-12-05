@@ -133,3 +133,28 @@ check('fractional Cash change is exact and fractional Credit is refused before a
  const receipt=await pay();assert.equal(receipt.grandTotalSen,950010);assert.equal(receipt.changeSen,49990);
  await assert.rejects(pay({paymentType:'Kredit',memberId:7}),e=>e.code==='PAYMENT_PRECISION');assert.equal(await countFinal(),1);
 });
+// P2 (5 Dec 2026): the line limit went from 80 to 200. A maximal basket must commit well inside the 15 s transaction
+// timeout, also when two cashiers of one branch finalize 200-line baskets at the same moment (branch lock serializes).
+async function bigBasket(companyId,firstId){
+ for(let i=0;i<200;i++)await insert('db_items',{id:firstId+i,company_id:companyId,item_code:`BIG-${firstId+i}`,custom_barcode:`BIG${firstId+i}`,sales_price:10000,purchase_price:4000,discount:0,stock:50,type:'Produk Jadi',status:1,status_so:0});
+ return Array.from({length:200},(_,i)=>({itemId:firstId+i,quantity:2}));
+}
+check('a 200-line basket commits atomically and fast; two concurrent 200-line baskets of one branch both commit',async()=>{
+ const items=await bigBasket(1,1000);
+ let started=performance.now();
+ const receipt=await pay({items,paidAmount:'4000000'});
+ const single=performance.now()-started;
+ assert.equal(receipt.grandTotalSen,400000000);
+ assert.equal(Number((await db.$queryRaw`SELECT COUNT(*) AS n FROM db_salesitems WHERE sales_id=${receipt.saleId}`)[0].n),200);
+ assert.equal(Number((await db.$queryRaw`SELECT SUM(stock) AS s FROM db_items WHERE id BETWEEN 1000 AND 1199`)[0].s),200*48);
+ // Second cashier of the same branch with its own register.
+ await insert('db_users',{id:3,username:'synthetic3',fullname:'Synthetic 3',role_id:4,company_id:1,status:1});
+ await insert('db_buka_kasir',{id:3,noref:'KRS-SYNTH-3',id_kasir:1,user_id:3,company_id:1,status:1,tgl_buka:day+' 08:00:00'});
+ started=performance.now();
+ const [a,b]=await Promise.all([pay({items,paidAmount:'4000000'}),repo().checkout({companyId:1,userId:3},parseCheckout(body({items,paidAmount:'4000000'})),now)]);
+ const pair=performance.now()-started;
+ assert.notEqual(a.salesCode,b.salesCode);
+ assert.equal(Number((await db.$queryRaw`SELECT SUM(stock) AS s FROM db_items WHERE id BETWEEN 1000 AND 1199`)[0].s),200*44);
+ console.log(`[pos-200-lines] single=${single.toFixed(0)}ms concurrentPair=${pair.toFixed(0)}ms`);
+ assert.ok(single<5000&&pair<10000,`200-line checkout too slow: single=${single}ms pair=${pair}ms`);
+});

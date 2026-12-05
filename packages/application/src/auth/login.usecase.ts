@@ -1,6 +1,6 @@
 import { StoreUnavailableError, VerifierBusyError } from '@koperasi/domain/auth/errors';
 import { DUMMY_HASH, isBcryptHash, passwordCandidates, unsupportedPasswordClass } from '@koperasi/domain/auth/password';
-import { newDeadlines, PURGE_LIMIT } from '@koperasi/domain/auth/session-policy';
+import { maxActiveSessions, newDeadlines, PURGE_LIMIT } from '@koperasi/domain/auth/session-policy';
 import { LIMITS, LOCK_MS, THROTTLE_PURGE_LIMIT, THROTTLE_PURGE_MS, WINDOW_MS, isActiveLock, retryAfterSeconds } from '@koperasi/domain/auth/throttle-policy';
 import type { AuthDeps, UserRecord } from '@koperasi/application/auth/ports';
 
@@ -61,15 +61,17 @@ export async function login(deps: AuthDeps, input: LoginInput): Promise<LoginRes
     return { status: 'invalid' };
   }
 
+  // A store account logs out its other devices (one device per cashier account). A permission store failure -> 503.
+  const maxActive = maxActiveSessions(user.roleId, await deps.permissions.has(user.roleId, 'sales_add'));
   const sid = deps.random.bytes(32).toString('base64url');   // 256-bit opaque id: a fresh one per login (no fixation)
   const sidHash = deps.identity.sidToHash(sid);
   await deps.sessions.create({
-    sidHash, userId: user.id, companyId: user.companyId, pwf: deps.identity.passwordFingerprint(user.passwordHash), now, ...newDeadlines(now),
+    sidHash, userId: user.id, companyId: user.companyId, pwf: deps.identity.passwordFingerprint(user.passwordHash), now, ...newDeadlines(now), maxActive,
   });
   await bestEffort(deps, 'throttle_clear', () => deps.throttle.clear(keys.filter((k) => k.kind !== 'ip')));
   await bestEffort(deps, 'session_purge', () => deps.sessions.purge(now, PURGE_LIMIT));
   await bestEffort(deps, 'throttle_purge', () => deps.throttle.purge(now, THROTTLE_PURGE_LIMIT));
-  deps.log('login_ok', { user: user.id, cid: user.companyId });
+  deps.log('login_ok', { user: user.id, cid: user.companyId, devices: maxActive });
   return { status: 'ok', sid, sidHash, user: { id: user.id, name: user.fullName, roleId: user.roleId }, companyId: user.companyId };
 }
 

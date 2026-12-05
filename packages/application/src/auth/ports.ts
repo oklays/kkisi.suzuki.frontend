@@ -61,11 +61,13 @@ export interface RegisterRepository {
 export type NewSession = {
   sidHash: Buffer; userId: number; companyId: number; pwf: string; now: Date;
   idleExpiresAt: Date; absExpiresAt: Date; purgeAfter: Date;
+  /** Valid sessions kept for this user, this one included; older ones are revoked as 'superseded'. */
+  maxActive: number;
 };
 
 /** Auth store (schema kkisi_auth_staging), written only through the `kkisi_auth` account. */
 export interface SessionStore {
-  /** One atomic step: serialise per user, insert, keep the 5 most recently ACTIVE valid sessions, trim only dead rows to 50. */
+  /** One atomic step: serialise per user, insert, keep the `maxActive` most recently ACTIVE valid sessions, trim only dead rows to 50. */
   create(session: NewSession): Promise<void>;
   find(sidHash: Buffer): Promise<StoredSession | null>;
   /** Slide last_seen/idle only if the session is still un-revoked and last_seen is not newer than `olderThan`. */

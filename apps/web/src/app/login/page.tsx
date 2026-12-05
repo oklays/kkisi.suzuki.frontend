@@ -1,13 +1,15 @@
 import Image from "next/image";
 import { LoginForm } from "./LoginForm";
 import { consoleEnabled } from "@/infrastructure/console/flags";
+import { supersededOnThisDevice } from "@/infrastructure/auth/ended-session";
 import "./login.css";
 
 export const metadata = { title: "Masuk · Koperasi Suzuki Mart" };
 // The console flag is read per request so a runtime environment change takes effect without a rebuild.
 export const dynamic = "force-dynamic";
 
-export default function LoginPage() {
+export default async function LoginPage() {
+  const superseded = await supersededOnThisDevice();
   return (
     <main className="login-shell">
       <section className="login-cover" aria-label="Tentang Koperasi Suzuki">
@@ -24,7 +26,7 @@ export default function LoginPage() {
         <div className="login-panel-content">
           <Image className="login-brand" src="/illustrations/new-landscape-logo.jpeg" width={1024} height={355} unoptimized preload alt="SMART KKISI Tambun 2" />
           {/* Without a valid `next`: console on -> /console decides (cashiers continue to /pos); console off -> /pos as before. */}
-          <LoginForm fallback={consoleEnabled() ? "/console?entry=login" : "/pos"} />
+          <LoginForm fallback={consoleEnabled() ? "/console?entry=login" : "/pos"} notice={superseded ? "Akun ini baru saja masuk di perangkat lain, jadi sesi di perangkat ini diakhiri. Satu akun kasir hanya dapat aktif di satu perangkat." : ""} />
         </div>
       </section>
     </main>

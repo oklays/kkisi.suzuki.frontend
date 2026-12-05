@@ -3,6 +3,11 @@ export const ABSOLUTE_MS = 12 * 60 * 60 * 1000;     // S2-1: absolute lifetime 1
 export const PURGE_GRACE_MS = 24 * 60 * 60 * 1000;  // rows are purgeable 24 h after the absolute expiry
 export const TOUCH_INTERVAL_MS = 300 * 1000;        // write last_seen at most once per 300 s (legacy sess_time_to_update)
 export const MAX_ACTIVE_SESSIONS = 5;               // valid sessions per user (6.13.10)
+/**
+ * A store account (role > 2 that can sell) owns ONE cash register for all its devices, so a second device would sell
+ * into, or close, the first one's register. Such accounts keep only their newest login (decision 5 Dec 2026).
+ */
+export function maxActiveSessions(roleId: number, canSell: boolean): number { return roleId > 2 && canSell ? 1 : MAX_ACTIVE_SESSIONS; }
 export const MAX_ROWS_PER_USER = 50;                // rows kept per user; only DEAD rows are ever trimmed
 export const PURGE_LIMIT = 100;                     // best-effort purge batch per login
 

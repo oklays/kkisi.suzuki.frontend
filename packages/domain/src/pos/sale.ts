@@ -1,5 +1,6 @@
 import { toMinorUnits } from '../money/money.ts';
 import { isPaymentMethod, type PaymentMethod } from './payment-method.ts';
+import { MAX_CART_LINES } from './preview.ts';
 export { PAYMENT_METHODS, type PaymentMethod, isPaymentMethod, isCashPayment, isQrisPayment, isCreditPayment } from './payment-method.ts';
 
 export class PosError extends Error {
@@ -54,7 +55,8 @@ const positiveId = (value: unknown): value is number => Number.isSafeInteger(val
 export function parseCheckout(value: unknown): CheckoutInput {
   if (!value || typeof value !== 'object') throw new PosError('INVALID_INPUT');
   const body = value as Record<string, unknown>;
-  if (!Array.isArray(body.items) || body.items.length < 1 || body.items.length > 80) throw new PosError('INVALID_INPUT');
+  if (!Array.isArray(body.items) || body.items.length < 1) throw new PosError('INVALID_INPUT');
+  if (body.items.length > MAX_CART_LINES) throw new PosError('CART_TOO_LARGE');
   const items = body.items.map((line: unknown) => {
     if (!line || typeof line !== 'object') throw new PosError('INVALID_INPUT');
     const { itemId, quantity } = line as Record<string, unknown>;

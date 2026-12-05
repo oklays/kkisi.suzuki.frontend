@@ -157,10 +157,12 @@ export class PrismaPosRepository implements PosRepository {
       price_per_unit,price_per_pack,tax_id,tax_amt,tax_type,discount_type,discount_input,discount_amt,unit_total_cost,total_cost,status,company_id,item_type,id_kasir,id_buka_kasir) VALUES ${Prisma.join(values)}`);
     await tx.$executeRaw`INSERT INTO db_salespayments (sales_id,customer_id,payment,payment_date,payment_type,payment_note,created_date,created_by,system_ip,system_name,change_return,status,company_id)
       VALUES (${saleId},${customerId},${decimalAmount(paid)},${dates.day},${input.paymentType},${`Dibayar By ${input.paymentType}`},${today},${user.username},'','Next.js POS',${decimalAmount(change)},1,${companyId})`;
-    for (const line of lines) {
-      const changed = await tx.$executeRaw`UPDATE db_items SET stock = stock - ${line.quantity} WHERE id = ${line.itemId} AND company_id = ${companyId} AND status = 1 AND status_so = 0 AND stock >= ${line.quantity}`;
-      if (changed !== 1) throw new PosError('INSUFFICIENT_STOCK');
-    }
+    // One statement for every line (up to 200): per-line UPDATEs cost one DB round trip each while the branch lock is held.
+    // The rows are already locked FOR UPDATE above; every line must still change exactly one row or nothing commits.
+    const quantityOf = Prisma.sql`CASE id ${Prisma.join(lines.map((line) => Prisma.sql`WHEN ${line.itemId} THEN ${line.quantity}`), ' ')} END`;
+    const changed = await tx.$executeRaw(Prisma.sql`UPDATE db_items SET stock = stock - ${quantityOf}
+      WHERE company_id = ${companyId} AND id IN (${Prisma.join(lines.map((line) => line.itemId))}) AND status = 1 AND status_so = 0 AND stock >= ${quantityOf}`);
+    if (changed !== lines.length) throw new PosError('INSUFFICIENT_STOCK');
     // db_cart has NO company/user columns. Ownership comes from its draft sale and current cashier register.
     // Ambiguous code-only legacy cart rows are preserved instead of deleting another branch's cart.
     // Drafts and code uniqueness are read first: a DELETE joined to db_sales rescans the whole unindexed table per cart

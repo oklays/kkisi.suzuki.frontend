@@ -15,6 +15,13 @@ export function hasPrice(product: PreviewProduct): boolean { return netPriceSen(
 
 /** Match the existing checkout contract; previews never replace server validation. */
 export const MAX_CART_QUANTITY = 9999;
+/** Distinct products per transaction, enforced again by the checkout parser. Large monthly Kredit baskets reach ~100. */
+export const MAX_CART_LINES = 200;
+
+/** True when this product would open a new cart line but the cart already holds MAX_CART_LINES products. */
+export function cartLinesFull(cart: PreviewCartLine[], product: PreviewProduct): boolean {
+  return cart.length >= MAX_CART_LINES && !cart.some((line) => line.product.id === product.id);
+}
 
 export function quantityError(product: PreviewProduct, quantity: number): 'invalid' | 'stock' | null {
   if (!Number.isSafeInteger(quantity) || quantity < 1 || quantity > MAX_CART_QUANTITY) return 'invalid';
@@ -25,7 +32,7 @@ export function quantityError(product: PreviewProduct, quantity: number): 'inval
 /** Invalid absolute input must never remove a line or silently clamp its quantity. */
 export function setQuantity<Product extends PreviewProduct>(cart: PreviewCartLine<Product>[], product: Product, quantity: number): PreviewCartLine<Product>[] {
   const current = cart.find((line) => line.product.id === product.id);
-  if (quantityError(product, quantity) || (!current && !hasPrice(product))) return cart;
+  if (quantityError(product, quantity) || (!current && (!hasPrice(product) || cartLinesFull(cart, product)))) return cart;
   if (!current) return [...cart, { product, quantity }];
   if (current.quantity === quantity && current.product === product) return cart;
   return cart.map((line) => line.product.id === product.id ? { ...line, product, quantity } : line);
