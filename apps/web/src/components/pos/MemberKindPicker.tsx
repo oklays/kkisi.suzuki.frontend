@@ -19,19 +19,49 @@ export function MemberKindPicker({ value, onChange, disabled }: { value: string;
   const [position, setPosition] = useState<CSSProperties>({});
   const selected = methods.find(method => method.value === value) ?? methods[0];
 
+  // Chrome < 114 (Windows 7 stops at Chrome 109) has no Popover API: the popover attribute is ignored
+  // and showPopover/hidePopover do not exist, so the menu falls back to React state + CSS @supports.
+  const native = () => typeof HTMLElement.prototype.showPopover === "function";
+  const hide = () => { if (native()) menu.current?.hidePopover(); else setOpen(false); };
+  if (disabled && open && !native()) setOpen(false);
+
   useEffect(() => {
-    if (disabled) menu.current?.hidePopover();
+    if (disabled && native()) menu.current?.hidePopover();
     if (!open) return;
     const dismiss = (event: Event) => {
-      if (!(event.target instanceof Node && menu.current?.contains(event.target))) menu.current?.hidePopover();
+      if (!(event.target instanceof Node && menu.current?.contains(event.target))) hide();
     };
     window.addEventListener("scroll", dismiss, true);
     window.addEventListener("resize", dismiss);
-    return () => {
+    if (native()) return () => {
       window.removeEventListener("scroll", dismiss, true);
       window.removeEventListener("resize", dismiss);
     };
-  }, [disabled, open]);
+    // Fallback: keep the statically placed menu inside the viewport. The menu's own effective zoom is 1,
+    // so its rect is in viewport pixels even on pre-128 Chrome, unlike the zoomed trigger's rect.
+    const box = menu.current!;
+    const rect = box.getBoundingClientRect();
+    box.style.marginLeft = `${Math.min(0, window.innerWidth - 12 - rect.right)}px`;
+    box.style.maxHeight = `${Math.max(120, window.innerHeight - 12 - rect.top)}px`;
+    box.querySelector<HTMLButtonElement>('[aria-selected="true"]')?.focus();
+    // Fallback light dismiss, which popover="auto" provides natively.
+    const outside = (event: Event) => {
+      if (event.target instanceof Node && !menu.current?.contains(event.target) && !trigger.current?.contains(event.target)) setOpen(false);
+    };
+    const escape = (event: globalThis.KeyboardEvent) => {
+      if (event.key === "Escape") { setOpen(false); trigger.current?.focus(); }
+    };
+    document.addEventListener("mousedown", outside, true);
+    document.addEventListener("touchstart", outside, true);
+    document.addEventListener("keydown", escape);
+    return () => {
+      window.removeEventListener("scroll", dismiss, true);
+      window.removeEventListener("resize", dismiss);
+      document.removeEventListener("mousedown", outside, true);
+      document.removeEventListener("touchstart", outside, true);
+      document.removeEventListener("keydown", escape);
+    };
+  }, [disabled, open]); // eslint-disable-line react-hooks/exhaustive-deps
 
   function positionMenu() {
     const rect = trigger.current!.getBoundingClientRect();
@@ -60,19 +90,27 @@ export function MemberKindPicker({ value, onChange, disabled }: { value: string;
   }
 
   return <div className="pos-kind-picker">
-    <button ref={trigger} type="button" className="pos-kind-trigger" aria-label="Jenis scan anggota" aria-haspopup="listbox" aria-expanded={open} aria-controls={id} disabled={disabled} popoverTarget={id} onClick={positionMenu} onKeyDown={event => {
-      if (event.key === "ArrowDown" || event.key === "ArrowUp") { event.preventDefault(); positionMenu(); menu.current?.showPopover(); }
+    <button ref={trigger} type="button" className="pos-kind-trigger" aria-label="Jenis scan anggota" aria-haspopup="listbox" aria-expanded={open} aria-controls={id} disabled={disabled} popoverTarget={id} onClick={() => { if (native()) positionMenu(); else setOpen(current => !current); }} onKeyDown={event => {
+      if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+      event.preventDefault();
+      if (!native()) { setOpen(true); return; }
+      positionMenu(); menu.current?.showPopover();
     }}>
       <selected.Icon size={16} aria-hidden="true" /><span>{selected.label}</span><ChevronDown className="pos-kind-chevron" size={14} aria-hidden="true" />
     </button>
-    <div ref={menu} id={id} className="pos-kind-menu" popover="auto" style={position} role="listbox" aria-label="Jenis scan anggota" onKeyDown={navigate} onToggle={event => {
+    <div ref={menu} id={id} className="pos-kind-menu" popover="auto" data-open={open ? "" : undefined} style={position} role="listbox" aria-label="Jenis scan anggota" onKeyDown={navigate} onToggle={event => {
       const expanded = event.newState === "open";
       setOpen(expanded);
       if (expanded) menu.current?.querySelector<HTMLButtonElement>('[aria-selected="true"]')?.focus();
-    }} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) menu.current?.hidePopover(); }}>
+    }} onBlur={event => {
+      const next = event.relatedTarget as Node | null;
+      // Fallback: leaving via the trigger is handled by its click toggle; closing here would reopen it.
+      if (!native() && next && trigger.current?.contains(next)) return;
+      if (!event.currentTarget.contains(next)) hide();
+    }}>
       <p className="pos-kind-menu-heading" aria-hidden="true">Metode pencarian</p>
       {methods.map(({ value: optionValue, label, description, Icon }) => <button key={optionValue} type="button" role="option" aria-label={label} aria-selected={value === optionValue} tabIndex={value === optionValue ? 0 : -1} disabled={disabled} onClick={() => {
-        onChange(optionValue); menu.current?.hidePopover(); trigger.current?.focus();
+        onChange(optionValue); hide(); trigger.current?.focus();
       }}>
         <span className="pos-kind-option-icon" aria-hidden="true"><Icon size={19} /></span>
         <span className="pos-kind-option-copy"><strong>{label}</strong><small>{description}</small></span>
