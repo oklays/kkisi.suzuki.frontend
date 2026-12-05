@@ -8,7 +8,7 @@ import { createMaster, listMaster, setMasterStatus, updateMaster, type MasterRep
 import { createProductMaster, listProductMaster, setProductMasterStatus, updateProductMaster, type ProductMasterRepository } from '@koperasi/application/kosipa/commands/product-master';
 import { approveSavingsDeposit, createSavingsDeposit, listSavingsDeposits, lookupDepositMember, rejectSavingsDeposit, type SavingsDepositRepository } from '@koperasi/application/kosipa/commands/savings-deposit';
 import { decideLoan, readLoanDecision, type LoanDecisionRepository } from '@koperasi/application/kosipa/commands/loan-decision';
-import { decideMemberRequest, listMemberRequests, type MemberRequestRepository } from '@koperasi/application/kosipa/commands/member-request';
+import { decideMemberRequest, listMemberRequests, readMemberRequest, type MemberRequestRepository } from '@koperasi/application/kosipa/commands/member-request';
 import { changeMemberStatus, getMemberForEdit, registerMember, updateMemberProfile, type MemberRepository } from '@koperasi/application/kosipa/commands/member';
 import { errorResponse, guard, json, readJson, type AuthServices } from '../auth/http.ts';
 
@@ -40,14 +40,14 @@ const BODY_LIMIT = 4096;
 /** A member form carries ~45 fields incl. two 250-char addresses: well above 4 KiB, still bounded. */
 const MEMBER_BODY_LIMIT = 16 * 1024;
 
-async function actorFor(services: AuthServices, request: Request, deps: KosipaCommandDeps, write: boolean): Promise<{ response: Response } | { actor: CommandActor; ports: KosipaCommandPorts }> {
+async function actorFor(services: AuthServices, request: Request, deps: KosipaCommandDeps, write: boolean): Promise<{ response: Response } | { actor: CommandActor & { canSwitchBranch: boolean }; ports: KosipaCommandPorts }> {
   if (!deps.enabled) return { response: json(404, { error: 'NOT_FOUND' }) };
   const g = await guard(services, request, write ? { csrf: true } : {});
   if (!g.ok) return { response: g.response };
   if (!deps.ports) return { response: json(503, { error: 'KOSIPA_UNAVAILABLE' }) };
   const access = await resolveConsoleAccess({ permissions: deps.permissions, kosipa: deps.ports }, { userId: g.ctx.userId, roleId: g.ctx.roleId, canSwitchBranch: g.ctx.canSwitchBranch });
   if (write && access.kosipaWriteUnavailable) return { response: json(503, { error: 'KOSIPA_UNAVAILABLE' }) };
-  return { actor: { userId: g.ctx.userId, kosipaUserId: access.kosipaUserId, capabilities: access.capabilities, requestId: randomUUID() }, ports: deps.ports };
+  return { actor: { userId: g.ctx.userId, kosipaUserId: access.kosipaUserId, capabilities: access.capabilities, requestId: randomUUID(), canSwitchBranch: g.ctx.canSwitchBranch }, ports: deps.ports };
 }
 
 function failure(services: AuthServices, deps: KosipaCommandDeps, error: unknown): Response {
@@ -202,13 +202,21 @@ export async function handleLoanDecision(services: AuthServices, request: Reques
   } catch (error) { return failure(services, deps, error); }
 }
 
-/** GET /api/kosipa/member-requests?type=loan|deduction&status=&month=  (loan/savings view + member view; private, never cached) */
+/** GET /api/kosipa/member-requests (paged list, or one detail by id/docNo; private, never cached) */
 export async function handleListMemberRequests(services: AuthServices, request: Request, deps: KosipaCommandDeps): Promise<Response> {
   try {
     const a = await actorFor(services, request, deps, false);
     if ('response' in a) return a.response;
-    const url = new URL(request.url);
-    return json(200, await listMemberRequests(a.ports, a.actor, { type: url.searchParams.get('type') ?? undefined, status: url.searchParams.get('status') ?? undefined, month: url.searchParams.get('month') ?? undefined }));
+    const params = new URL(request.url).searchParams;
+    const value = (key: string) => params.get(key) ?? undefined;
+    const type = value('type');
+    const id = value('id');
+    const docNo = value('docNo');
+    if (id !== undefined || docNo !== undefined) return json(200, await readMemberRequest(a.ports, a.actor, type, { id, docNo }));
+    return json(200, await listMemberRequests(a.ports, a.actor, {
+      type, status: value('status'), month: value('month'), applicationType: value('applicationType'), channel: value('channel'),
+      search: value('search'), page: value('page'), pageSize: value('pageSize'),
+    }));
   } catch (error) { return failure(services, deps, error); }
 }
 

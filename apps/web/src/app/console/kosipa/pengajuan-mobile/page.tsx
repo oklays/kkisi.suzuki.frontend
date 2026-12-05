@@ -1,116 +1,175 @@
+import Form from 'next/form';
+import Image from 'next/image';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
+import { Banknote, ChevronLeft, ChevronRight, CircleCheck, CircleX, Clock3, Coins, FileText, Link2, RotateCcw, Search, Send, Smartphone, Store, UserRound } from 'lucide-react';
 import { listMemberRequests, type MemberRequestList } from '@koperasi/application/kosipa/commands/member-request';
-import { ContextNotice, FeedbackState, FinancialTable, KosipaPageHeader, StatusBadge } from '@/components/console/kosipa/KosipaUI';
+import { PageBreadcrumbs } from '@/components/console/PageBreadcrumbs';
+import { FeedbackState, FinancialTable, StatusBadge } from '@/components/console/kosipa/KosipaUI';
 import { KosipaNotice } from '@/components/console/kosipa/KosipaNotice';
 import { FlashNotice } from '@/components/console/kosipa/FlashNotice';
-import { MemberRequestActions } from '@/components/console/kosipa/MemberRequestActions';
-import { rupiah } from '@/components/console/kosipa/deposit-ui';
-import { maskIdentifier } from '@/components/console/kosipa/presentation';
+import { MemberRequestDetailTrigger } from '@/components/console/kosipa/MemberRequestDetailTrigger';
+import { REQUEST_CHANNEL_LABELS, REQUEST_STATUS_LABELS, requestAmount, requestDifference, requestMonth, requestStatus } from '@/components/console/kosipa/member-request-display';
 import { requireConsoleSession } from '@/infrastructure/auth/page-guard';
 import { consoleEnabled } from '@/infrastructure/console/flags';
 import { kosipaCommandServices } from '@/infrastructure/console/services';
+import './member-requests.css';
 
 export const dynamic = 'force-dynamic';
-export const metadata = { title: 'Pengajuan anggota · KOSIPA · KKISI TB2' };
+export const metadata = { title: 'Pengajuan Anggota · KOSIPA · KKISI TB2' };
 
 const PATH = '/console/kosipa/pengajuan-mobile';
-const STATUS_LABEL: Record<string, string> = { OPEN: 'Menunggu', APPROVED: 'Disetujui', REJECTED: 'Ditolak', ALL: 'Semua status' };
-const CHANNEL_LABEL: Record<string, string> = { pwa: 'Aplikasi anggota', smartkkisi: 'S-MART lama', 'public-link': 'Tautan publik' };
 const TYPE_VIEW = { loan: 'kosipa.loan.view', deduction: 'kosipa.savings.view' } as const;
+const TABS = [{ type: 'loan', name: 'Pinjaman', icon: Banknote }, { type: 'deduction', name: 'Simpanan', icon: Coins }] as const;
+const CHANNEL_ICONS = { pwa: Smartphone, smartkkisi: Store, 'public-link': Link2 } as const;
+const STATUS_ICONS = { OPEN: Clock3, APPROVED: CircleCheck, REJECTED: CircleX, POSTING: Send } as const;
+const SUMMARY = [
+  { field: 'total', status: 'ALL', name: 'Total Pengajuan', icon: FileText },
+  { field: 'open', status: 'OPEN', name: 'Menunggu', icon: Send },
+  { field: 'approved', status: 'APPROVED', name: 'Disetujui', icon: CircleCheck },
+  { field: 'rejected', status: 'REJECTED', name: 'Ditolak', icon: CircleX },
+] as const;
 
-/** Member requests (P1): loan applications and deduction changes from the member apps. Loan requests: reject only (conversion stays legacy F47). */
+function pageNumbers(page: number, last: number): (number | '…')[] {
+  if (last <= 6) return Array.from({ length: last }, (_, i) => i + 1);
+  const visible = [1, ...new Set([Math.max(2, page - 1), Math.max(2, Math.min(last - 1, page)), Math.min(last - 1, Math.max(3, page + 1))].filter(i => i < last)), last].sort((a, b) => a - b);
+  return visible.flatMap((num, i) => i > 0 && num > visible[i - 1] + 1 ? ['…', num] : [num]);
+}
+
+const commonColumns = [{ label: 'No. Pengajuan', minWidth: 140 }, { label: 'Tanggal', minWidth: 84 }, { label: 'Anggota', minWidth: 178 }];
+const lastColumns = [{ label: 'Kanal', minWidth: 96 }, { label: 'Status', minWidth: 91 }, { label: 'Aksi', minWidth: 78 }];
+const loanColumns = [...commonColumns, { label: 'Jenis Pinjaman', minWidth: 126 }, { label: 'Nominal', numeric: true }, { label: 'Tenor', numeric: true }, { label: 'Keperluan', minWidth: 108 }, ...lastColumns];
+const savingColumns = [...commonColumns, { label: 'Jenis Simpanan', minWidth: 104 }, { label: 'Potongan Lama', numeric: true }, { label: 'Potongan Diajukan', numeric: true }, { label: 'Selisih', numeric: true }, { label: 'Periode Dimohonkan', minWidth: 120 }, ...lastColumns];
+
 export default async function MemberRequestsPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   if (!consoleEnabled()) notFound();
   const auth = await requireConsoleSession({ next: PATH });
   if (auth.kind !== 'ok') return null;
-  const sp = await searchParams;
-  const one = (v: string | string[] | undefined) => (typeof v === 'string' ? v.slice(0, 12) : undefined);
+  const search = await searchParams;
+  const one = (key: string) => typeof search[key] === 'string' ? search[key] : undefined;
   const can = (t: 'loan' | 'deduction') => auth.capabilities.has(TYPE_VIEW[t]) && auth.capabilities.has('kosipa.member.view');
-  const wanted = one(sp.type) === 'deduction' ? 'deduction' : one(sp.type) === 'loan' ? 'loan' : can('loan') ? 'loan' : 'deduction';
+  const wanted = one('type') === 'deduction' ? 'deduction' : one('type') === 'loan' ? 'loan' : can('loan') ? 'loan' : 'deduction';
   if (!can(wanted)) return <KosipaNotice state={auth.kosipa === 'linked' || auth.kosipa === 'role' ? 'no-capability' : auth.kosipa} />;
   const services = kosipaCommandServices();
   if (!services) return <KosipaNotice state="unavailable" />;
   let data: MemberRequestList;
-  try { data = await listMemberRequests(services, { capabilities: auth.capabilities, kosipaUserId: auth.kosipaUserId, userId: auth.ctx.userId }, { type: wanted, status: one(sp.status), month: one(sp.month) }); }
-  catch { return <KosipaNotice state="unavailable" />; }
+  try {
+    data = await listMemberRequests(services, { capabilities: auth.capabilities, kosipaUserId: auth.kosipaUserId, userId: auth.ctx.userId, canSwitchBranch: auth.ctx.canSwitchBranch }, {
+      type: wanted, status: one('status') ?? 'ALL', month: one('month'), applicationType: one('applicationType'), channel: one('channel'), page: one('page'), pageSize: one('pageSize'), search: one('search'),
+    });
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'FORBIDDEN') return <KosipaNotice state="no-capability" />;
+    return <div className="console-page"><PageBreadcrumbs /><FeedbackState kind="error" title="Pengajuan belum dapat dimuat"><Link href={PATH}>Coba lagi</Link></FeedbackState></div>;
+  }
   const csrfToken = auth.services.keys.csrfToken(auth.ctx.sidHash);
-  const { filter } = data;
-  const tab = (t: 'loan' | 'deduction') => `${PATH}?type=${t}&status=${filter.status}&month=${filter.month}`;
-  const loan = filter.type === 'loan';
+  const { filter, pagination, summary, options } = data;
+  const isLoan = filter.type === 'loan';
+  const heading = isLoan ? 'Pengajuan Pinjaman' : 'Pengajuan Simpanan';
+  const params = {
+    type: filter.type, status: filter.status, month: filter.month, applicationType: filter.applicationType ?? '', channel: filter.channel ?? '', search: filter.search ?? '',
+    page: String(pagination.page), pageSize: String(pagination.pageSize),
+  };
+  const href = (overrides: Partial<typeof params> = {}) => PATH + '?' + new URLSearchParams(Object.entries({ ...params, ...overrides }).filter(([, v]) => v));
+  const number = new Intl.NumberFormat('id-ID');
+  const start = pagination.total ? (pagination.page - 1) * pagination.pageSize + 1 : 0;
+  const end = start ? start + data.rows.length - 1 : 0;
 
   return (
-    <div className="console-page">
-      <KosipaPageHeader editable title={<> Pengajuan anggota </>}>
-        <p>Pengajuan pinjaman dan perubahan potongan simpanan yang dikirim anggota dari aplikasi. Data dibaca langsung dari tabel pengajuan KOSIPA.</p>
-      </KosipaPageHeader>
+    <div className="console-page requests-page">
+      <PageBreadcrumbs />
+      <header className="requests-hero">
+        <div className="requests-hero-copy">
+          <span className="requests-hero-icon"><FileText aria-hidden="true" size={28} /></span>
+          <div>
+            <h1 tabIndex={-1}>Pengajuan Anggota</h1>
+            <p>Pengajuan pinjaman dan perubahan potongan simpanan yang dikirim anggota dari aplikasi.</p>
+            <p>Data dibaca langsung dari tabel pengajuan KOSIPA.</p>
+          </div>
+        </div>
+        <div className="requests-hero-art" aria-hidden="true"><Image alt="" src="/illustrations/member-requests.webp" width={224} height={149} /></div>
+        <nav className="requests-tabs" aria-label="Jenis pengajuan">
+          {TABS.filter(tab => can(tab.type)).map(({ type, name, icon: Icon }) => <Link key={type} prefetch={false} aria-current={type === filter.type ? 'page' : undefined} href={PATH + '?' + new URLSearchParams({ type, month: filter.month, status: 'ALL' })}><Icon size={19} aria-hidden="true" />{name}</Link>)}
+        </nav>
+      </header>
 
-      <nav className="kloan-segments" aria-label="Jenis pengajuan">
-        <span className="kloan-segments-label">Jenis</span>
-        <ul>
-          {can('loan') && <li><Link prefetch={false} href={tab('loan')} aria-current={loan ? 'page' : undefined}>Pinjaman</Link></li>}
-          {can('deduction') && <li><Link prefetch={false} href={tab('deduction')} aria-current={!loan ? 'page' : undefined}>Potongan simpanan</Link></li>}
-        </ul>
-      </nav>
+      <section className="requests-summary" aria-label="Ringkasan pengajuan">
+        {SUMMARY.map(({ field, status, name, icon: Icon }) => (
+          <Link key={field} className="requests-metric" data-tone={field} aria-current={filter.status === status ? 'true' : undefined} prefetch={false} href={href({ status, page: '1' })}>
+            <span className="requests-metric-icon"><Icon size={22} aria-hidden="true" /></span>
+            <span><span className="requests-metric-label">{name}</span><strong>{number.format(summary[field])}</strong> <small>pengajuan</small></span>
+          </Link>
+        ))}
+      </section>
 
-      {loan && <ContextNotice title="Konversi menjadi pinjaman tetap di KOSIPA lama">Pengajuan pinjaman diproses menjadi dokumen pinjaman dan jadwal angsuran di menu Pinjaman Mobile KOSIPA lama. Di sini pengajuan yang belum diproses dapat ditinjau dan ditolak dengan alasan.</ContextNotice>}
-      {!loan && data.legacy === 'legacy-active' && !data.shared && <ContextNotice title="Layar Pengajuan Mobile lama masih aktif" tone="warning">Selama menu Pengajuan Mobile di KOSIPA lama aktif, halaman ini hanya menampilkan data. Persetujuan dilakukan di KOSIPA sampai menu lama dinonaktifkan oleh operator.</ContextNotice>}
-      {!loan && data.shared && data.writable && <ContextNotice title="Masa transisi" tone="warning">Menu Pengajuan Mobile di KOSIPA lama tetap aktif. Bila pengajuan yang sama diproses di sana lebih dulu, tindakan di sini ditolak karena datanya sudah berubah.</ContextNotice>}
-      {!data.owned && <ContextNotice title="Perubahan belum aktif">Pemrosesan pengajuan native belum diaktifkan di lingkungan ini. Halaman ini hanya menampilkan data.</ContextNotice>}
-      {data.writable && !data.canDecide && <ContextNotice title="Hanya lihat">Menyetujui atau menolak pengajuan memerlukan hak <strong>Putuskan pengajuan anggota</strong>, diberikan oleh dua administrator.</ContextNotice>}
-
-      <section className="console-section member-requests" aria-labelledby="req-list">
-        <h2 id="req-list">{loan ? 'Pengajuan pinjaman' : 'Perubahan potongan simpanan'} <span className="kosipa-result-count">{data.rows.length} pengajuan</span></h2>
-        <form className="deposit-filter" method="get" action={PATH}>
+      <section className="requests-list" aria-labelledby="req-list">
+        <div className="requests-list-head">
+          <h2 id="req-list">{heading}</h2>
+          <span className="requests-count">{number.format(pagination.total)} pengajuan</span>
+        </div>
+        <Form className="requests-filters" action={PATH} aria-label="Filter pengajuan" key={JSON.stringify(params)}>
           <input type="hidden" name="type" value={filter.type} />
-          <label htmlFor="req-f-status"><span>Status</span>
-            <select id="req-f-status" name="status" defaultValue={filter.status}>{Object.entries(STATUS_LABEL).map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
-          </label>
-          <label htmlFor="req-f-month"><span>Bulan pengajuan</span><input id="req-f-month" name="month" type="month" defaultValue={filter.month} /></label>
-          <button type="submit" className="mform-link">Terapkan</button>
-        </form>
-        <FlashNotice key={data.rows.map((r) => `${r.docNo}:${r.status}`).join(',')} />
-        {data.rows.length === 0
-          ? <FeedbackState kind="empty" title={<> Belum ada pengajuan </>}>
-              <p>Tidak ada pengajuan {STATUS_LABEL[filter.status].toLowerCase()} pada bulan {filter.month}.</p>
-              <p>Pilih bulan lain bila pengajuan dikirim pada bulan berbeda.</p>
-            </FeedbackState>
-          : loan
-            ? (
-              <FinancialTable label="Daftar pengajuan pinjaman" columns={[{ label: 'No. pengajuan' }, { label: 'Tanggal' }, { label: 'Anggota' }, { label: 'Jenis pinjaman' }, { label: 'Nominal', numeric: true }, { label: 'Tenor', numeric: true }, { label: 'Keperluan' }, { label: 'Kanal' }, { label: 'Status' }, { label: 'Aksi' }]}>
-                <tbody>{data.rows.map((r) => (
-                  <tr key={`${r.id}`} data-request={r.docNo}>
-                    <td>{r.docNo || '—'}</td><td>{r.docDate ?? '—'}</td>
-                    <td><strong>{r.member.name || '—'}</strong><br /><small>{maskIdentifier(r.member.nik)}{r.member.section ? ` · ${r.member.section}` : ''}</small></td>
-                    <td>{r.detail.product || '—'}</td>
-                    <td className="num">{r.detail.amount ? rupiah(r.detail.amount) : '—'}</td>
-                    <td className="num">{r.detail.months ? `${r.detail.months} bln` : '—'}</td>
-                    <td>{r.detail.purpose || '—'}{r.detail.rejection && <><br /><small>Alasan tolak: {r.detail.rejection}</small></>}</td>
-                    <td>{CHANNEL_LABEL[r.channel]}</td>
-                    <td><StatusBadge value={r.status} label={STATUS_LABEL[r.status ?? ''] ?? r.status ?? undefined} /></td>
-                    <td><MemberRequestActions type="loan" docNo={r.docNo} version={r.version} summary="" canApprove={false} canReject={r.canReject} csrfToken={csrfToken} writable={data.writable} /></td>
-                  </tr>
-                ))}</tbody>
-              </FinancialTable>
-            )
-            : (
-              <FinancialTable label="Daftar perubahan potongan simpanan" columns={[{ label: 'No. pengajuan' }, { label: 'Tanggal' }, { label: 'Anggota' }, { label: 'Jenis simpanan' }, { label: 'Potongan lama', numeric: true }, { label: 'Potongan baru', numeric: true }, { label: 'Mulai' }, { label: 'Kanal' }, { label: 'Status' }, { label: 'Aksi' }]}>
-                <tbody>{data.rows.map((r) => (
-                  <tr key={`${r.id}`} data-request={r.docNo}>
-                    <td>{r.docNo || '—'}</td><td>{r.docDate ?? '—'}</td>
-                    <td><strong>{r.member.name || '—'}</strong><br /><small>{maskIdentifier(r.member.nik)}{r.member.section ? ` · ${r.member.section}` : ''}</small></td>
-                    <td>{r.detail.savingsType || '—'}</td>
-                    <td className="num">{r.detail.previous ? rupiah(r.detail.previous) : '—'}</td>
-                    <td className="num">{r.detail.requested ? rupiah(r.detail.requested) : '—'}</td>
-                    <td>{r.detail.effective ?? '—'}</td>
-                    <td>{CHANNEL_LABEL[r.channel]}{r.channel === 'public-link' && <><br /><small><Link prefetch={false} href="/console/kosipa/simpanan-sukarela">Lihat di Pengajuan sukarela</Link></small></>}</td>
-                    <td><StatusBadge value={r.status} label={STATUS_LABEL[r.status ?? ''] ?? r.status ?? undefined} /></td>
-                    <td><MemberRequestActions type="deduction" docNo={r.docNo} version={r.version} canApprove={r.canApprove} canReject={r.canReject} csrfToken={csrfToken} writable={data.writable}
-                      summary={`perubahan ${r.detail.savingsType ?? 'potongan'} ${r.member.name || ''} menjadi ${r.detail.requested ? rupiah(r.detail.requested) : '—'} per bulan`} /></td>
-                  </tr>
-                ))}</tbody>
-              </FinancialTable>
-            )}
+          <input type="hidden" name="pageSize" value={pagination.pageSize} />
+          <div className="requests-field"><label htmlFor="req-status">Status</label><select id="req-status" name="status" defaultValue={filter.status}>{Object.entries(REQUEST_STATUS_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></div>
+          <div className="requests-field"><label htmlFor="req-month">Bulan Pengajuan</label><input id="req-month" type="month" name="month" defaultValue={filter.month} required /></div>
+          <div className="requests-field"><label htmlFor="req-type">{isLoan ? 'Jenis Pinjaman' : 'Jenis Simpanan'}</label><select id="req-type" name="applicationType" defaultValue={params.applicationType}>
+            <option value="">Semua jenis</option>{options.applicationTypes.map(value => <option key={value} value={value}>{value}</option>)}
+          </select></div>
+          <div className="requests-field"><label htmlFor="req-channel">Kanal</label><select id="req-channel" name="channel" defaultValue={params.channel}>
+            <option value="">Semua kanal</option>{options.channels.map(value => <option key={value} value={value}>{REQUEST_CHANNEL_LABELS[value]}</option>)}
+          </select></div>
+          <div className="requests-field requests-search"><label htmlFor="req-search">No. Pengajuan</label><input id="req-search" name="search" type="search" autoComplete="off" maxLength={50} defaultValue={params.search} placeholder="Cari nomor" /></div>
+          <div className="requests-filter-buttons">
+            <button type="submit" className="requests-button requests-primary"><Search size={16} aria-hidden="true" />Terapkan</button>
+            <Link prefetch={false} className="requests-button" href={PATH + '?' + new URLSearchParams({ type: filter.type, status: 'ALL' })}><RotateCcw size={16} aria-hidden="true" />Reset</Link>
+          </div>
+        </Form>
+        <FlashNotice key={data.rows.map(row => row.id + ':' + row.status).join(',')} />
+        {data.rows.length === 0 ? <FeedbackState kind="empty" title="Tidak ada pengajuan"><p>Ubah filter untuk melihat pengajuan lain.</p></FeedbackState> : (
+          <div className="requests-table">
+            <FinancialTable label={isLoan ? 'Daftar pengajuan pinjaman' : 'Daftar perubahan potongan simpanan'} columns={isLoan ? loanColumns : savingColumns}>
+              <tbody>{data.rows.map(row => {
+                const delta = isLoan ? null : requestDifference(row.detail.previous, row.detail.requested);
+                const ChannelIcon = CHANNEL_ICONS[row.channel];
+                const StatusIcon = row.status && Object.hasOwn(STATUS_ICONS, row.status) ? STATUS_ICONS[row.status as keyof typeof STATUS_ICONS] : null;
+                return <tr key={row.id} data-request={row.docNo}>
+                  <td className="requests-ref">{row.docNo || '—'}</td>
+                  <td className="requests-date">{row.docDate?.slice(0, 10) || '—'}</td>
+                  <td><div className="requests-member"><span className="requests-avatar"><UserRound size={16} aria-hidden="true" /></span><span><strong>{row.member.name || '—'}</strong><small>{[row.member.nik, row.member.section].filter(Boolean).join(' · ')}</small></span></div></td>
+                  {/* Arrays, not fragments: FinancialTable maps numeric columns by cell index and Children.map does not flatten fragments. */}
+                  {isLoan ? [
+                    <td key="product">{row.detail.product ?? '—'}</td>,
+                    <td key="amount" className="requests-money">{requestAmount(row.detail.amount)}</td>,
+                    <td key="months">{row.detail.months ? <span className="requests-date">{row.detail.months} bln</span> : '—'}</td>,
+                    <td key="purpose"><span className="requests-purpose" title={row.detail.purpose ?? undefined}>{row.detail.purpose || '—'}</span></td>,
+                  ] : [
+                    <td key="type">{row.detail.savingsType ?? '—'}</td>,
+                    <td key="previous">{requestAmount(row.detail.previous)}</td>,
+                    <td key="requested" className="requests-money">{requestAmount(row.detail.requested)}</td>,
+                    <td key="delta" data-change={delta?.tone}>{delta?.label}</td>,
+                    <td key="effective">{requestMonth(row.detail.effective)}</td>,
+                  ]}
+                  <td><span className="requests-channel" data-channel={row.channel}><ChannelIcon size={12} aria-hidden="true" />{REQUEST_CHANNEL_LABELS[row.channel]}</span></td>
+                  <td>{StatusIcon ? <span className="requests-status" data-status={row.status}><StatusIcon size={13} aria-hidden="true" />{requestStatus(row.status)}</span> : <StatusBadge value={row.status} label={requestStatus(row.status)} />}</td>
+                  <td className="requests-row-actions"><MemberRequestDetailTrigger id={row.id} type={filter.type} reference={row.docNo} csrfToken={csrfToken} canApprove={row.canApprove} canReject={row.canReject} /></td>
+                </tr>;
+              })}</tbody>
+            </FinancialTable>
+          </div>
+        )}
+        <footer className="requests-list-footer">
+          <p>Menampilkan {number.format(start)}–{number.format(end)} dari {number.format(pagination.total)} pengajuan</p>
+          {pagination.pageCount > 1 && <nav aria-label="Halaman pengajuan" className="requests-pagination">
+            {pagination.page > 1 && <Link prefetch={false} aria-label="Halaman sebelumnya" href={href({ page: String(pagination.page - 1) })}><ChevronLeft size={17} /></Link>}
+            {pageNumbers(pagination.page, pagination.pageCount).map((index, i) => index === '…' ? <span key={'rest-' + i}>…</span> :
+              <Link key={index} prefetch={false} aria-current={index === pagination.page ? 'page' : undefined} aria-label={`Halaman ${index}`} href={href({ page: String(index) })}>{index}</Link>)}
+            {pagination.page < pagination.pageCount && <Link prefetch={false} aria-label="Halaman berikutnya" href={href({ page: String(pagination.page + 1) })}><ChevronRight size={17} /></Link>}
+          </nav>}
+          <Form action={PATH} className="requests-page-size" aria-label="Jumlah per halaman" key={pagination.pageSize}>
+            {Object.entries(params).filter(([key, value]) => key !== 'pageSize' && key !== 'page' && value).map(([key, value]) => <input key={key} type="hidden" name={key} value={value} />)}
+            <label htmlFor="req-page-size">Pengajuan per halaman</label><select id="req-page-size" name="pageSize" defaultValue={pagination.pageSize}>{[10, 20, 50, 100].map(size => <option key={size}>{size}</option>)}</select>
+            <button className="requests-button" type="submit">Tampilkan</button>
+          </Form>
+        </footer>
       </section>
     </div>
   );

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { randomUUID } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
-import { decideMemberRequest, listMemberRequests, submitMemberIntake } from '@koperasi/application/kosipa/commands/member-request';
+import { decideMemberRequest, listMemberRequests, readMemberRequest, submitMemberIntake } from '@koperasi/application/kosipa/commands/member-request';
 import { PrismaKosipaMemberRequestRepository } from '../src/infrastructure/repositories/kosipa-member-request.repository.ts';
 import { PrismaAuditLog } from '../src/infrastructure/console/console-store.ts';
 
@@ -60,16 +60,61 @@ test.after(async () => {
 const repo = (extra = {}) => new PrismaKosipaMemberRequestRepository(read, write, { ledgerDatabase: stack.LEDGER_DB, ...extra });
 const channel = (extra) => ({ ownership: { owns: () => true }, now: () => new Date(), requests: repo(extra) });
 const consolePorts = (extra) => ({ ownership: { owns: () => true }, audit: new PrismaAuditLog(consoleDb), now: () => new Date(), requests: repo(extra) });
-const decider = () => ({ userId: stack.USERS.admin, kosipaUserId: 9101, capabilities: new Set(['kosipa.loan.view', 'kosipa.savings.view', 'kosipa.member.view', 'kosipa.request.decide']), requestId: randomUUID() });
+const decider = () => ({ userId: stack.USERS.admin, kosipaUserId: 9101, canSwitchBranch: true, capabilities: new Set(['kosipa.loan.view', 'kosipa.savings.view', 'kosipa.member.view', 'kosipa.request.decide']), requestId: randomUUID() });
 const M1 = { memberId: 9165, userId: 501, nik: 'SREQ0001' };
 const loanBody = (key, extra = {}) => ({ kind: 'loan', clientKey: key, member: M1, productId: 9160, amountRp: 5_000_000, months: 12, purpose: 'Biaya sekolah', ...extra });
 const ledger = async (command, ref) => (await q(`SELECT * FROM \`${stack.LEDGER_DB}\`.kosipa_command_ledger WHERE command = ? AND subject_ref = ? AND id > ? ORDER BY id DESC LIMIT 1`, [command, ref, ledgerFloor]))[0];
 const jsonOf = (v) => (typeof v === 'string' ? JSON.parse(v) : v);
 const month = () => new Date(Date.now() + 7 * 3_600_000).toISOString().slice(0, 7);
 async function versionOf(type, docNo) {
-  const list = await listMemberRequests(consolePorts(), decider(), { type, status: 'ALL', month: month() });
-  return list.rows.find((r) => r.docNo === docNo)?.version;
+  return (await readMemberRequest(consolePorts(), decider(), type, { docNo })).row.version;
 }
+
+test('paged savings request read uses exact independent status cards, records channels, and fetches only the requested detail', options, async () => {
+  const raw = { type: 'deduction', month: '2035-08', status: 'ALL', pageSize: '10' };
+  for (let i = 1; i <= 26; i++) {
+    const marker = i === 26 ? 'SECURE_LINK' : i === 25 ? 'PWA_ANGGOTA' : null;
+    await q(`INSERT INTO trans_simpanan_pengajuan (doc_no, doc_date, doc_status, jenis_simpanan, nik_kar, nama, remarks, potongan_old, potongan, status_notif)
+      VALUES (?, '2035-08-17', ?, ?, 'SREQ0001', 'SYNTH REQ SATU', ?, NULL, 25000, 0)`,
+    [`PPS-MBL-TEST-${String(i).padStart(2, '0')}`, i <= 20 ? 'OPEN' : i <= 23 ? 'APPROVED' : i === 24 ? 'REJECTED' : i === 25 ? 'POSTING' : null, i === 24 ? 'SIMPANAN SUKARELA' : 'SIMPANAN WAJIB', marker]);
+  }
+  await q(`INSERT INTO trans_simpanan_pengajuan (doc_no, doc_date, doc_status, jenis_simpanan, nik_kar, nama, status_notif) VALUES
+    ('SREQ-AT-START','2035-08-01','OPEN','SIMPANAN WAJIB','SREQ0001','SYNTH REQ SATU',0),('SREQ-NEXT-MONTH','2035-09-01','OPEN','SIMPANAN WAJIB','SREQ0001','SYNTH REQ SATU',0)`);
+  const first = await listMemberRequests(consolePorts(), decider(), raw);
+  const second = await listMemberRequests(consolePorts(), decider(), { ...raw, page: '2' });
+  const third = await listMemberRequests(consolePorts(), decider(), { ...raw, page: '999' });
+  assert.deepEqual([first.rows.length, second.rows.length, third.rows.length], [10, 10, 7]);
+  assert.deepEqual(first.summary, { total: 27, open: 21, approved: 3, rejected: 1 });
+  assert.equal(first.rows[0].channel, 'public-link');
+  assert.equal(first.rows[0].detail.previous, null);
+  assert.equal(first.rows[0].status, null);
+  assert.equal('version' in first.rows[0], false);
+  assert.equal(first.rows[0].member.nik, '••••01');
+  assert.equal(new Set([...first.rows, ...second.rows, ...third.rows].map((r) => r.id)).size, 27);
+  assert.deepEqual([third.pagination.page, third.pagination.total, third.pagination.pageCount, third.rows.at(-1).docNo], [3, 27, 3, 'SREQ-AT-START']);
+  assert.deepEqual(first.options.applicationTypes, ['SIMPANAN SUKARELA', 'SIMPANAN WAJIB']);
+  const secure = await listMemberRequests(consolePorts(), decider(), { ...raw, status: 'OPEN', applicationType: 'SIMPANAN WAJIB', channel: 'public-link' });
+  assert.deepEqual([secure.pagination.total, secure.summary.total, secure.rows.length, secure.pagination.pageCount], [0, 1, 0, 0]);
+  const posting = await listMemberRequests(consolePorts(), decider(), { ...raw, status: 'POSTING', search: 'PPS-MBL-TEST-' });
+  assert.deepEqual([posting.pagination.total, posting.summary.total, posting.rows[0].docNo], [1, 26, 'PPS-MBL-TEST-25']);
+  const detail = await readMemberRequest(consolePorts(), decider(), 'deduction', { id: String(first.rows[0].id) });
+  assert.deepEqual([detail.row.docNo, detail.row.channel, detail.row.member.nik], [first.rows[0].docNo, 'public-link', '••••01']);
+  assert.match(detail.row.version, /^[0-9a-f]{64}$/);
+});
+
+test('detail disables decisions for a reference duplicated outside the current month and preserves a masked historical preview', options, async () => {
+  const insert = `INSERT INTO trans_pinjaman_pengajuan (doc_no, doc_date, doc_status, nik_kar, nama, doc_remarks, total_pinjaman, is_payroll) VALUES ('SREQ-DUP-READ',?,'OPEN','SREQ0001','SYNTH REQ SATU',?,NULL,1)`;
+  try {
+    await q(insert, ['2035-08-02', 'Tujuan lama']);
+    const data = await q(insert, ['2035-09-02', 'Tujuan baru']);
+    const result = await readMemberRequest(consolePorts(), decider(), 'loan', { id: String(data.insertId) });
+    assert.deepEqual([result.row.canReject, result.row.detail.purpose, result.row.detail.amount, result.row.member.nik], [false, 'Tujuan baru', null, '••••01']);
+    await assert.rejects(readMemberRequest(consolePorts(), decider(), 'loan', { docNo: 'SREQ-DUP-READ' }), { code: 'REQUEST_STATE_INCONSISTENT' });
+  } finally {
+    // These two OPEN rows belong to SREQ0001 and would count toward the three-OPEN intake limit of the tests that follow.
+    await q("DELETE FROM trans_pinjaman_pengajuan WHERE doc_no = 'SREQ-DUP-READ'");
+  }
+});
 
 test('loan intake: one OPEN row with the legacy columns; replay returns it; another payload under the same key conflicts', options, async () => {
   const first = await submitMemberIntake(channel(), 'req-a', loanBody(k('loan1')));
@@ -135,50 +180,99 @@ test('reject loan request: OPEN -> REJECTED with reason and stamp; never once le
   await assert.rejects(decideMemberRequest(consolePorts(), decider(), 'loan', conv.result.docNo, 'reject', { expectedVersion: await versionOf('loan', conv.result.docNo), idempotencyKey: randomUUID(), reason: 'Data tidak lengkap' }), { code: 'REQUEST_ALREADY_CONVERTED' });
 });
 
-test('approve deduction (F45): every NIK+jenis row updated, member amount set, header APPROVED, all in one transaction', options, async () => {
+test('loan request reject is fenced by product status writers as well as the mobile converter', options, async () => {
+  const { result } = await submitMemberIntake(channel(), 'r', loanBody(k('loan-product-fence'), { member: { memberId: 9166, userId: 2, nik: 'SREQ0002' } }));
+  const body = { expectedVersion: await versionOf('loan', result.docNo), idempotencyKey: randomUUID(), reason: 'Data tidak lengkap' };
+  const url = 'pinjaman/pinjaman_reguler_c';
+  const [before] = await q('SELECT status FROM ref_menu WHERE url = ?', [url]);
+  assert.ok(before, 'synthetic product writer fence row exists');
+  await q('UPDATE ref_menu SET status = 1 WHERE url = ?', [url]);
+  try {
+    await assert.rejects(decideMemberRequest(consolePorts(), decider(), 'loan', result.docNo, 'reject', body), { code: 'LEGACY_ACTIVE' });
+    assert.equal((await readMemberRequest(consolePorts(), decider(), 'loan', { docNo: result.docNo })).row.canReject, false);
+    const [header] = await q('SELECT doc_status FROM trans_pinjaman_pengajuan WHERE doc_no = ?', [result.docNo]);
+    assert.equal(header.doc_status, 'OPEN');
+  } finally { await q('UPDATE ref_menu SET status = ? WHERE url = ?', [before.status, url]); }
+  assert.equal((await decideMemberRequest(consolePorts(), decider(), 'loan', result.docNo, 'reject', body)).result.status, 'REJECTED');
+});
+
+test('approve deduction updates only the active row, member amount and header in one transaction', options, async () => {
   const { result } = await submitMemberIntake(channel(), 'r', { kind: 'deduction', clientKey: k('app1'), member: M1, savingsType: 'SIMPANAN WAJIB', requestedRp: 175_000 });
   const out = await decideMemberRequest(consolePorts(), decider(), 'deduction', result.docNo, 'approve', { expectedVersion: await versionOf('deduction', result.docNo), idempotencyKey: randomUUID() });
   assert.equal(out.result.status, 'APPROVED');
   const active = await q("SELECT doc_no, potongan_payroll, status FROM m_simpanan_aktif WHERE nik_kar = 'SREQ0001' AND jenis_simpanan = 'SIMPANAN WAJIB' ORDER BY id");
-  assert.deepEqual(active.map((a) => [a.doc_no, Number(a.potongan_payroll), a.status]), [[result.docNo, 175_000, 1], [result.docNo, 175_000, 1]], 'legacy updates every matching row');
+  assert.deepEqual(active.map((a) => [a.doc_no, Number(a.potongan_payroll), a.status]), [[result.docNo, 175_000, 1], ['OLD-2', 80_000, 0]]);
   const [m] = await q('SELECT sim_wajib, sim_sukarela FROM m_anggota WHERE id = 9165');
   assert.deepEqual([Number(m.sim_wajib), Number(m.sim_sukarela)], [175_000, 0]);
   const [h] = await q('SELECT doc_status, posting_date, ud_usr FROM trans_simpanan_pengajuan WHERE doc_no = ?', [result.docNo]);
   assert.equal(h.doc_status, 'APPROVED');
   assert.ok(h.posting_date && h.ud_usr);
   const led = await ledger('request.deduction.approve', result.docNo);
-  assert.deepEqual([led.to_state, Number(led.checker_console_user_id), jsonOf(led.after_json).activeRows], ['APPROVED', stack.USERS.admin, 2]);
+  assert.deepEqual([led.to_state, Number(led.checker_console_user_id), jsonOf(led.after_json).activeRows], ['APPROVED', stack.USERS.admin, 1]);
   await assert.rejects(decideMemberRequest(consolePorts(), decider(), 'deduction', result.docNo, 'approve', { expectedVersion: await versionOf('deduction', result.docNo), idempotencyKey: randomUUID() }), { code: 'REQUEST_STATUS_INVALID' });
 });
 
 test('approve deduction without an active row inserts one with explicit potongan_old and is_mobile; reject changes only the header', options, async () => {
-  await q("DELETE FROM m_simpanan_aktif WHERE nik_kar = 'SREQ0002'");
-  await q("INSERT INTO trans_simpanan_pengajuan (doc_no, doc_date, doc_status, jenis_simpanan, nik_kar, nama, potongan_old, potongan, status_notif) VALUES ('SREQ-LEG-1', ?, 'OPEN', 'SIMPANAN SUKARELA', 'SREQ0002', 'SYNTH REQ DUA', 0, 25000, 0)", [`${month()}-05`]);
+  await q("UPDATE m_simpanan_aktif SET status = 0 WHERE nik_kar = 'SREQ0002'");
+  await q("INSERT INTO trans_simpanan_pengajuan (doc_no, doc_date, doc_status, jenis_simpanan, nik_kar, nama, potongan_old, potongan, awal_potong_bulan, awal_potong_tahun, status_notif) VALUES ('SREQ-LEG-1', ?, 'OPEN', 'SIMPANAN SUKARELA', 'SREQ0002', 'SYNTH REQ DUA', 0, 25000, '2', '2034', 0)", [`${month()}-05`]);
   await decideMemberRequest(consolePorts(), decider(), 'deduction', 'SREQ-LEG-1', 'approve', { expectedVersion: await versionOf('deduction', 'SREQ-LEG-1'), idempotencyKey: randomUUID() });
-  const [a] = await q("SELECT doc_no, potongan_old, potongan_payroll, status, is_mobile, periode_start, periode_end FROM m_simpanan_aktif WHERE nik_kar = 'SREQ0002'");
-  assert.deepEqual([a.doc_no, Number(a.potongan_old), Number(a.potongan_payroll), a.status, a.is_mobile], ['SREQ-LEG-1', 0, 25_000, 1, 1]);
-  assert.equal(new Date(a.periode_start).getDate(), 1);
+  const [history, a] = await q("SELECT doc_no, potongan_old, potongan_payroll, status, is_mobile, CAST(periode_start AS CHAR) AS periode_start, CAST(periode_end AS CHAR) AS periode_end FROM m_simpanan_aktif WHERE nik_kar = 'SREQ0002' ORDER BY id");
+  assert.deepEqual([a.doc_no, Number(a.potongan_old), Number(a.potongan_payroll), a.status, a.is_mobile, a.periode_start, a.periode_end], ['SREQ-LEG-1', 0, 25_000, 1, 1, '2034-02-01', '2034-12-31']);
+  assert.deepEqual([history.doc_no, Number(history.potongan_payroll), history.status], ['OLD-3', 0, 0]);
   const [m] = await q('SELECT sim_sukarela FROM m_anggota WHERE id = 9166');
   assert.equal(Number(m.sim_sukarela), 25_000);
 
   await q("INSERT INTO trans_simpanan_pengajuan (doc_no, doc_date, doc_status, jenis_simpanan, nik_kar, nama, potongan_old, potongan, status_notif) VALUES ('SREQ-LEG-2', ?, 'OPEN', 'SIMPANAN SUKARELA', 'SREQ0002', 'SYNTH REQ DUA', 25000, 30000, 0)", [`${month()}-06`]);
   await decideMemberRequest(consolePorts(), decider(), 'deduction', 'SREQ-LEG-2', 'reject', { expectedVersion: await versionOf('deduction', 'SREQ-LEG-2'), idempotencyKey: randomUUID(), reason: 'Nominal tidak wajar' });
-  const [after] = await q("SELECT potongan_payroll FROM m_simpanan_aktif WHERE nik_kar = 'SREQ0002'");
+  const [after] = await q("SELECT potongan_payroll FROM m_simpanan_aktif WHERE nik_kar = 'SREQ0002' AND status = 1");
   assert.equal(Number(after.potongan_payroll), 25_000, 'a rejection never touches the active deduction');
   assert.equal((await ledger('request.deduction.reject', 'SREQ-LEG-2')).reason, 'Nominal tidak wajar');
 });
 
-test('legacy fence: deduction decisions fail closed while a legacy request screen is open, unless coexistence is configured', options, async () => {
+test('secure-link savings requests are shown as public link and cannot be approved through the native writer', options, async () => {
+  const { result } = await submitMemberIntake(channel({ intakeRemarks: 'SECURE_LINK' }), 'r', { kind: 'deduction', clientKey: k('secure-link-approval'), member: M1, savingsType: 'SIMPANAN WAJIB', requestedRp: 195_000 });
+  const detail = await readMemberRequest(consolePorts(), decider(), 'deduction', { docNo: result.docNo });
+  assert.deepEqual([detail.row.channel, detail.row.canApprove, detail.row.canReject], ['public-link', false, true]);
+  await assert.rejects(decideMemberRequest(consolePorts(), decider(), 'deduction', result.docNo, 'approve', { expectedVersion: detail.row.version, idempotencyKey: randomUUID() }), { code: 'REQUEST_TYPE_UNSUPPORTED' });
+  const [header] = await q('SELECT doc_status FROM trans_simpanan_pengajuan WHERE doc_no = ?', [result.docNo]);
+  const [active] = await q("SELECT potongan_payroll FROM m_simpanan_aktif WHERE nik_kar = 'SREQ0001' AND status = 1");
+  assert.equal(header.doc_status, 'OPEN');
+  assert.equal(Number(active.potongan_payroll), 175_000);
+});
+
+test('concurrent savings approvals with the same recorded deduction commit once, and a repeat replays its ledger', options, async () => {
+  const docs = ['SREQ-RACE-A', 'SREQ-RACE-B'];
+  for (const [i, doc] of docs.entries()) {
+    await q(`INSERT INTO trans_simpanan_pengajuan
+      (doc_no,doc_date,doc_status,jenis_simpanan,nik_kar,nama,potongan_old,potongan,awal_potong_bulan,awal_potong_tahun,status_notif)
+      VALUES (?,?,'OPEN','SIMPANAN SUKARELA','SREQ0002','SYNTH REQ DUA',25000,?,'3','2034',0)`, [doc, `${month()}-06`, 30_000 + i * 5_000]);
+  }
+  const bodies = await Promise.all(docs.map(async (docNo) => ({ expectedVersion: await versionOf('deduction', docNo), idempotencyKey: randomUUID() })));
+  const approve = (i) => decideMemberRequest(consolePorts(), decider(), 'deduction', docs[i], 'approve', bodies[i]);
+  const outcomes = await Promise.allSettled(docs.map((_, i) => approve(i)));
+  const confirmed = outcomes.findIndex((outcome) => outcome.status === 'fulfilled');
+  assert.notEqual(confirmed, -1);
+  assert.equal(outcomes[1 - confirmed].status, 'rejected');
+  assert.equal(outcomes[1 - confirmed].reason.code, 'STALE');
+  const replay = await approve(confirmed);
+  assert.equal(replay.replayed, true);
+  assert.equal(replay.ledgerId, outcomes[confirmed].value.ledgerId);
+  const [configured] = await q("SELECT sim_sukarela FROM m_anggota WHERE nik_kar = 'SREQ0002'");
+  assert.equal(Number(configured.sim_sukarela), 30_000 + confirmed * 5_000);
+});
+
+test('legacy fence: either legacy deduction request screen blocks decisions until fenced', options, async () => {
   await q("INSERT INTO trans_simpanan_pengajuan (doc_no, doc_date, doc_status, jenis_simpanan, nik_kar, nama, potongan_old, potongan, status_notif) VALUES ('SREQ-LEG-3', ?, 'OPEN', 'SIMPANAN SUKARELA', 'SREQ0002', 'SYNTH REQ DUA', 25000, 40000, 0)", [`${month()}-07`]);
-  await q("UPDATE ref_menu SET status = 1 WHERE url = 'simpanan/pengajuan_mobile_c'");
-  try {
-    const v = await versionOf('deduction', 'SREQ-LEG-3');
-    await assert.rejects(decideMemberRequest(consolePorts(), decider(), 'deduction', 'SREQ-LEG-3', 'reject', { expectedVersion: v, idempotencyKey: randomUUID(), reason: 'alasan valid' }), { code: 'LEGACY_ACTIVE' });
-    const list = await listMemberRequests(consolePorts(), decider(), { type: 'deduction', status: 'OPEN', month: month() });
-    assert.deepEqual([list.legacy, list.writable, list.rows.every((r) => !r.canApprove)], ['legacy-active', false, true]);
-    const shared = await decideMemberRequest(consolePorts({ deductionShared: true }), decider(), 'deduction', 'SREQ-LEG-3', 'reject', { expectedVersion: v, idempotencyKey: randomUUID(), reason: 'alasan valid' });
-    assert.equal(shared.result.status, 'REJECTED');
-  } finally { await q("UPDATE ref_menu SET status = 0 WHERE url = 'simpanan/pengajuan_mobile_c'"); }
+  const body = { expectedVersion: await versionOf('deduction', 'SREQ-LEG-3'), idempotencyKey: randomUUID(), reason: 'alasan valid' };
+  for (const url of ['mobile/pengajuan_mobile_c', 'simpanan/pengajuan_mobile_c']) {
+    await q('UPDATE ref_menu SET status = 1 WHERE url = ?', [url]);
+    try {
+      await assert.rejects(decideMemberRequest(consolePorts(), decider(), 'deduction', 'SREQ-LEG-3', 'reject', body), { code: 'LEGACY_ACTIVE' });
+      const list = await listMemberRequests(consolePorts(), decider(), { type: 'deduction', status: 'OPEN', month: month() });
+      assert.deepEqual([list.legacy, list.writable, list.rows.every((r) => !r.canApprove)], ['legacy-active', false, true]);
+    } finally { await q('UPDATE ref_menu SET status = 0 WHERE url = ?', [url]); }
+  }
+  assert.equal((await decideMemberRequest(consolePorts(), decider(), 'deduction', 'SREQ-LEG-3', 'reject', body)).result.status, 'REJECTED');
 });
 
 test('approval refuses ambiguous members and NIKs longer than m_simpanan_aktif.nik_kar', options, async () => {

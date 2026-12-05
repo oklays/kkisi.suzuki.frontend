@@ -1,6 +1,6 @@
 import { KosipaError } from '@koperasi/domain/kosipa';
 import {
-  MEMBER_REQUEST, intakeLedgerKey, isMemberRequestType, isRequestDecisionAction, parseMemberIntake, parseRequestDecision, parseRequestDocNo,
+  MEMBER_REQUEST, intakeLedgerKey, isMemberRequestType, isPublicSavingsReference, isRequestDecisionAction, parseMemberIntake, parseRequestDecision, parseRequestDocNo,
   type DeductionIntake, type LoanIntake, type MemberRequestType, type RequestDecision, type RequestDecisionAction,
 } from '@koperasi/domain/kosipa/member-request';
 import type { CapabilitySet } from '@koperasi/domain/console/capabilities';
@@ -13,7 +13,7 @@ import type { LegacyFenceState } from './master.ts';
 /**
  * Member requests (P1; rules in @koperasi/domain/kosipa/member-request).
  *   intake  (member channel, signed internal request)  feature `member.intake`     loan / deduction request OPEN
- *   reject  loan request       (kosipa.request.decide)  feature `request.loan`      shared with legacy mobile/pinjaman_mobile_c (F47 stays legacy)
+ *   reject  loan request       (kosipa.request.decide)  feature `request.loan`      fenced against legacy loan status writers
  *   approve / reject deduction (kosipa.request.decide)  feature `request.deduction` fenced against mobile/pengajuan_mobile_c (or owner-approved shared)
  */
 export const MEMBER_INTAKE_FEATURE = 'member.intake';
@@ -22,14 +22,33 @@ export const REQUEST_FEATURE: Record<MemberRequestType, string> = { loan: 'reque
 export type IntakeResult = { docNo: string; status: string; type: MemberRequestType; summary: Record<string, string | number> };
 export type RequestDecisionResult = { docNo: string; status: string; version: string };
 
-export type MemberRequestRow = {
-  type: MemberRequestType; id: number; docNo: string; docDate: string | null; status: string | null; channel: 'pwa' | 'public-link' | 'smartkkisi';
+export const MEMBER_REQUEST_CHANNELS = ['pwa', 'public-link', 'smartkkisi'] as const;
+const STATUSES = ['OPEN', 'APPROVED', 'REJECTED', 'POSTING', 'ALL'] as const;
+export const MEMBER_REQUEST_PAGE_SIZES = [10, 20, 50, 100] as const;
+export type MemberRequestChannel = (typeof MEMBER_REQUEST_CHANNELS)[number];
+export type MemberRequestPreview = {
+  type: MemberRequestType; id: number; docNo: string; docDate: string | null; status: string | null; channel: MemberRequestChannel;
   member: { nik: string; name: string; section: string | null };
-  /** loan: product + amount + tenor + purpose; deduction: savings type + previous -> requested + effective month. */
-  detail: { product?: string | null; amount?: string | null; months?: number | null; purpose?: string | null; savingsType?: string | null; previous?: string | null; requested?: string | null; effective?: string | null; rejection?: string | null };
+  detail: { product?: string | null; amount?: string | null; months?: number | null; purpose?: string | null; savingsType?: string | null; previous?: string | null; requested?: string | null; effective?: string | null };
+};
+export type MemberRequestRow = MemberRequestPreview & {
+  detail: MemberRequestPreview['detail'] & {
+    rejection?: string | null; converted?: boolean; disbursementStatus?: string | null; disbursedAt?: string | null;
+    location?: string | null; createdAt?: string | null; updatedAt?: string | null; postedAt?: string | null;
+  };
   version: string;
 };
-export type MemberRequestFilter = { type: MemberRequestType; status: 'OPEN' | 'APPROVED' | 'REJECTED' | 'ALL'; month: string };
+export type MemberRequestFilter = {
+  type: MemberRequestType; status: (typeof STATUSES)[number]; month: string; applicationType?: string; channel?: MemberRequestChannel;
+  search?: string; page: number; pageSize: (typeof MEMBER_REQUEST_PAGE_SIZES)[number];
+};
+export type MemberRequestPage = {
+  rows: MemberRequestPreview[];
+  summary: { total: number; open: number; approved: number; rejected: number };
+  pagination: { page: number; pageSize: number; total: number; pageCount: number };
+  options: { applicationTypes: string[]; channels: MemberRequestChannel[] };
+};
+export type MemberRequestKey = { id: number } | { docNo: string };
 
 export interface MemberRequestRepository {
   /** ONE transaction: lock the member row, ledger replay, re-check member + rules on locked data, insert OPEN request, verify, ledger row. */
@@ -37,10 +56,10 @@ export interface MemberRequestRepository {
   intakeDeduction(envelope: CommandEnvelope, input: DeductionIntake): Promise<CommandOutcome<IntakeResult>>;
   /** ONE transaction: (fence) lock request (+ member + active deduction rows), version check, plan, guarded UPDATE/INSERT, verify, ledger row. */
   decide(envelope: CommandEnvelope, type: MemberRequestType, docNo: string, action: RequestDecisionAction, decision: RequestDecision): Promise<CommandOutcome<RequestDecisionResult>>;
-  list(filter: MemberRequestFilter): Promise<MemberRequestRow[]>;
+  list(filter: MemberRequestFilter): Promise<MemberRequestPage>;
+  detail(type: MemberRequestType, key: MemberRequestKey): Promise<{ row: MemberRequestRow; canDecide: boolean; canApprove: boolean } | null>;
   fenceState(type: MemberRequestType): Promise<LegacyFenceState>;
-  /** Legacy screens stay open for this type (loan: always while F47 is legacy; deduction: owner-approved UAT coexistence). */
-  sharedWithLegacy(type: MemberRequestType): boolean;
+  /** Owner-approved legacy coexistence is available for deduction decisions. Loan request rejection requires the fence. */
 }
 
 // ----------------------------------------------------------------------------------------------------------------- intake
@@ -66,9 +85,10 @@ export function submitMemberIntake(ports: MemberIntakePorts, requestId: string, 
 // ------------------------------------------------------------------------------------------------------------- decisions
 export type MemberRequestPorts = CommandPorts & { requests: MemberRequestRepository };
 
-export async function decideMemberRequest(ports: MemberRequestPorts, actor: CommandActor, rawType: string, rawDocNo: string, rawAction: string, body: unknown): Promise<CommandOutcome<RequestDecisionResult>> {
+export async function decideMemberRequest(ports: MemberRequestPorts, actor: CommandActor & Pick<Reader, 'canSwitchBranch'>, rawType: string, rawDocNo: string, rawAction: string, body: unknown): Promise<CommandOutcome<RequestDecisionResult>> {
   if (!isMemberRequestType(rawType) || !isRequestDecisionAction(rawAction)) throw new KosipaError('NOT_FOUND');
   const type = rawType, action = rawAction;
+  assertRequestAccess(actor, type);
   if (type === 'loan' && action === 'approve') throw new KosipaError('REQUEST_TYPE_UNSUPPORTED');   // conversion into a loan is legacy F47
   const spec: CommandSpec<{ docNo: string; decision: RequestDecision }, RequestDecisionResult> = {
     command: `request.${type}.${action}`, feature: REQUEST_FEATURE[type], capability: 'kosipa.request.decide', audit: action === 'approve' ? 'kosipa.request.approve' : 'kosipa.request.reject',
@@ -82,33 +102,82 @@ export async function decideMemberRequest(ports: MemberRequestPorts, actor: Comm
   return runKosipaCommand(ports, actor, spec, body, `request.${type}:route`);
 }
 
-type Reader = { capabilities: CapabilitySet; kosipaUserId: number | null; userId: number };
+type Reader = { capabilities: CapabilitySet; kosipaUserId: number | null; userId: number; canSwitchBranch: boolean };
+type ReadPorts = Pick<MemberRequestPorts, 'requests' | 'ownership' | 'now'>;
 const VIEW: Record<MemberRequestType, 'kosipa.loan.view' | 'kosipa.savings.view'> = { loan: 'kosipa.loan.view', deduction: 'kosipa.savings.view' };
-const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
+const MONTH = /^[1-9]\d{3}-(0[1-9]|1[0-2])$/;
+type DecisionAvailability = { legacy: LegacyFenceState; shared: boolean; owned: boolean; writable: boolean; canDecide: boolean };
+type RowActions = { canApprove: boolean; canReject: boolean };
+export type MemberRequestList = Omit<MemberRequestPage, 'rows'> & DecisionAvailability & {
+  filter: MemberRequestFilter; rows: (MemberRequestPreview & RowActions)[];
+};
+export type MemberRequestDetail = DecisionAvailability & { row: MemberRequestRow & RowActions };
 
-export type MemberRequestList = {
-  filter: MemberRequestFilter; rows: (MemberRequestRow & { canApprove: boolean; canReject: boolean })[];
-  legacy: LegacyFenceState; shared: boolean; owned: boolean; writable: boolean; canDecide: boolean;
+// The POS home branch has no verified mapping to a KOSIPA loan or savings request.
+// The existing cooperative administrator roles can switch branch, and must also have the KOSIPA view capabilities.
+function assertRequestAccess(actor: Reader, type: MemberRequestType) {
+  if (!actor.canSwitchBranch || !actor.capabilities.has(VIEW[type]) || !actor.capabilities.has('kosipa.member.view')) throw new KosipaError('FORBIDDEN');
+}
+
+async function decisionAvailability(ports: ReadPorts, actor: Reader, type: MemberRequestType): Promise<DecisionAvailability> {
+  const legacy = await ports.requests.fenceState(type);
+  const owned = ports.ownership.owns(REQUEST_FEATURE[type]);
+  const writable = owned && legacy === 'fenced';
+  return { legacy, shared: false, owned, writable, canDecide: writable && hasWriteCapability(actor, 'kosipa.request.decide') };
+}
+
+const maskedNik = (raw: string) => {
+  const nik = raw.trim();
+  return nik ? `••••${nik.length > 2 ? nik.slice(-2) : ''}` : '';
 };
 
-/** Read side (kosipa.loan.view / kosipa.savings.view + kosipa.member.view). Buttons are decided here, never by the page. */
-export async function listMemberRequests(ports: Pick<MemberRequestPorts, 'requests' | 'ownership' | 'now'>, actor: Reader, raw: { type?: string; status?: string; month?: string }): Promise<MemberRequestList> {
+function safePositiveInt(raw: string | number | undefined): number | undefined {
+  if (!/^\d{1,15}$/.test(String(raw ?? ''))) return undefined;
+  const n = Number(raw);
+  return n > 0 && Number.isSafeInteger(n) ? n : undefined;
+}
+
+export async function listMemberRequests(ports: ReadPorts, actor: Reader, raw: {
+  type?: string; status?: string; month?: string; applicationType?: string; channel?: string; search?: string; page?: string | number; pageSize?: string | number;
+}): Promise<MemberRequestList> {
   const type: MemberRequestType = isMemberRequestType(raw.type) ? raw.type : 'loan';
-  if (!actor.capabilities.has(VIEW[type]) || !actor.capabilities.has('kosipa.member.view')) throw new KosipaError('FORBIDDEN');
-  const status = (['OPEN', 'APPROVED', 'REJECTED', 'ALL'] as const).find((s) => s === raw.status) ?? 'OPEN';
+  assertRequestAccess(actor, type);
+  const status = STATUSES.find((s) => s === raw.status) ?? 'OPEN';
   const jkt = new Date(ports.now().getTime() + 7 * 3_600_000).toISOString().slice(0, 7);
   const month = raw.month && MONTH.test(raw.month) ? raw.month : jkt;
-  const filter = { type, status, month };
-  const [rows, legacy] = await Promise.all([ports.requests.list(filter), ports.requests.fenceState(type)]);
-  const shared = ports.requests.sharedWithLegacy(type);
-  const owned = ports.ownership.owns(REQUEST_FEATURE[type]);
-  const writable = owned && (shared || legacy === 'fenced');
-  const canDecide = writable && hasWriteCapability(actor, 'kosipa.request.decide');
+  const pageSize = MEMBER_REQUEST_PAGE_SIZES.find((size) => size === safePositiveInt(raw.pageSize)) ?? 20;
+  const search = raw.search?.trim();
+  const filter = {
+    type, status, month, page: safePositiveInt(raw.page) ?? 1, pageSize,
+    applicationType: raw.applicationType?.trim().slice(0, 50) || undefined,
+    channel: MEMBER_REQUEST_CHANNELS.find((value) => value === raw.channel),
+    search: search && /^[A-Za-z0-9./-]{1,50}$/.test(search) ? search : undefined,
+  };
+  const [page, availability] = await Promise.all([ports.requests.list(filter), decisionAvailability(ports, actor, type)]);
   return {
-    filter, legacy, shared, owned, writable, canDecide,
-    rows: rows.map((r) => {
-      const open = r.status === MEMBER_REQUEST.open && r.channel !== 'public-link';
-      return { ...r, canApprove: canDecide && open && type === 'deduction', canReject: canDecide && open };
+    ...page, ...availability, filter: { ...filter, page: page.pagination.page },
+    rows: page.rows.map(({ type, id, docNo, docDate, status, channel, member, detail }) => {
+      const eligible = availability.canDecide && status === MEMBER_REQUEST.open && !isPublicSavingsReference(docNo);
+      return { type, id, docNo, docDate, status, channel, member: { ...member, nik: maskedNik(member.nik) }, detail,
+        canApprove: eligible && type === 'deduction' && channel !== 'public-link', canReject: eligible };
     }),
   };
+}
+
+export async function readMemberRequest(ports: ReadPorts, actor: Reader, rawType: string | undefined, rawKey: { id?: string; docNo?: string }): Promise<MemberRequestDetail> {
+  if (!isMemberRequestType(rawType)) throw new KosipaError('NOT_FOUND');
+  assertRequestAccess(actor, rawType);
+  if ((rawKey.id === undefined) === (rawKey.docNo === undefined)) throw new KosipaError('INVALID_INPUT');
+  let key: MemberRequestKey;
+  if (rawKey.docNo !== undefined) key = { docNo: parseRequestDocNo(rawKey.docNo) };
+  else {
+    const id = safePositiveInt(rawKey.id);
+    if (id === undefined || id > 2_147_483_647) throw new KosipaError('INVALID_INPUT');
+    key = { id };
+  }
+  const [detail, availability] = await Promise.all([ports.requests.detail(rawType, key), decisionAvailability(ports, actor, rawType)]);
+  if (!detail) throw new KosipaError('NOT_FOUND');
+  const { row } = detail;
+  return { ...availability, row: { ...row, member: { ...row.member, nik: maskedNik(row.member.nik) },
+    canReject: availability.canDecide && detail.canDecide, canApprove: availability.canDecide && detail.canApprove } };
 }

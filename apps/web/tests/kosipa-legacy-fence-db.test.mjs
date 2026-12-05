@@ -1,6 +1,32 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { execFileSync } from 'node:child_process';
+import { KOSIPA_WRITE_FEATURES, LOAN_DECISION_LEGACY_CONTROLLERS, kosipaSharedFeatures } from '../src/infrastructure/console/kosipa-ownership.ts';
+import { PrismaKosipaMemberRequestRepository } from '../src/infrastructure/repositories/kosipa-member-request.repository.ts';
+
+test('loan request rejection checks for active legacy status writers before touching the request', async () => {
+  const activeController = 'pinjaman/pinjaman_reguler_c';
+  const db = {
+    $transaction: (run) => run({
+      $executeRawUnsafe: async () => undefined,
+      $queryRaw: async (query) => {
+        assert.match(query.sql, /FROM ref_menu[\s\S]+LOCK IN SHARE MODE/);
+        assert.ok(query.values.includes(activeController));
+        return [{ status: 1 }];
+      },
+    }),
+  };
+  const requests = new PrismaKosipaMemberRequestRepository(db, db, { ledgerDatabase: 'synthetic_ledger', deductionShared: true });
+  await assert.rejects(requests.decide({}, 'loan', 'SYNTHETIC-LOAN', 'reject', { expectedVersion: '0'.repeat(64), reason: 'Pengajuan pengujian' }), { code: 'LEGACY_ACTIVE' });
+});
+
+test('the operator fence for loan request rejection covers all legacy loan status writers', () => {
+  assert.deepEqual(KOSIPA_WRITE_FEATURES['request.loan'].legacyControllers, LOAN_DECISION_LEGACY_CONTROLLERS);
+});
+
+test('the obsolete deduction shared flag cannot bypass the member-request fence', () => {
+  assert.equal(kosipaSharedFeatures({ KOSIPA_DEDUCTION_REQUEST_LEGACY_SHARED: 'true' }).has('request.deduction'), false);
+});
 
 // FD-03 rehearsal on the ISOLATED synthetic stack (opt-in KOSIPA_FA01=1): the exact SQL of legacy user_m::cekstatushakakses
 // (kosipa/application/models/user_m.php:379-390, values bound here) answers "allowed" before the fence, "refused" after it for every

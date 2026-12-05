@@ -1,25 +1,29 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { decideMemberRequest, listMemberRequests, submitMemberIntake } from '../src/kosipa/commands/member-request.ts';
+import { decideMemberRequest, listMemberRequests, readMemberRequest, submitMemberIntake } from '../src/kosipa/commands/member-request.ts';
 import { INTAKE_HEADER, NonceCache, parseIntakeKeys, signIntakeRequest, verifyIntakeRequest } from '../src/member-intake/signature.ts';
 
 const KEY = (n = 1) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const V = 'c'.repeat(64);
 const now = () => new Date('2026-11-10T03:00:00Z');
 const member = { memberId: 9001, userId: 101, nik: '10234' };
-const decider = { userId: 20, kosipaUserId: 14, capabilities: new Set(['kosipa.savings.view', 'kosipa.loan.view', 'kosipa.member.view', 'kosipa.request.decide']), requestId: 'r1' };
-const viewer = { userId: 40, kosipaUserId: 15, capabilities: new Set(['kosipa.savings.view', 'kosipa.loan.view', 'kosipa.member.view']), requestId: 'r2' };
+const decider = { userId: 20, kosipaUserId: 14, canSwitchBranch: true, capabilities: new Set(['kosipa.savings.view', 'kosipa.loan.view', 'kosipa.member.view', 'kosipa.request.decide']), requestId: 'r1' };
+const viewer = { userId: 40, kosipaUserId: 15, canSwitchBranch: true, capabilities: new Set(['kosipa.savings.view', 'kosipa.loan.view', 'kosipa.member.view']), requestId: 'r2' };
 
-function world({ owned = ['member.intake', 'request.loan', 'request.deduction'], legacy = 'fenced', sharedDeduction = false } = {}) {
+function world({ owned = ['member.intake', 'request.loan', 'request.deduction'], legacy = 'fenced' } = {}) {
   const calls = [], events = [], logs = [];
   const row = (type, docNo, status = 'OPEN') => ({ type, id: 1, docNo, docDate: '2026-11-10', status, channel: docNo.startsWith('PSS') ? 'public-link' : 'pwa', member: { nik: '10234', name: 'UJI', section: null }, detail: {}, version: V });
   const requests = {
     async intakeLoan(envelope, input) { calls.push({ envelope, input }); return { result: { docNo: 'PGJ-MBL-X', status: 'OPEN', type: 'loan', summary: {} }, replayed: false, ledgerId: 1 }; },
     async intakeDeduction(envelope, input) { calls.push({ envelope, input }); return { result: { docNo: 'PPS-MBL-X', status: 'OPEN', type: 'deduction', summary: {} }, replayed: false, ledgerId: 2 }; },
     async decide(envelope, type, docNo, action, decision) { calls.push({ envelope, type, docNo, action, decision }); return { result: { docNo, status: action === 'approve' ? 'APPROVED' : 'REJECTED', version: V }, replayed: false, ledgerId: 3 }; },
-    async list(filter) { return [row(filter.type, 'PPS-MBL-20261110-AAAAAA'), row(filter.type, `PSS${'a'.repeat(32)}00000`), row(filter.type, 'PPS-MBL-20261109-BBBBBB', 'APPROVED')]; },
+    async list(filter) {
+      calls.push({ filter });
+      return { rows: [row(filter.type, 'PPS-MBL-20261110-AAAAAA'), row(filter.type, `PSS${'a'.repeat(32)}00000`), row(filter.type, 'PPS-MBL-20261109-BBBBBB', 'APPROVED')],
+        summary: { total: 250, open: 201, approved: 35, rejected: 10 }, pagination: { page: filter.page, pageSize: filter.pageSize, total: 201, pageCount: 11 }, options: { applicationTypes: ['SIMPANAN WAJIB'], channels: ['pwa', 'public-link'] } };
+    },
+    async detail(type, key) { calls.push({ type, key }); return key.id === 1 ? { row: row(type, 'PPS-MBL-20261110-AAAAAA'), canDecide: false, canApprove: false } : null; },
     async fenceState() { return legacy; },
-    sharedWithLegacy: (type) => type === 'loan' || sharedDeduction,
   };
   const ports = { ownership: { owns: (f) => owned.includes(f) }, audit: { async append(e) { events.push(e); } }, now, requests, log: (e, f) => logs.push([e, f]) };
   return { ports, calls, events, logs };
@@ -61,18 +65,49 @@ test('decisions: request.decide capability, loan approve is legacy-only, audit a
   await assert.rejects(decideMemberRequest(off.ports, decider, 'deduction', 'PPS-MBL-20261110-AAAAAA', 'reject', { expectedVersion: V, idempotencyKey: KEY(5), reason: 'alasan valid' }), { code: 'WRITE_DISABLED' });
 });
 
-test('list: buttons only for OPEN, non-PSS rows, when owned + fenced (or shared) + granted; loans never get approve', async () => {
+test('list: buttons only for OPEN, non-PSS rows, when owned + fenced + granted; loans never get approve', async () => {
   const d = await listMemberRequests(world().ports, decider, { type: 'deduction', status: 'ALL', month: '2026-11' });
   assert.deepEqual(d.rows.map((r) => [r.docNo.slice(0, 7), r.canApprove, r.canReject]), [['PPS-MBL', true, true], ['PSSaaaa', false, false], ['PPS-MBL', false, false]]);
-  const loan = await listMemberRequests(world({ legacy: 'legacy-active' }).ports, decider, { type: 'loan' });
-  assert.deepEqual([loan.shared, loan.writable, loan.rows[0].canApprove, loan.rows[0].canReject, loan.filter.status], [true, true, false, true, 'OPEN']);
+  const loan = await listMemberRequests(world().ports, decider, { type: 'loan' });
+  assert.deepEqual([loan.shared, loan.writable, loan.rows[0].canApprove, loan.rows[0].canReject, loan.filter.status], [false, true, false, true, 'OPEN']);
   const legacyOpen = await listMemberRequests(world({ legacy: 'legacy-active' }).ports, decider, { type: 'deduction' });
   assert.deepEqual([legacyOpen.writable, legacyOpen.rows[0].canApprove], [false, false]);
-  const sharedDed = await listMemberRequests(world({ legacy: 'legacy-active', sharedDeduction: true }).ports, decider, { type: 'deduction' });
-  assert.equal(sharedDed.rows[0].canApprove, true);
   const ro = await listMemberRequests(world().ports, viewer, { type: 'deduction' });
   assert.equal(ro.rows.some((r) => r.canApprove || r.canReject), false);
   await assert.rejects(listMemberRequests(world().ports, { ...viewer, capabilities: new Set(['kosipa.loan.view']) }, { type: 'loan' }), { code: 'FORBIDDEN' });
+});
+
+test('list validates bounded filters, returns exact repository metrics, and exposes a masked identifier without a decision token', async () => {
+  const w = world();
+  const result = await listMemberRequests(w.ports, viewer, { type: 'deduction', status: 'POSTING', month: '2026-10', applicationType: ' WAJIB ', channel: 'public-link', page: '3', pageSize: '50', search: ' PPS-01/23 ' });
+  assert.deepEqual(w.calls[0].filter, { type: 'deduction', status: 'POSTING', month: '2026-10', applicationType: 'WAJIB', channel: 'public-link', page: 3, pageSize: 50, search: 'PPS-01/23' });
+  assert.equal(result.summary.total, 250);
+  assert.equal(result.pagination.total, 201);
+  assert.equal(result.rows[0].member.nik, '••••34');
+  assert.equal('version' in result.rows[0], false);
+  const defaults = await listMemberRequests(w.ports, viewer, { page: '1e99', pageSize: '200000', channel: 'unrecognized' });
+  assert.deepEqual([defaults.filter.month, defaults.filter.page, defaults.filter.pageSize, defaults.filter.channel], ['2026-11', 1, 20, undefined]);
+});
+
+test('detail reads by a valid row ID, preserves fresh token and blocks decisions on ambiguous rows', async () => {
+  const w = world();
+  const result = await readMemberRequest(w.ports, decider, 'deduction', { id: '1' });
+  assert.equal(result.row.version, V);
+  assert.equal(result.row.member.nik, '••••34');
+  assert.equal(result.row.canReject, false);
+  assert.equal(result.row.canApprove, false);
+  assert.match(result.row.docNo, /^PPS-MBL-/);
+  await assert.rejects(readMemberRequest(w.ports, decider, 'deduction', { id: '2' }), { code: 'NOT_FOUND' });
+  await assert.rejects(readMemberRequest(w.ports, decider, 'deduction', { id: '1 OR 1' }), { code: 'INVALID_INPUT' });
+});
+
+test('branch-bound sessions cannot list, inspect a guessed ID, or decide before any repository query', async () => {
+  const w = world();
+  const actor = { ...decider, canSwitchBranch: false };
+  await assert.rejects(listMemberRequests(w.ports, actor, { type: 'deduction' }), { code: 'FORBIDDEN' });
+  await assert.rejects(decideMemberRequest(w.ports, actor, 'deduction', 'PPS-MBL-20261110-AAAAAA', 'reject', { expectedVersion: V, idempotencyKey: KEY(4), reason: 'Alasan valid' }), { code: 'FORBIDDEN' });
+  await assert.rejects(readMemberRequest(w.ports, actor, 'deduction', { id: '1' }), { code: 'FORBIDDEN' });
+  assert.equal(w.calls.length, 0);
 });
 
 test('signed internal requests: valid, tampered, wrong key, expired, replayed, rotation', () => {
