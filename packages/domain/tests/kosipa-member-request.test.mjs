@@ -70,6 +70,13 @@ test('deduction intake: wajib only up, differs from current, effective next Jaka
 
 const KEY = '00000000-0000-4000-8000-000000000001';
 const V = 'b'.repeat(64);
+const deductionRequest = (extra = {}) => ({
+  docNo: 'PPS-MBL-20261210-ABCDEF', status: 'OPEN', headerCount: 1, type: 'SIMPANAN WAJIB',
+  nik: '10234', previousRp: '100000.00', requestedRp: '150000.00', docDate: '2026-12-10',
+  effectiveMonth: '1', effectiveYear: '2027', remarks: null, ...extra,
+});
+const deductionMember = [{ id: 9001, nik: '10234', name: 'UJI', group: 'G1', status: 'AKTIVE' }];
+const currentDeduction = { id: 7, status: 1, payroll: '100000.00' };
 test('decision parse and doc numbers', () => {
   assert.deepEqual(parseRequestDecision({ expectedVersion: V, idempotencyKey: KEY }, 'approve'), { expectedVersion: V, idempotencyKey: KEY });
   assert.equal(parseRequestDecision({ expectedVersion: V, idempotencyKey: KEY, reason: '  Data tidak sesuai ' }, 'reject').reason, 'Data tidak sesuai');
@@ -91,13 +98,40 @@ test('loan request reject: OPEN only, single row, never once converted', () => {
   fail(() => planLoanRequestReject(row({ convertedLoans: 1 })), 'REQUEST_ALREADY_CONVERTED');
 });
 
-test('deduction approve (F45 corrected): update all matching rows or insert one; member column; guards', () => {
-  const req = (extra = {}) => ({ docNo: 'PPS-MBL-20261110-ABCDEF', status: 'OPEN', headerCount: 1, type: 'SIMPANAN WAJIB', nik: '10234', requestedRp: '150000.00', docDate: '2026-11-10', ...extra });
-  const one = [{ id: 9001, nik: '10234', name: 'UJI', group: 'G1', status: 'AKTIVE' }];
-  const update = planDeductionApprove(req(), one, [{ id: 7, status: 1, payroll: '100000.00' }, { id: 5, status: 0, payroll: '50000.00' }]);
-  assert.deepEqual([update.memberColumn, update.amountRp, update.update, update.insert], ['sim_wajib', 150_000, [7, 5], null], 'legacy updates every NIK+jenis row');
-  const insert = planDeductionApprove(req({ type: 'SIMPANAN SUKARELA', requestedRp: '25000' }), one, []);
-  assert.deepEqual([insert.memberColumn, insert.update, insert.insert], ['sim_sukarela', [], { nik: '10234', type: 'SIMPANAN SUKARELA', name: 'UJI', group: 'G1', previousRp: 0, periodStart: '2026-11-01', periodEnd: '2026-12-31' }]);
+test('deduction approve updates the single active configuration and preserves inactive history', () => {
+  const update = planDeductionApprove(deductionRequest(), deductionMember, [currentDeduction, { id: 5, status: 0, payroll: '50000.00' }]);
+  assert.deepEqual([update.memberColumn, update.amountRp, update.updateId, update.insert], ['sim_wajib', 150_000, 7, null]);
+});
+
+test('deduction approve inserts a configuration anchored to the requested period across a year boundary', () => {
+  const row = deductionRequest({ type: 'SIMPANAN SUKARELA', previousRp: '0', requestedRp: '25000' });
+  const plan = planDeductionApprove(row, deductionMember, []);
+  assert.equal(plan.memberColumn, 'sim_sukarela');
+  assert.equal(plan.updateId, null);
+  assert.deepEqual(plan.insert, { nik: '10234', type: 'SIMPANAN SUKARELA', name: 'UJI', group: 'G1', previousRp: 0, periodStart: '2027-01-01', periodEnd: '2027-12-31' });
+  assert.deepEqual(planDeductionApprove(row, deductionMember, [{ id: 5, status: 0, payroll: '50000.00' }]), plan);
+});
+
+test('deduction approve refuses ambiguous, missing or stale deduction facts', () => {
+  const approve = (input = {}, active = [currentDeduction]) => planDeductionApprove(deductionRequest(input), deductionMember, active);
+  fail(() => approve({}, [currentDeduction, { ...currentDeduction, id: 8 }]), 'REQUEST_STATE_INCONSISTENT');
+  fail(() => approve({}, [{ ...currentDeduction, payroll: null }]), 'REQUEST_STATE_INCONSISTENT');
+  fail(() => approve({ previousRp: null }), 'REQUEST_STATE_INCONSISTENT');
+  fail(() => approve({ previousRp: '125000.00' }), 'STALE');
+  fail(() => approve({}, []), 'STALE');
+  fail(() => approve({ type: 'SIMPANAN SUKARELA', requestedRp: '100000.00' }), 'REQUEST_AMOUNT_INVALID');
+  for (const input of [{ effectiveMonth: '13' }, { effectiveMonth: '' }, { effectiveYear: '0000' }]) {
+    fail(() => approve(input), 'REQUEST_STATE_INCONSISTENT');
+  }
+});
+
+test('deduction approve refuses secure-link intake until proof ownership is coordinated', () => {
+  fail(() => planDeductionApprove(deductionRequest({ remarks: 'SECURE_LINK' }), deductionMember, [currentDeduction]), 'REQUEST_TYPE_UNSUPPORTED');
+});
+
+test('deduction approve and reject enforce state, amount, member and type guards', () => {
+  const req = deductionRequest;
+  const one = deductionMember;
   fail(() => planDeductionApprove(req({ status: 'APPROVED' }), one, []), 'REQUEST_STATUS_INVALID');
   fail(() => planDeductionApprove(req({ status: 'POSTING' }), one, []), 'REQUEST_STATUS_INVALID');
   fail(() => planDeductionApprove(req({ nik: '12345678901' }), one, []), 'REQUEST_NIK_TOO_LONG');
@@ -105,9 +139,9 @@ test('deduction approve (F45 corrected): update all matching rows or insert one;
   fail(() => planDeductionApprove(req({ docNo: `PSS${'a'.repeat(32)}00000` }), one, []), 'REQUEST_TYPE_UNSUPPORTED');
   fail(() => planDeductionApprove(req(), [...one, { ...one[0], id: 9002 }], []), 'REQUEST_MEMBER_INVALID');
   fail(() => planDeductionApprove(req(), [{ ...one[0], status: 'RESIGN' }], []), 'REQUEST_MEMBER_INVALID');
-  fail(() => planDeductionApprove(req({ requestedRp: '120000.00' }), one, [{ id: 7, status: 1, payroll: '150000.00' }]), 'REQUEST_AMOUNT_INVALID');
+  fail(() => planDeductionApprove(req({ requestedRp: '90000.00' }), one, [currentDeduction]), 'REQUEST_AMOUNT_INVALID');
   fail(() => planDeductionApprove(req({ requestedRp: '150000.50' }), one, []), 'REQUEST_AMOUNT_INVALID');
-  fail(() => planDeductionApprove(req({ docDate: '0000-00-00' }), one, []), 'REQUEST_STATE_INCONSISTENT');
+  fail(() => planDeductionApprove(req(), [{ ...one[0], nik: '010234' }], []), 'REQUEST_MEMBER_INVALID');
   assert.deepEqual(planDeductionReject(req()), { from: 'OPEN', to: 'REJECTED' });
   fail(() => planDeductionReject(req({ status: 'REJECTED' })), 'REQUEST_STATUS_INVALID');
 });

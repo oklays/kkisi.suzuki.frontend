@@ -29,12 +29,12 @@ export const REQUEST_MESSAGES: Record<string, string> = {
 const RETRY_SAME_KEY = new Set(['BUSY_RETRY', 'NETWORK', 'KOSIPA_UNAVAILABLE']);
 
 /** Approve (deduction changes only, with an explicit confirmation) or reject (mandatory reason) one OPEN member request. */
-export function MemberRequestActions({ type, docNo, version, summary, canApprove, canReject, csrfToken, writable }: {
-  type: 'loan' | 'deduction'; docNo: string; version: string; summary: string; canApprove: boolean; canReject: boolean; csrfToken: string; writable: boolean;
+export function MemberRequestActions({ type, docNo, version, summary, canApprove, canReject, csrfToken, writable, onComplete, initial = 'view' }: {
+  type: 'loan' | 'deduction'; docNo: string; version: string; summary: string; canApprove: boolean; canReject: boolean; csrfToken: string; writable: boolean; onComplete?: () => void; initial?: 'view' | 'approve' | 'reject';
 }) {
   const router = useRouter();
   const hydrated = useHydrated();
-  const [mode, setMode] = useState<'idle' | 'approve' | 'reject'>('idle');
+  const [mode, setMode] = useState<'idle' | 'approve' | 'reject'>(initial !== 'view' && (initial === 'approve' ? canApprove : canReject) ? initial : 'idle');
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -43,6 +43,7 @@ export function MemberRequestActions({ type, docNo, version, summary, canApprove
   const id = docNo.replace(/[^A-Za-z0-9]/g, '');
 
   async function send(action: 'approve' | 'reject') {
+    if (locked || (action === 'approve' ? !canApprove : !canReject)) return;
     setBusy(true); setError(null);
     const body = { expectedVersion: version, ...(action === 'reject' ? { reason } : {}) };
     const form = `${docNo}:${action}:${JSON.stringify(body)}`;
@@ -50,7 +51,7 @@ export function MemberRequestActions({ type, docNo, version, summary, canApprove
     const r = await postJson(`/api/kosipa/member-requests/${type}/${encodeURIComponent(docNo)}/${action}`, csrfToken, { ...body, idempotencyKey: attempt.current.key });
     setBusy(false);
     if (!RETRY_SAME_KEY.has(r.code)) attempt.current = null;
-    if (r.ok) { rememberFlash('list', action === 'approve' ? `${docNo} disetujui.` : `${docNo} ditolak.`); setMode('idle'); router.refresh(); }
+    if (r.ok) { rememberFlash('list', action === 'approve' ? `${docNo} disetujui.` : `${docNo} ditolak.`); setMode('idle'); onComplete?.(); router.refresh(); }
     else setError(REQUEST_MESSAGES[r.code] ?? 'Tindakan tidak dapat diproses.');
   }
 
@@ -63,14 +64,14 @@ export function MemberRequestActions({ type, docNo, version, summary, canApprove
       </>}
       {mode === 'approve' && (
         <div className="deposit-confirm" role="group" aria-label={`Konfirmasi persetujuan ${docNo}`}>
-          <p>Setujui {summary}? Potongan payroll anggota berubah mulai periode berikutnya dan pengajuan tidak dapat diubah lagi.</p>
-          <button type="button" className="deposit-approve" disabled={locked} onClick={() => void send('approve')}>Ya, setujui</button>
+          <h3>Setujui Pengajuan?</h3><p>{docNo} · {summary}</p><p>Pastikan informasi pengajuan dan data anggota telah sesuai sebelum melanjutkan proses persetujuan. Persetujuan memperbarui konfigurasi potongan anggota mulai periode yang dimohonkan.</p>
+          <button type="button" className="deposit-approve" disabled={locked} onClick={() => void send('approve')}>Setujui Pengajuan</button>
           <button type="button" className="mform-link" disabled={busy} onClick={() => setMode('idle')}>Batal</button>
         </div>
       )}
       {mode === 'reject' && (
         <form className="deposit-confirm" aria-label={`Tolak ${docNo}`} onSubmit={(e) => { e.preventDefault(); void send('reject'); }}>
-          <label htmlFor={`req-reason-${id}`} className="console-visually-hidden">Alasan penolakan</label>
+          <h3>Tolak Pengajuan</h3><p>{docNo} · {summary}</p><p>Pengajuan akan ditolak dan alasan penolakan akan dicatat sebagai bagian dari riwayat pengajuan anggota.</p><label htmlFor={`req-reason-${id}`} className="console-visually-hidden">Alasan penolakan</label>
           <input id={`req-reason-${id}`} value={reason} onChange={(e) => setReason(e.target.value)} minLength={5} maxLength={200} required placeholder="Alasan penolakan (wajib)" autoFocus />
           <button type="submit" className="deposit-reject" disabled={locked || reason.trim().length < 5}>Tolak</button>
           <button type="button" className="mform-link" disabled={busy} onClick={() => setMode('idle')}>Batal</button>

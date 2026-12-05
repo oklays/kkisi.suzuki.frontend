@@ -12,12 +12,9 @@ import { loanSchedule } from './loan-schedule.ts';
  *   intake   deduction  -> trans_simpanan_pengajuan  OPEN (doc PPS-MBL-YYYYMMDD-XXXXXX, is_mobile 1)
  *   reject   loan | deduction request OPEN -> REJECTED (reason 5-200, VAL-108)
  *   approve  deduction request OPEN -> APPROVED (legacy F45 mobile/pengajuan_mobile_c::ajax_proses, with its defects corrected):
- *     legacy: rows of m_simpanan_aktif with the exact NIK + jenis exist -> UPDATE ALL of them (doc_no, potongan_payroll, status 1);
- *             none -> INSERT one (periode 1st of the request month .. 31 Dec); m_anggota.sim_sukarela / sim_wajib = potongan; header status.
- *     native: status guard (legacy accepted any status, even re-approving), exactly one AKTIVE member, NIK fits m_simpanan_aktif.nik_kar
- *             (varchar 10: refused, never truncated), only WAJIB / SUKARELA types (the two m_anggota columns legacy writes), WAJIB may only
- *             go up, public-link requests (PSS…) are refused here (their own lifecycle), and the inserted row carries potongan_old and
- *             is_mobile explicitly (legacy left NOT NULL columns to non-strict SQL mode).
+ *     Updates the one active configuration or inserts one for the requested period, mirrors the amount into m_anggota,
+ *     and commits the header status. Inactive configurations remain history. An ambiguous or stale current deduction
+ *     requires review before approval.
  * Amounts are whole Rupiah (the legacy columns are DOUBLE(18,2) and the PWA only accepts whole Rupiah).
  */
 export const MEMBER_REQUEST = {
@@ -242,14 +239,16 @@ export function planLoanRequestReject(row: LoanRequestFacts | null): { from: str
 
 export const isPublicSavingsReference = (docNo: string) => /^PSS[0-9a-f]{32}00000$/.test(docNo);
 
-export type DeductionRequestFacts = RequestRowFacts & { type: string | null; nik: string | null; requestedRp: string | null; docDate: string | null };
+export type DeductionRequestFacts = RequestRowFacts & {
+  type: string | null; nik: string | null; previousRp: string | null; requestedRp: string | null;
+  effectiveMonth: string | null; effectiveYear: string | null; remarks: string | null;
+};
 export type DeductionMemberFacts = { id: number; nik: string; name: string | null; group: string | null; status: string | null };
-export type ActiveDeductionLockRow = { id: number; status: number | null; payroll: string };
+export type ActiveDeductionLockRow = { id: number; status: number | null; payroll: string | null };
 
 export type DeductionApprovePlan = {
   from: string; to: string; memberColumn: 'sim_sukarela' | 'sim_wajib'; amountRp: number;
-  /** ids of every m_simpanan_aktif row of the exact NIK + jenis (legacy updates them all), or an insert when there is none. */
-  update: number[];
+  updateId: number | null;
   insert: null | { nik: string; type: string; name: string; group: string | null; previousRp: number; periodStart: string; periodEnd: string };
 };
 
@@ -267,35 +266,45 @@ function wholeRp(decimal: string | null): number {
   return sen / 100;
 }
 
-/** Approve a deduction change (F45). `members` = every m_anggota row with the request's exact NIK; `active` = the m_simpanan_aktif rows of NIK + jenis. */
+function reviewAmountSen(value: string | null): number {
+  if (value === null || !/^\d+(\.\d{1,2})?$/.test(value)) throw new KosipaError('REQUEST_STATE_INCONSISTENT');
+  try { return decimalSen(value); } catch { throw new KosipaError('REQUEST_STATE_INCONSISTENT'); }
+}
+
+/** Derive the approval from the locked request and current member configuration. */
 export function planDeductionApprove(row: DeductionRequestFacts | null, members: readonly DeductionMemberFacts[], active: readonly ActiveDeductionLockRow[]): DeductionApprovePlan {
   if (!row) throw new KosipaError('NOT_FOUND');
   if (row.headerCount !== 1) throw new KosipaError('REQUEST_STATE_INCONSISTENT');
-  if (isPublicSavingsReference(row.docNo)) throw new KosipaError('REQUEST_TYPE_UNSUPPORTED');
+  if (isPublicSavingsReference(row.docNo) || row.remarks?.trim().toUpperCase() === 'SECURE_LINK') throw new KosipaError('REQUEST_TYPE_UNSUPPORTED');
   if (row.status !== MEMBER_REQUEST.open) throw new KosipaError('REQUEST_STATUS_INVALID');
   const type = (row.type ?? '').trim();
   const column = memberColumn(type);
   if (!column) throw new KosipaError('REQUEST_TYPE_UNSUPPORTED');
   const nik = row.nik ?? '';
   if (!nik || nik.length > MEMBER_REQUEST.activeNikMax) throw new KosipaError('REQUEST_NIK_TOO_LONG');
-  if (members.length !== 1 || (members[0].status ?? '').trim().toUpperCase() !== 'AKTIVE') throw new KosipaError('REQUEST_MEMBER_INVALID');
+  if (members.length !== 1 || members[0].nik !== nik || (members[0].status ?? '').trim().toUpperCase() !== 'AKTIVE') throw new KosipaError('REQUEST_MEMBER_INVALID');
   const amountRp = wholeRp(row.requestedRp);
   const current = active.filter((a) => a.status === 1);
-  const currentRp = current.length ? Math.max(...current.map((a) => Math.round(decimalSen(a.payroll) / 100))) : 0;
-  if (column === 'sim_wajib' && current.length > 0 && amountRp <= currentRp) throw new KosipaError('REQUEST_AMOUNT_INVALID');
-  const date = (row.docDate ?? '').slice(0, 10);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date.startsWith('0000')) throw new KosipaError('REQUEST_STATE_INCONSISTENT');
+  if (current.length > 1) throw new KosipaError('REQUEST_STATE_INCONSISTENT');
+  const currentSen = current[0] ? reviewAmountSen(current[0].payroll) : 0;
+  if (reviewAmountSen(row.previousRp) !== currentSen) throw new KosipaError('STALE');
+  const requestedSen = amountRp * 100;
+  if (requestedSen === currentSen || (column === 'sim_wajib' && requestedSen < currentSen)) throw new KosipaError('REQUEST_AMOUNT_INVALID');
+
+  const month = row.effectiveMonth?.trim() ?? '';
+  const year = row.effectiveYear?.trim() ?? '';
+  if (!/^(0?[1-9]|1[0-2])$/.test(month) || !/^[1-9]\d{3}$/.test(year)) throw new KosipaError('REQUEST_STATE_INCONSISTENT');
   return {
     from: MEMBER_REQUEST.open, to: MEMBER_REQUEST.approved, memberColumn: column, amountRp,
-    update: active.map((a) => a.id),
-    insert: active.length ? null : {
-      nik, type, name: (members[0].name ?? '').slice(0, 255), group: members[0].group, previousRp: currentRp,
-      periodStart: `${date.slice(0, 7)}-01`, periodEnd: `${date.slice(0, 4)}-12-31`,
+    updateId: current[0]?.id ?? null,
+    insert: current[0] ? null : {
+      nik, type, name: (members[0].name ?? '').slice(0, 255), group: members[0].group, previousRp: currentSen / 100,
+      periodStart: `${year}-${month.padStart(2, '0')}-01`, periodEnd: `${year}-12-31`,
     },
   };
 }
 
-export function planDeductionReject(row: DeductionRequestFacts | null): { from: string; to: string } {
+export function planDeductionReject(row: RequestRowFacts | null): { from: string; to: string } {
   if (!row) throw new KosipaError('NOT_FOUND');
   if (row.headerCount !== 1) throw new KosipaError('REQUEST_STATE_INCONSISTENT');
   if (isPublicSavingsReference(row.docNo)) throw new KosipaError('REQUEST_TYPE_UNSUPPORTED');
@@ -305,7 +314,7 @@ export function planDeductionReject(row: DeductionRequestFacts | null): { from: 
 
 /** Ledger before/after: business codes, amounts and statuses only (never NIK or names). */
 export const requestLedgerSnapshot = (values: Record<string, unknown>): Snapshot =>
-  ledgerSnapshot(values, ['docNo', 'type', 'status', 'amountRp', 'months', 'productId', 'savingsType', 'activeRows', 'inserted']);
+  ledgerSnapshot(values, ['docNo', 'type', 'status', 'amountRp', 'months', 'productId', 'savingsType', 'activeRows', 'inserted', 'configuredRp']);
 
 /** Channel of a request number, for the console list. */
 export function requestChannel(docNo: string): 'pwa' | 'public-link' | 'smartkkisi' {

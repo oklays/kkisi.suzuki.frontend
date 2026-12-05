@@ -24,7 +24,7 @@ import { exportPolicyFromEnv, exportThrottle } from './export-config.ts';
 import { PrismaAuditLog, PrismaIdentityLinkStore } from './console-store.ts';
 import { PrismaKosipaDirectory } from './kosipa-directory.ts';
 import { PrismaKosipaGrantStore } from './kosipa-grant-store.ts';
-import { LOAN_DECISION_LEGACY_CONTROLLERS, kosipaDeductionRequestShared, kosipaGrantAdmins, kosipaLoanDecisionShared, kosipaMasterShared, kosipaWriteGrantsEnabled, kosipaWriteOwnership } from './kosipa-ownership.ts';
+import { LOAN_DECISION_LEGACY_CONTROLLERS, kosipaGrantAdmins, kosipaLoanDecisionShared, kosipaMasterShared, kosipaWriteGrantsEnabled, kosipaWriteOwnership } from './kosipa-ownership.ts';
 import { PrismaKosipaMemberRequestRepository } from '../repositories/kosipa-member-request.repository.ts';
 import { kosipaRequestWritePrisma, kosipaRequestWritesAvailable, validateKosipaRequestLedgerDatabase } from '../db/prisma-kosipa-request-write.ts';
 import type { MemberRequestRepository } from '@koperasi/application/kosipa/commands/member-request';
@@ -104,5 +104,5 @@ export function kosipaGrantServices(env: Record<string, string | undefined> = pr
 /** Member-request repository (console decisions and the internal PWA intake share it). Reads use the KOSIPA reader. */
 export function memberRequestRepository(env: Record<string, string | undefined> = process.env, intakeRemarks?: 'PWA_ANGGOTA' | 'SECURE_LINK'): PrismaKosipaMemberRequestRepository {
   const writable = kosipaRequestWritesAvailable(env);
-  return new PrismaKosipaMemberRequestRepository(prisma, writable ? kosipaRequestWritePrisma() : undefined, { ledgerDatabase: writable ? validateKosipaRequestLedgerDatabase(env) : undefined, deductionShared: kosipaDeductionRequestShared(env), intakeRemarks });
+  return new PrismaKosipaMemberRequestRepository(prisma, writable ? kosipaRequestWritePrisma() : undefined, { ledgerDatabase: writable ? validateKosipaRequestLedgerDatabase(env) : undefined, intakeRemarks });
 }
