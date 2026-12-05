@@ -44,9 +44,15 @@ export class MysqlSavingsReader implements SavingsReader {
         CAST(COALESCE(SUM(COALESCE(d.debit, 0)), 0) AS DECIMAL(24,2)) AS debit,
         CAST(COALESCE(SUM(COALESCE(d.jasa_kredit, 0)), 0) AS DECIMAL(24,2)) AS interest, COUNT(*) AS n
       FROM trans_simpanan_dtl d
-      LEFT JOIN (SELECT doc_no, MAX(jenis_simpanan) AS jenis_simpanan, IF(COUNT(DISTINCT doc_status) = 1 AND COUNT(*) = 1, MAX(doc_status), 'AMBIGUOUS') AS doc_status
+      LEFT JOIN (SELECT doc_no, MAX(jenis_simpanan) AS jenis_simpanan, IF(COUNT(DISTINCT doc_status) = 1 AND COUNT(*) = 1, MAX(doc_status), 'AMBIGUOUS') AS doc_status,
+                   MAX(periode_th) AS periode_th
                  FROM trans_simpanan WHERE doc_no IN (SELECT d2.doc_no FROM trans_simpanan_dtl d2 WHERE d2.nik_kar IN (?)) GROUP BY doc_no) h ON h.doc_no = d.doc_no
-      WHERE d.nik_kar IN (?) GROUP BY 1, 2 LIMIT 200`, [nikKeys, nikKeys]);
+      CROSS JOIN (SELECT MAX(CAST(h3.periode_th AS UNSIGNED)) AS sa_year FROM trans_simpanan_dtl d3 JOIN trans_simpanan h3 ON h3.doc_no = d3.doc_no
+                  WHERE d3.nik_kar IN (?) AND h3.jenis_simpanan = 'SIMPANAN WAJIB' AND h3.jenis_transaksi = 'SALDO AWAL' AND h3.doc_status = 'APPROVED') sa
+      WHERE d.nik_kar IN (?)
+        AND NOT (COALESCE(d.jenis_simpanan, h.jenis_simpanan) = 'SIMPANAN WAJIB' AND sa.sa_year IS NOT NULL AND h.periode_th REGEXP '^[0-9]{4}$'
+                 AND CAST(h.periode_th AS UNSIGNED) < sa.sa_year)
+      GROUP BY 1, 2 LIMIT 200`, [nikKeys, nikKeys, nikKeys]);
     return r.map((x) => ({ type: x.type, headerStatus: x.doc_status, credit: x.credit, debit: x.debit, interest: x.interest, rows: Number(x.n) }));
   }
 
