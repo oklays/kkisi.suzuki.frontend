@@ -4,6 +4,7 @@ import { mkdir } from 'node:fs/promises';
 import { PrismaClient } from '@prisma/client';
 import { PrismaKosipaGrantStore } from '../src/infrastructure/console/kosipa-grant-store.ts';
 import { parseIntakeKeys, signIntakeRequest } from '@koperasi/application/member-intake/signature';
+import { readLoanApplications } from '../../mobile_kkisi/src/server/kosipa/member.reader.ts';
 
 // P1 member requests in the Unified Console + the signed internal intake, against the ISOLATED synthetic stack (app server on :3230 from THIS checkout).
 //   node --experimental-strip-types tests/kosipa-member-request-browser.mjs     (from apps/web)
@@ -13,13 +14,16 @@ const stack = await import('../../../integration/kosipa-full-access/local-stack.
 const config = await stack.loadConfig();
 const accounts = JSON.parse(readFileSync(new URL('../../../.local/kosipa-fa01/accounts.json', import.meta.url), 'utf8'));
 const env = Object.fromEntries(readFileSync(new URL('../.env.kosipa-fa01', import.meta.url), 'utf8').split('\n').map((l) => /^([A-Z_0-9]+)="(.*)"$/.exec(l)).filter(Boolean).map((m) => [m[1], m[2]]));
-const base = `http://127.0.0.1:${stack.APP_PORT}`;
+const port = process.env.KFA_BROWSER_PORT ?? String(stack.APP_PORT);
+assert.match(port, /^\d{4,5}$/);
+const base = `http://127.0.0.1:${port}`;
 const output = process.env.KFA_SCREENSHOTS || '/private/tmp/kfa01-browser';
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 await mkdir(output, { recursive: true });
-const consoleDb = new PrismaClient({ datasourceUrl: stack.dsn(config, 'console', stack.CONSOLE_DB, 1) });
-const store = new PrismaKosipaGrantStore(consoleDb);
 const root = await stack.rootConnection(config);
+// Fixture administration follows the sentinel check and does not consume the app reader's two connections.
+const consoleDb = new PrismaClient({ datasourceUrl: `mysql://root:${encodeURIComponent(config.rootPassword)}@127.0.0.1:${config.port}/${stack.CONSOLE_DB}?connection_limit=1` });
+const store = new PrismaKosipaGrantStore(consoleDb);
 const q = async (sql, params = []) => (await root.query(sql, params))[0];
 const keys = parseIntakeKeys(env.MEMBER_INTAKE_KEYS);
 const RUN = Date.now().toString(36);
@@ -27,6 +31,11 @@ const browser = await chromium.launch({ headless: true });
 const errors = []; const grants = [];
 const PAGE = `${base}/console/kosipa/pengajuan-mobile`;
 let viewerRoleChanged = false;
+let existingSalary;
+const payrollMenuId = 92610;
+let payrollGrantCreated = false;
+let activeScheduleId;
+let approvedRequestId;
 
 const cleanup = async () => {
   await q("DELETE FROM trans_pinjaman_pengajuan WHERE nik_kar = 'SKFA0001' AND doc_no LIKE 'PGJ-MBL-%'");
@@ -40,7 +49,7 @@ async function intake(body) {
   return { status: res.status, body: await res.json() };
 }
 async function session(name) {
-  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const context = await browser.newContext({ reducedMotion: 'reduce', viewport: { width: 1440, height: 900 } });
   const p = await context.newPage();
   p.on('pageerror', (e) => errors.push(`${name}: ${e.message}`));
   p.on('console', (m) => { if (m.type() === 'error' && !/status of (400|401|403|404|409|422|503)|Failed to load resource/.test(m.text())) errors.push(`${name}: ${m.text()}`); });
@@ -50,7 +59,7 @@ async function session(name) {
   await p.waitForURL(/\/console/);
   return { context, page: p };
 }
-const shot = (p, name) => p.screenshot({ path: `${output}/member-request-${name}.png`, fullPage: true });
+const shot = (p, name, fullPage = true) => p.screenshot({ path: `${output}/member-request-${name}.png`, fullPage, animations: 'disabled' });
 const noOverflow = async (p, label) => {
   for (const [width,height] of [[1920,1080],[1650,930],[1440,900],[1366,768],[1280,800],[768,1024],[375,812]]) {
     await p.setViewportSize({ width, height });
@@ -73,7 +82,18 @@ try {
   await cleanup();
   await q("INSERT INTO m_simpanan_aktif (doc_no, jenis_simpanan, nik_kar, nama_kar, kd_group, potongan_old, potongan_payroll, status, periode_start, periode_end, is_mobile) VALUES ('OLD','SIMPANAN WAJIB','SKFA0001','SYNTH ANGGOTA KFA 1','ANGGOTA',0,100000,1,'2026-01-01','2026-12-31',0)");
   const member = { memberId: 9101, userId: 9100, nik: 'SKFA0001' };
-  let loanDoc, dedDoc;
+  const [salary] = await q('SELECT gaji FROM m_anggota WHERE id = 9101');
+  existingSalary = salary.gaji;
+  await q('UPDATE m_anggota SET gaji = 8427890 WHERE id = 9101');
+  const payrollMenus = await q("SELECT id FROM ref_menu WHERE url = 'payroll/matrix_c'");
+  if (!payrollMenus.length) {
+    await q("INSERT INTO ref_menu (id,nama_menu,url,status,parent_id,jenis_menu,akses_menu) VALUES (?, 'SYNTH Payroll', 'payroll/matrix_c',1,0,'WEB','PRIVATE')", [payrollMenuId]);
+    payrollGrantCreated = true;
+    await q('INSERT INTO ref_menu_akses (id,id_menu,id_group,status,tambah,edit,hapus,posting,approved) VALUES (?,?,9101,1,0,0,0,0,0)', [payrollMenuId,payrollMenuId]);
+  }
+  const schedule = await q("INSERT INTO trans_pinjaman_dtl (doc_no,nik_kar,doc_no_cicilan,ke_cicilan,tgl_cicilan,pokok_cicilan,angsuran_cicilan,status_cicilan,rool_over) VALUES ('PIN20261000777','SKFA0001',?,1,'2026-12-10',0,42000,'Belum Bayar',0)", [`KFA-QA-${RUN}`]);
+  activeScheduleId = schedule.insertId;
+  let loanDoc, dedDoc, detailHref;
 
   await step('signed internal intake records a loan and a deduction request (and replays)', async () => {
     const loan = await intake({ kind: 'loan', clientKey: `idem-browser-loan-${RUN}`, member, productId: 9160, amountRp: 5_000_000, months: 12, purpose: 'Renovasi rumah' });
@@ -95,26 +115,45 @@ try {
     assert.deepEqual([list.status(), detail.status()], [403,403]);
     const forbidden = await context.request.post(`${base}/api/kosipa/member-requests/loan/${loanDoc}/reject`, { data: {} });
     assert.equal(forbidden.ok(), false);
+    const [{ id }] = await q('SELECT id FROM trans_pinjaman_pengajuan WHERE doc_no=?', [loanDoc]);
+    await page.goto(`${PAGE}/pinjaman/${id}`);
+    await page.getByRole('heading', { name: 'Akses ditolak' }).waitFor();
     await context.close();
   });
 
   await step('without the decide grant the cooperative-wide page lists requests read-only', async () => {
     const { context, page } = await session('admin');
-    await page.goto(`${PAGE}?type=loan`);
+    await page.goto(`${PAGE}?type=loan&status=OPEN&search=${loanDoc}&channel=pwa`);
     await page.getByRole('heading', { name: 'Pengajuan Anggota', level: 1 }).waitFor();
     await row(page, loanDoc).waitFor();
-    assert.equal(await row(page, loanDoc).getByRole('button', { name: 'Tolak…' }).count(), 0);
-    assert.equal(await page.getByText('Konversi menjadi pinjaman tetap di KOSIPA lama').count(), 0);
-    assert.equal(await page.getByText('Perubahan belum aktif', { exact: true }).count(), 0);
-    assert.equal(await page.getByRole('region', { name: 'Ringkasan pengajuan' }).getByRole('link').count(), 4);
-    await row(page, loanDoc).getByRole('button', { name: /Lihat detail/ }).click();
-    await drawer(page).getByText(loanDoc, { exact: true }).waitFor();
-    await drawer(page).getByText('Renovasi rumah', { exact: true }).waitFor();
-    assert.equal(await drawer(page).getByRole('button', { name: 'Tolak…' }).count(), 0);
-    await shot(page, 'drawer');
-    await page.keyboard.press('Escape');
-    await drawer(page).waitFor({ state: 'hidden' });
-    assert.equal(await row(page, loanDoc).getByRole('button', { name: /Lihat detail/ }).evaluate(el => el === document.activeElement), true);
+    const eye = row(page, loanDoc).getByRole('link', { name: /Lihat detail/ });
+    detailHref = await eye.getAttribute('href');
+    assert.match(detailHref, /pinjaman\/\d+\?/);
+    await shot(page, 'loan-list-before-open');
+    await eye.click();
+    await page.getByRole('heading', { name: 'Detail Pengajuan Pinjaman', level: 1 }).waitFor();
+    await page.getByText('Renovasi rumah', { exact: true }).waitFor();
+    assert.equal(await page.getByRole('dialog').count(), 0);
+    assert.equal(await page.getByRole('button', { name: 'Tolak Pengajuan', exact: true }).count(), 0);
+    assert.equal(await page.getByRole('textbox', { name: 'Nominal Pinjaman' }).getAttribute('readonly'), '');
+    await page.waitForURL(base + detailHref);
+    await page.goBack();
+    await page.waitForURL(url => url.pathname === new URL(PAGE).pathname && url.searchParams.get('search') === loanDoc);
+    await row(page, loanDoc).waitFor();
+    await page.goForward();
+    await page.waitForURL(base + detailHref);
+    await page.reload();
+    await page.getByText('Renovasi rumah', { exact: true }).waitFor();
+    const newTab = await context.newPage();
+    await newTab.goto(base + detailHref);
+    await newTab.getByText('Renovasi rumah', { exact: true }).waitFor();
+    await newTab.goto(`${PAGE}/pinjaman/invalid`);
+    await newTab.getByText('Pengajuan pinjaman tidak ditemukan', { exact: true }).waitFor();
+    await page.getByRole('link', { name: 'Kembali', exact: true }).click();
+    await row(page, loanDoc).waitFor();
+    assert.equal(await page.getByLabel('Status', { exact: true }).inputValue(), 'OPEN');
+    assert.equal(await page.getByLabel('Kanal', { exact: true }).inputValue(), 'pwa');
+    assert.equal(await refInput(page).inputValue(), loanDoc);
     await context.close();
   });
 
@@ -123,18 +162,117 @@ try {
   viewerRoleChanged = true;
   await grant(stack.USERS.viewer, 'kosipa.request.decide');
 
-  await step('reject a loan request with a reason', async () => {
+  await step('Proses Pengajuan opens the legacy Konfirmasi workspace only while posting access is active', async () => {
+    const [menu] = await q("SELECT id, status FROM ref_menu WHERE UPPER(url) = 'MOBILE/PINJAMAN_MOBILE_C' ORDER BY id LIMIT 1");
+    assert.ok(menu, 'synthetic mobile-loan menu exists');
+    const [access] = await q('SELECT id, status, posting FROM ref_menu_akses WHERE id_menu=? AND id_group=9101 ORDER BY id LIMIT 1', [menu.id]);
+    assert.ok(access, 'synthetic mobile-loan group access exists');
     const { context, page } = await session('viewer');
-    await page.goto(`${PAGE}?type=loan`);
-    await row(page, loanDoc).getByRole('button', { name: /Lihat detail/ }).click();
-    const r = drawer(page);
-    await r.getByRole('button', { name: 'Tolak…' }).click();
-    await r.getByPlaceholder('Alasan penolakan (wajib)').fill('Slip gaji belum dilampirkan');
-    await shot(page, 'reject');
-    await r.getByRole('button', { name: 'Tolak', exact: true }).click();
-    await page.getByText(`${loanDoc} ditolak.`).waitFor();
-    const [db] = await q('SELECT doc_status, keterangan_riject FROM trans_pinjaman_pengajuan WHERE doc_no = ?', [loanDoc]);
+    try {
+      await page.goto(base + detailHref);
+      const processButton = page.getByRole('button', { name: 'Proses Pengajuan', exact: true });
+      assert.equal(await processButton.isDisabled(), true, 'legacy fence disables handoff');
+      await q('UPDATE ref_menu SET status=1 WHERE id=?', [menu.id]);
+      await q('UPDATE ref_menu_akses SET status=1, posting=0 WHERE id=?', [access.id]);
+      await page.reload();
+      assert.equal(await processButton.isDisabled(), true, 'menu access alone is insufficient');
+      await q('UPDATE ref_menu_akses SET posting=1 WHERE id=?', [access.id]);
+      await page.reload();
+      if (process.env.KFA_LEGACY_HANDOFF_TEST !== '1') return;
+      await context.route('http://127.0.0.1:8340/**', route => route.fulfill({ contentType: 'text/plain', body: 'Synthetic legacy navigation' }));
+      await processButton.click();
+      const dialog = page.getByRole('dialog', { name: 'Proses Pengajuan Pinjaman' });
+      await dialog.getByText(loanDoc, { exact: true }).waitFor();
+      await shot(page, 'loan-detail-process-modal');
+      const popup = page.waitForEvent('popup');
+      await dialog.getByRole('link', { name: 'Buka KOSIPA Lama' }).click();
+      const legacy = await popup;
+      await legacy.getByText('Synthetic legacy navigation').waitFor();
+      const url = new URL(legacy.url());
+      assert.equal(url.pathname, '/mobile/pinjaman_mobile_c/detail');
+      assert.equal(url.searchParams.get('doc_no'), loanDoc);
+      assert.equal(url.searchParams.get('id_sub_menu'), String(menu.id));
+      const [row] = await q('SELECT doc_status FROM trans_pinjaman_pengajuan WHERE doc_no=?', [loanDoc]);
+      assert.equal(row.doc_status, 'OPEN');
+      assert.equal((await q('SELECT id FROM trans_pinjaman WHERE doc_no=?', [loanDoc])).length, 0);
+    } finally {
+      await q('UPDATE ref_menu_akses SET status=?, posting=? WHERE id=?', [access.status, access.posting, access.id]);
+      await q('UPDATE ref_menu SET status=? WHERE id=?', [menu.status, menu.id]);
+      await context.close();
+    }
+  });
+
+  await step('simulate, reset and reject a loan from the dedicated workspace', async () => {
+    const { context, page } = await session('viewer');
+    let calculations = 0;
+    page.on('request', request => { if (request.url().endsWith('/simulation')) calculations += 1; });
+    await page.goto(base + detailHref);
+    await page.getByRole('heading', { name: 'Jadwal Angsuran', exact: true }).waitFor();
+    assert.equal(calculations, 0, 'the first simulation is included in the server-rendered page');
+    await page.getByRole('heading', { name: 'Analisis Potongan Gaji', exact: true }).waitFor();
+    await page.getByText('Rp8.427.890', { exact: true }).first().waitFor();
+    const active = page.getByRole('table', { name: 'Kartu pinjaman aktif anggota' });
+    await active.getByText('PIN20261000777', { exact: true }).waitFor();
+    await active.getByText('Rp0', { exact: true }).waitFor();
+    await active.getByText('1 ×', { exact: true }).waitFor();
+    await noOverflow(page, 'loan-detail');
+    await page.setViewportSize({ width: 1650, height: 930 });
+    await page.locator('#console-nav').waitFor();
+    await shot(page, 'loan-detail-desktop', false);
+    const form = page.getByRole('textbox', { name: 'Nominal Pinjaman' });
+    await form.fill('6000000');
+    await page.getByLabel('Jangka Waktu (Tenor)').selectOption('6');
+    await page.getByText('Parameter berubah.', { exact: false }).waitFor();
+    const sim = page.waitForResponse(r => r.url().endsWith('/simulation'));
+    await page.getByRole('button', { name: 'Hitung Simulasi', exact: true }).click();
+    const applied = await (await sim).json();
+    assert.equal(applied.schedule.totalPrincipalSen, 600000000);
+    assert.equal(applied.schedule.rows.length, 6);
+    await page.getByText('Parameter berubah.', { exact: false }).waitFor({ state: 'hidden' });
+    await page.getByText('Rincian Pengajuan', { exact: true }).click();
+    await shot(page, 'loan-detail-simulation');
+    await form.fill('999');
+    await page.getByRole('button', { name: 'Hitung Simulasi', exact: true }).click();
+    await page.getByText('Nominal berada di luar batas produk pinjaman.').waitFor();
+    const reset = page.waitForResponse(r => r.url().endsWith('/simulation'));
+    await page.getByRole('button', { name: 'Reset Simulasi', exact: true }).click();
+    assert.equal((await (await reset).json()).schedule.totalPrincipalSen, 500000000);
+    await page.getByText('Parameter berubah.', { exact: false }).waitFor({ state: 'hidden' });
+    const [before] = await q('SELECT total_pinjaman, lama_angsuran, doc_status FROM trans_pinjaman_pengajuan WHERE doc_no=?', [loanDoc]);
+    assert.deepEqual([Number(before.total_pinjaman), before.lama_angsuran, before.doc_status], [5_000_000, 12, 'OPEN']);
+    assert.equal((await q('SELECT id FROM trans_pinjaman WHERE doc_no=?', [loanDoc])).length, 0);
+    await page.getByRole('button', { name: 'Tolak Pengajuan', exact: true }).click();
+    const r = page.getByRole('dialog', { name: 'Tolak Pengajuan Pinjaman' });
+    assert.equal(await r.getByRole('button', { name: 'Tolak Pengajuan', exact: true }).isDisabled(), true);
+    await r.getByRole('textbox', { name: 'Alasan Penolakan' }).fill('Slip gaji belum dilampirkan');
+    await shot(page, 'loan-detail-reject-modal');
+    await r.getByRole('button', { name: 'Tolak Pengajuan', exact: true }).click();
+    await page.getByText('Pengajuan ditolak. Slip gaji belum dilampirkan', { exact: true }).waitFor();
+    await page.reload();
+    await page.getByText('Pengajuan ditolak. Slip gaji belum dilampirkan', { exact: true }).waitFor();
+    await page.getByText('Riwayat Pengajuan', { exact: true }).click();
+    await shot(page, 'loan-detail-rejected');
+    const [db] = await q('SELECT doc_status, keterangan_riject, ud_usr, ud FROM trans_pinjaman_pengajuan WHERE doc_no = ?', [loanDoc]);
     assert.deepEqual([db.doc_status, db.keterangan_riject], ['REJECTED', 'Slip gaji belum dilampirkan']);
+    assert.ok(db.ud_usr && db.ud);
+    const memberView = (await readLoanApplications(root, ['SKFA0001'])).find(row => row.docNo === loanDoc);
+    assert.equal(memberView?.status, 'REJECTED');
+    assert.equal(memberView?.rejection, 'Slip gaji belum dilampirkan');
+    await context.close();
+  });
+
+  await step('an already approved document displays final terms alongside original application values', async () => {
+    const request = await q(`INSERT INTO trans_pinjaman_pengajuan (doc_no, doc_date, doc_status, nik_kar, nama, bagian, jenis_pinjaman, total_pinjaman, lama_angsuran, doc_remarks, is_payroll)
+      VALUES ('PIN20261000777','2026-10-01','APPROVED','SKFA0001','SYNTH ANGGOTA KFA 1','SYNTH PRODUKSI','SYNTH Pinjaman Reguler',13000000,15,'Pengajuan historis sintetis',1)`);
+    approvedRequestId = request.insertId;
+    const { context, page } = await session('viewer');
+    await page.goto(`${PAGE}/pinjaman/${approvedRequestId}`);
+    const result = page.getByRole('region', { name: 'Parameter Pinjaman Disetujui' });
+    await result.getByText('Rp12.000.000', { exact: true }).waitFor();
+    await page.getByRole('region', { name: 'Informasi Pengajuan' }).getByText('Rp13.000.000', { exact: true }).waitFor();
+    assert.equal(await page.getByRole('button', { name: 'Tolak Pengajuan', exact: true }).count(), 0);
+    assert.equal(await page.getByRole('button', { name: 'Proses Pengajuan', exact: true }).count(), 0);
+    await shot(page, 'loan-detail-approved-fixture');
     await context.close();
   });
 
@@ -203,6 +341,13 @@ try {
   try {
     for (const g of grants) await store.revoke(g, stack.USERS.admin, new Date(), 'selesai uji e2e').catch(() => undefined);
     await cleanup();
+    if (approvedRequestId) await q('DELETE FROM trans_pinjaman_pengajuan WHERE id=?', [approvedRequestId]);
+    if (activeScheduleId) await q('DELETE FROM trans_pinjaman_dtl WHERE id=?', [activeScheduleId]);
+    if (existingSalary !== undefined) await q('UPDATE m_anggota SET gaji=? WHERE id=9101', [existingSalary]);
+    if (payrollGrantCreated) {
+      await q('DELETE FROM ref_menu_akses WHERE id=?', [payrollMenuId]);
+      await q('DELETE FROM ref_menu WHERE id=?', [payrollMenuId]);
+    }
     if(viewerRoleChanged) await q('UPDATE db_users SET role_id=4 WHERE id=? AND role_id=1', [stack.USERS.viewer]);
   } finally { await browser.close(); await consoleDb.$disconnect(); await root.end(); }
 }

@@ -3,6 +3,7 @@ import {
   MEMBER_REQUEST, intakeLedgerKey, isMemberRequestType, isPublicSavingsReference, isRequestDecisionAction, parseMemberIntake, parseRequestDecision, parseRequestDocNo,
   type DeductionIntake, type LoanIntake, type MemberRequestType, type RequestDecision, type RequestDecisionAction,
 } from '@koperasi/domain/kosipa/member-request';
+import { calculateLoanReview, type LoanReviewInput, type LoanReviewPolicy, type LoanReviewSimulation } from '@koperasi/domain/kosipa/loan-application-review';
 import type { CapabilitySet } from '@koperasi/domain/console/capabilities';
 import {
   hasWriteCapability, runKosipaCommand, runMemberIntakeCommand,
@@ -58,6 +59,7 @@ export interface MemberRequestRepository {
   decide(envelope: CommandEnvelope, type: MemberRequestType, docNo: string, action: RequestDecisionAction, decision: RequestDecision): Promise<CommandOutcome<RequestDecisionResult>>;
   list(filter: MemberRequestFilter): Promise<MemberRequestPage>;
   detail(type: MemberRequestType, key: MemberRequestKey): Promise<{ row: MemberRequestRow; canDecide: boolean; canApprove: boolean } | null>;
+  loanReview(id: number, canReadPayroll: boolean): Promise<LoanReviewRecord | null>;
   fenceState(type: MemberRequestType): Promise<LegacyFenceState>;
   /** Owner-approved legacy coexistence is available for deduction decisions. Loan request rejection requires the fence. */
 }
@@ -180,4 +182,60 @@ export async function readMemberRequest(ports: ReadPorts, actor: Reader, rawType
   const { row } = detail;
   return { ...availability, row: { ...row, member: { ...row.member, nik: maskedNik(row.member.nik) },
     canReject: availability.canDecide && detail.canDecide, canApprove: availability.canDecide && detail.canApprove } };
+}
+
+export type ActiveLoanObligation = {
+  docNo: string; product: string | null; amount: string | null; installment: string | null; outstanding: string | null; remaining: number | null;
+};
+export type LoanReviewRecord = {
+  row: MemberRequestRow; canReject: boolean; writerConfigured: boolean;
+  policy: LoanReviewPolicy | null; funding: string | null; disbursement: string | null; dueDay: number | null;
+  originalSalary: string | null; salary: string | null; memberState: 'active' | 'inactive' | 'unverified';
+  activeLoans: ActiveLoanObligation[] | null; existingMonthly: string | null;
+  rejectionBy: string | null; attachments: string[];
+  resultingLoan: { docNo: string; status: string | null; amount: string | null; months: number | null; installment: string | null;
+    method: string | null; rate: string | null; admin: string | null; insurance: string | null; rollover: string | null; disbursement: string | null } | null;
+};
+export type LoanApplicationReview = Omit<LoanReviewRecord, 'writerConfigured' | 'canReject'> & {
+  legacy: LegacyFenceState; canOpenLegacy: boolean; canReject: boolean; canReadPayroll: boolean; canEdit: boolean; initial: LoanReviewInput; simulation: LoanReviewSimulation;
+};
+
+function loanReviewId(raw: string) {
+  const id = safePositiveInt(raw);
+  if (id === undefined || id > 2_147_483_647) throw new KosipaError('NOT_FOUND');
+  return id;
+}
+
+export async function readLoanApplicationReview(ports: ReadPorts, actor: Reader, rawId: string): Promise<LoanApplicationReview> {
+  assertRequestAccess(actor, 'loan');
+  const id = loanReviewId(rawId);
+  const canReadPayroll = actor.capabilities.has('kosipa.payroll.view');
+  const [record, availability] = await Promise.all([ports.requests.loanReview(id, canReadPayroll), decisionAvailability(ports, actor, 'loan')]);
+  if (!record) throw new KosipaError('NOT_FOUND');
+  const { writerConfigured, canReject, ...detail } = record;
+  const row = { ...record.row, member: { ...record.row.member,
+    nik: actor.capabilities.has('kosipa.member.pii') ? record.row.member.nik : maskedNik(record.row.member.nik) } };
+  const initial = { amount: row.detail.amount ?? '', months: row.detail.months ?? 0 };
+  const canEdit = row.status === MEMBER_REQUEST.open && !row.detail.converted && Boolean(record.policy?.editable) && hasWriteCapability(actor, 'kosipa.request.decide');
+  return { ...detail, row, initial, canReadPayroll, canEdit, legacy: availability.legacy,
+    canOpenLegacy: canReject && availability.legacy === 'legacy-active',
+    canReject: canReject && writerConfigured && availability.canDecide,
+    simulation: calculateLoanReview(record.policy, initial, canReadPayroll && !row.detail.converted ? { salary: record.salary, existing: record.existingMonthly } : null, row.status === MEMBER_REQUEST.open) };
+}
+
+export async function simulateLoanApplicationReview(ports: Pick<ReadPorts, 'requests'>, actor: Reader, rawId: string, body: unknown): Promise<LoanReviewSimulation> {
+  assertRequestAccess(actor, 'loan');
+  const id = loanReviewId(rawId);
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) throw new KosipaError('INVALID_INPUT');
+  const input = body as Partial<LoanReviewInput>;
+  if (Object.keys(input).some(key => key !== 'amount' && key !== 'months') || typeof input.amount !== 'string' || input.amount.length > 18 || typeof input.months !== 'number') {
+    throw new KosipaError('INVALID_INPUT');
+  }
+  const canReadPayroll = actor.capabilities.has('kosipa.payroll.view');
+  const record = await ports.requests.loanReview(id, canReadPayroll);
+  if (!record) throw new KosipaError('NOT_FOUND');
+  const { row, policy } = record;
+  const changed = input.amount !== row.detail.amount || input.months !== row.detail.months;
+  if (changed && (!hasWriteCapability(actor, 'kosipa.request.decide') || row.status !== MEMBER_REQUEST.open || row.detail.converted || !policy?.editable)) throw new KosipaError('FORBIDDEN');
+  return calculateLoanReview(policy, { amount: input.amount, months: input.months }, canReadPayroll && !row.detail.converted ? { salary: record.salary, existing: record.existingMonthly } : null, row.status === MEMBER_REQUEST.open);
 }

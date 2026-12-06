@@ -8,7 +8,7 @@ import { createMaster, listMaster, setMasterStatus, updateMaster, type MasterRep
 import { createProductMaster, listProductMaster, setProductMasterStatus, updateProductMaster, type ProductMasterRepository } from '@koperasi/application/kosipa/commands/product-master';
 import { approveSavingsDeposit, createSavingsDeposit, listSavingsDeposits, lookupDepositMember, rejectSavingsDeposit, type SavingsDepositRepository } from '@koperasi/application/kosipa/commands/savings-deposit';
 import { decideLoan, readLoanDecision, type LoanDecisionRepository } from '@koperasi/application/kosipa/commands/loan-decision';
-import { decideMemberRequest, listMemberRequests, readMemberRequest, type MemberRequestRepository } from '@koperasi/application/kosipa/commands/member-request';
+import { decideMemberRequest, listMemberRequests, readMemberRequest, simulateLoanApplicationReview, type MemberRequestRepository } from '@koperasi/application/kosipa/commands/member-request';
 import { changeMemberStatus, getMemberForEdit, registerMember, updateMemberProfile, type MemberRepository } from '@koperasi/application/kosipa/commands/member';
 import { errorResponse, guard, json, readJson, type AuthServices } from '../auth/http.ts';
 
@@ -40,9 +40,9 @@ const BODY_LIMIT = 4096;
 /** A member form carries ~45 fields incl. two 250-char addresses: well above 4 KiB, still bounded. */
 const MEMBER_BODY_LIMIT = 16 * 1024;
 
-async function actorFor(services: AuthServices, request: Request, deps: KosipaCommandDeps, write: boolean): Promise<{ response: Response } | { actor: CommandActor & { canSwitchBranch: boolean }; ports: KosipaCommandPorts }> {
+async function actorFor(services: AuthServices, request: Request, deps: KosipaCommandDeps, write: boolean, csrf = write): Promise<{ response: Response } | { actor: CommandActor & { canSwitchBranch: boolean }; ports: KosipaCommandPorts }> {
   if (!deps.enabled) return { response: json(404, { error: 'NOT_FOUND' }) };
-  const g = await guard(services, request, write ? { csrf: true } : {});
+  const g = await guard(services, request, csrf ? { csrf: true } : {});
   if (!g.ok) return { response: g.response };
   if (!deps.ports) return { response: json(503, { error: 'KOSIPA_UNAVAILABLE' }) };
   const access = await resolveConsoleAccess({ permissions: deps.permissions, kosipa: deps.ports }, { userId: g.ctx.userId, roleId: g.ctx.roleId, canSwitchBranch: g.ctx.canSwitchBranch });
@@ -227,5 +227,13 @@ export async function handleDecideMemberRequest(services: AuthServices, request:
     const a = await actorFor(services, request, deps, true);
     if ('response' in a) return a.response;
     return ok(200, await decideMemberRequest(commandPorts(a.ports, deps), a.actor, rawType, rawDocNo, action, await readJson(request, BODY_LIMIT)));
+  } catch (error) { return failure(services, deps, error); }
+}
+
+export async function handleSimulateLoanApplication(services: AuthServices, request: Request, id: string, deps: KosipaCommandDeps): Promise<Response> {
+  try {
+    const a = await actorFor(services, request, deps, false, true);
+    if ('response' in a) return a.response;
+    return json(200, await simulateLoanApplicationReview(a.ports, a.actor, id, await readJson(request, 256)));
   } catch (error) { return failure(services, deps, error); }
 }

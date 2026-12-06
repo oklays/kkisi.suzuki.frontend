@@ -1,0 +1,5 @@
+# Navigasi halaman detail
+
+- `GET /console/kosipa/pengajuan-mobile/pinjaman/[applicationId]` memakai `trans_pinjaman_pengajuan.id`. Nilai selain ID bilangan positif 32-bit dan ID yang tidak ada masuk ke tampilan tidak ditemukan. Next.js dapat mengirim 200 jika respons loading telah di-stream ketika `notFound()` diputuskan.
+- Mata pada tab Pinjaman menjadi link asli yang mendukung tab baru, bookmark, refresh, back dan forward. Kembali menggunakan filter URL bertipe `loan` dan anchor ID baris. `search`, `status`, `month`, `applicationType`, `channel`, `page` dan `pageSize` diteruskan; daftar melakukan normalisasi seperti semula.
+- Link eksplisit mengarah kembali ke baris jika masih ada dalam hasil filter. Posisi persis ketika kembali dengan tombol browser mengikuti riwayat browser. Tab Simpanan masih memakai drawer yang sama. [Daftar](../../../../apps/web/src/app/console/kosipa/pengajuan-mobile/page.tsx), [halaman detail](../../../../apps/web/src/app/console/kosipa/pengajuan-mobile/pinjaman/%5BapplicationId%5D/page.tsx).

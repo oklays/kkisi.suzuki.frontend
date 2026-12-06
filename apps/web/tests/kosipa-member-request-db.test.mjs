@@ -180,6 +180,25 @@ test('reject loan request: OPEN -> REJECTED with reason and stamp; never once le
   await assert.rejects(decideMemberRequest(consolePorts(), decider(), 'loan', conv.result.docNo, 'reject', { expectedVersion: await versionOf('loan', conv.result.docNo), idempotencyKey: randomUUID(), reason: 'Data tidak lengkap' }), { code: 'REQUEST_ALREADY_CONVERTED' });
 });
 
+test('loan rejection rolls back both row and ledger, then concurrent retries commit exactly once', options, async () => {
+  const docNo = `KFA-REJECT-${RUN}`;
+  await q("INSERT INTO trans_pinjaman_pengajuan (doc_no, doc_date, doc_status, nik_kar, nama, total_pinjaman, lama_angsuran) VALUES (?, '2026-12-01', 'OPEN', 'SREQ0001', 'SYNTH REQ SATU', 5000000, 12)", [docNo]);
+  const command = 'request.loan.reject';
+  const input = { expectedVersion: await versionOf('loan', docNo), idempotencyKey: randomUUID(), reason: 'Lampiran perlu diperbarui' };
+  const reject = (ports, body = input) => decideMemberRequest(ports, decider(), 'loan', docNo, 'reject', body);
+  await assert.rejects(reject(consolePorts({ hooks: { afterLedgerWrite: async () => { throw new Error('injected rollback'); } } })), /injected rollback/);
+  assert.equal(await versionOf('loan', docNo), input.expectedVersion);
+  assert.equal(await ledger(command, docNo), undefined);
+
+  const outcomes = await Promise.all([reject(consolePorts()), reject(consolePorts())]);
+  assert.deepEqual(outcomes.map(item => item.replayed).sort(), [false, true]);
+  assert.equal(outcomes[0].ledgerId, outcomes[1].ledgerId);
+  assert.equal(outcomes[0].result.status, 'REJECTED');
+  await assert.rejects(reject(consolePorts(), { ...input, idempotencyKey: randomUUID() }), { code: 'STALE' });
+  const [{ n }] = await q(`SELECT COUNT(*) AS n FROM \`${stack.LEDGER_DB}\`.kosipa_command_ledger WHERE command=? AND subject_ref=? AND id>?`, [command, docNo, ledgerFloor]);
+  assert.equal(Number(n), 1);
+});
+
 test('loan request reject is fenced by product status writers as well as the mobile converter', options, async () => {
   const { result } = await submitMemberIntake(channel(), 'r', loanBody(k('loan-product-fence'), { member: { memberId: 9166, userId: 2, nik: 'SREQ0002' } }));
   const body = { expectedVersion: await versionOf('loan', result.docNo), idempotencyKey: randomUUID(), reason: 'Data tidak lengkap' };

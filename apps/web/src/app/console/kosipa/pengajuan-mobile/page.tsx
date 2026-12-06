@@ -2,7 +2,7 @@ import Form from 'next/form';
 import Image from 'next/image';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { Banknote, ChevronLeft, ChevronRight, CircleCheck, CircleX, Clock3, Coins, FileText, Link2, RotateCcw, Search, Send, Smartphone, Store, UserRound } from 'lucide-react';
+import { Banknote, ChevronLeft, ChevronRight, CircleCheck, CircleX, Clock3, Coins, Eye, FileText, Link2, RotateCcw, Search, Send, Smartphone, Store, UserRound } from 'lucide-react';
 import { listMemberRequests, type MemberRequestList } from '@koperasi/application/kosipa/commands/member-request';
 import { PageBreadcrumbs } from '@/components/console/PageBreadcrumbs';
 import { FeedbackState, FinancialTable, StatusBadge } from '@/components/console/kosipa/KosipaUI';
@@ -131,7 +131,7 @@ export default async function MemberRequestsPage({ searchParams }: { searchParam
                 const delta = isLoan ? null : requestDifference(row.detail.previous, row.detail.requested);
                 const ChannelIcon = CHANNEL_ICONS[row.channel];
                 const StatusIcon = row.status && Object.hasOwn(STATUS_ICONS, row.status) ? STATUS_ICONS[row.status as keyof typeof STATUS_ICONS] : null;
-                return <tr key={row.id} data-request={row.docNo}>
+                return <tr id={isLoan ? `loan-request-${row.id}` : undefined} key={row.id} data-request={row.docNo}>
                   <td className="requests-ref">{row.docNo || '—'}</td>
                   <td className="requests-date">{row.docDate?.slice(0, 10) || '—'}</td>
                   <td><div className="requests-member"><span className="requests-avatar"><UserRound size={16} aria-hidden="true" /></span><span><strong>{row.member.name || '—'}</strong><small>{[row.member.nik, row.member.section].filter(Boolean).join(' · ')}</small></span></div></td>
@@ -150,7 +150,10 @@ export default async function MemberRequestsPage({ searchParams }: { searchParam
                   ]}
                   <td><span className="requests-channel" data-channel={row.channel}><ChannelIcon size={12} aria-hidden="true" />{REQUEST_CHANNEL_LABELS[row.channel]}</span></td>
                   <td>{StatusIcon ? <span className="requests-status" data-status={row.status}><StatusIcon size={13} aria-hidden="true" />{requestStatus(row.status)}</span> : <StatusBadge value={row.status} label={requestStatus(row.status)} />}</td>
-                  <td className="requests-row-actions"><MemberRequestDetailTrigger id={row.id} type={filter.type} reference={row.docNo} csrfToken={csrfToken} canApprove={row.canApprove} canReject={row.canReject} /></td>
+                  <td className="requests-row-actions">{isLoan
+                    ? <Link prefetch={false} className="requests-icon-button" href={`${PATH}/pinjaman/${row.id}?${new URLSearchParams(Object.entries(params).filter(([, value]) => value))}`}
+                      aria-label={`Lihat detail ${row.docNo || 'pengajuan'}`} title="Lihat Detail"><Eye size={17} aria-hidden="true" /></Link>
+                    : <MemberRequestDetailTrigger id={row.id} reference={row.docNo} csrfToken={csrfToken} canApprove={row.canApprove} canReject={row.canReject} />}</td>
                 </tr>;
               })}</tbody>
             </FinancialTable>

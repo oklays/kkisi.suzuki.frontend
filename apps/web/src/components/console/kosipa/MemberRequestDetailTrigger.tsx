@@ -10,8 +10,8 @@ import { REQUEST_CHANNEL_LABELS, requestAmount, requestDifference, requestMonth,
 type Detail = MemberRequestDetail;
 type DetailState = { status: 'loading' | 'error' } | { status: 'ready'; detail: Detail };
 
-export function MemberRequestDetailTrigger({ id, type, reference, csrfToken, canApprove, canReject }: {
-  id: number; type: 'loan' | 'deduction'; reference: string; csrfToken: string; canApprove: boolean; canReject: boolean;
+export function MemberRequestDetailTrigger({ id, reference, csrfToken, canApprove, canReject }: {
+  id: number; reference: string; csrfToken: string; canApprove: boolean; canReject: boolean;
 }) {
   const titleId = useId();
   const dialog = useRef<HTMLDialogElement>(null);
@@ -22,7 +22,7 @@ export function MemberRequestDetailTrigger({ id, type, reference, csrfToken, can
   const [initial, setInitial] = useState<'view' | 'approve' | 'reject'>('view');
   const [state, setState] = useState<DetailState>({ status: 'loading' });
   const [open, setOpen] = useState(false);
-  const isLoan = type === 'loan';
+  const type = 'deduction';
 
   useEffect(() => () => pending.current?.abort(), []);
 
@@ -84,7 +84,7 @@ export function MemberRequestDetailTrigger({ id, type, reference, csrfToken, can
     </>}
     <dialog ref={dialog} className="requests-drawer" aria-labelledby={titleId} onClose={closed}>
       <header className="requests-drawer-head">
-        <div><h2 id={titleId}>Detail pengajuan</h2><p>{isLoan ? 'Pinjaman' : 'Perubahan potongan simpanan'}</p></div>
+        <div><h2 id={titleId}>Detail pengajuan</h2><p>Perubahan potongan simpanan</p></div>
         <button type="button" className="requests-icon-button" aria-label="Tutup detail" onClick={() => dialog.current?.close()}><X size={20} aria-hidden="true" /></button>
       </header>
       {open && state.status === 'loading' && <p className="requests-drawer-state" role="status">Memuat detail pengajuan…</p>}
@@ -96,8 +96,7 @@ export function MemberRequestDetailTrigger({ id, type, reference, csrfToken, can
 
 function RequestDetailBody({ detail, csrfToken, onComplete, initial }: { detail: Detail; csrfToken: string; onComplete: () => void; initial: 'view' | 'approve' | 'reject' }) {
   const { row, writable, canDecide, legacy } = detail;
-  const isLoan = row.type === 'loan';
-  const amount = requestAmount(isLoan ? row.detail.amount : row.detail.requested);
+  const amount = requestAmount(row.detail.requested);
   const version = row.version;
   const reason = row.detail.rejection;
   return <>
@@ -113,22 +112,12 @@ function RequestDetailBody({ detail, csrfToken, onComplete, initial }: { detail:
         <div><dt>NIK</dt><dd>{row.member.nik || '—'}</dd></div>
         <div><dt>Bagian</dt><dd>{row.member.section || '—'}</dd></div>
       </dl></section>
-      <section><h3>{isLoan ? 'Informasi Pinjaman' : 'Informasi Simpanan'}</h3><dl>
-        {isLoan ? <>
-          <div><dt>Jenis pinjaman</dt><dd>{row.detail.product || '—'}</dd></div>
-          <div><dt>Nominal</dt><dd className="requests-money">{amount}</dd></div>
-          <div><dt>Tenor</dt><dd>{row.detail.months ? `${row.detail.months} bulan` : '—'}</dd></div>
-          <div><dt>Keperluan</dt><dd>{row.detail.purpose || '—'}</dd></div>
-          <div><dt>Dokumen pinjaman</dt><dd>{row.detail.converted ? 'Tercatat' : 'Belum tercatat'}</dd></div>
-          <div><dt>Status pencairan tercatat</dt><dd>{row.detail.disbursementStatus || '—'}</dd></div>
-          {row.detail.disbursedAt && <div><dt>Tanggal pencairan</dt><dd>{row.detail.disbursedAt}</dd></div>}
-        </> : <>
+      <section><h3>Informasi Simpanan</h3><dl>
           <div><dt>Jenis simpanan</dt><dd>{row.detail.savingsType || '—'}</dd></div>
           <div><dt>Potongan lama pada pengajuan</dt><dd>{requestAmount(row.detail.previous)}</dd></div>
           <div><dt>Potongan diajukan</dt><dd className="requests-money">{amount}</dd></div>
           <div><dt>Selisih</dt><dd>{requestDifference(row.detail.previous, row.detail.requested).label}</dd></div>
           <div><dt>Periode dimohonkan</dt><dd>{requestMonth(row.detail.effective)}</dd></div>
-        </>}
       </dl></section>
       <section><h3>Riwayat Pengajuan</h3>
         <dl>
@@ -142,7 +131,7 @@ function RequestDetailBody({ detail, csrfToken, onComplete, initial }: { detail:
     </div>
     <footer className="requests-drawer-footer">
       {row.canApprove || row.canReject
-        ? <MemberRequestActions type={row.type} docNo={row.docNo} version={version} summary={`${row.member.name} · ${isLoan ? row.detail.product ?? 'Pinjaman' : row.detail.savingsType ?? 'Simpanan'} · ${amount}`}
+        ? <MemberRequestActions type={row.type} docNo={row.docNo} version={version} summary={`${row.member.name} · ${row.detail.savingsType ?? 'Simpanan'} · ${amount}`}
           canApprove={row.canApprove} canReject={row.canReject} csrfToken={csrfToken} writable={writable} onComplete={onComplete} initial={initial} />
         : row.status === 'OPEN' && <p>{legacy === 'legacy-active' ? 'Proses pengajuan ini di KOSIPA lama.' : !writable ? 'Writer native untuk pengajuan ini belum aktif.' : !canDecide ? 'Akun Anda memiliki akses lihat untuk pengajuan ini.' : 'Tindakan native belum tersedia untuk pengajuan ini.'}</p>}
     </footer>

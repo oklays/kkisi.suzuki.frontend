@@ -7,9 +7,10 @@ import {
   type DeductionIntake, type IntakeMemberFacts, type LoanIntake, type MemberRequestType, type RequestDecision, type RequestDecisionAction,
 } from '@koperasi/domain/kosipa/member-request';
 import type { LegacyFenceState } from '@koperasi/application/kosipa/commands/master';
-import { MEMBER_REQUEST_CHANNELS, type IntakeResult, type MemberRequestChannel, type MemberRequestFilter, type MemberRequestKey, type MemberRequestPage, type MemberRequestPreview, type MemberRequestRepository, type MemberRequestRow, type RequestDecisionResult } from '@koperasi/application/kosipa/commands/member-request';
+import { MEMBER_REQUEST_CHANNELS, type IntakeResult, type LoanReviewRecord, type MemberRequestChannel, type MemberRequestFilter, type MemberRequestKey, type MemberRequestPage, type MemberRequestPreview, type MemberRequestRepository, type MemberRequestRow, type RequestDecisionResult } from '@koperasi/application/kosipa/commands/member-request';
 import type { CommandEnvelope, CommandOutcome } from '@koperasi/application/kosipa/commands/pipeline';
 import { runCommandTransaction, type LedgerFacts, type UnitOfWorkHooks } from '../db/kosipa-unit-of-work.ts';
+import { readLoanReviewFacts } from './kosipa-loan-application-review.ts';
 import { capLockWait } from '../db/lock-wait.ts';
 import { DEDUCTION_REQUEST_LEGACY_CONTROLLERS, LOAN_REQUEST_LEGACY_CONTROLLERS } from '../console/kosipa-ownership.ts';
 
@@ -335,13 +336,23 @@ export class PrismaKosipaMemberRequestRepository implements MemberRequestReposit
     }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, timeout: 10_000 });
   }
 
-  async detail(type: MemberRequestType, key: MemberRequestKey): Promise<{ row: MemberRequestRow; canDecide: boolean; canApprove: boolean } | null> {
+  async loanReview(id: number, canReadPayroll: boolean): Promise<LoanReviewRecord | null> {
+    return this.read_.$transaction(async tx => {
+      await capLockWait(tx);
+      const detail = await this.detail('loan', { id }, tx);
+      if (!detail) return null;
+      const facts = await readLoanReviewFacts(tx, detail.row, canReadPayroll);
+      return { ...facts, row: detail.row, canReject: detail.canDecide, writerConfigured: Boolean(this.write && this.options.ledgerDatabase) };
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, timeout: 10_000 });
+  }
+
+  async detail(type: MemberRequestType, key: MemberRequestKey, db: Db = this.read_): Promise<{ row: MemberRequestRow; canDecide: boolean; canApprove: boolean } | null> {
     const t = TABLE[type];
     const table = Prisma.raw(t.name);
     const where = 'id' in key ? Prisma.sql`r.id = ${key.id}` : Prisma.sql`r.doc_no = ${key.docNo}`;
     const loanExtras = type === 'loan' ? Prisma.sql`, ${select(['tgl_pencairan', 'created_at', 'updated_at'], 'r.')},
       EXISTS(SELECT 1 FROM trans_pinjaman l WHERE l.doc_no = r.doc_no) AS converted` : Prisma.empty;
-    const [r] = await this.read_.$queryRaw<(Row & { channel: MemberRequestChannel; duplicate: bigint | number; converted?: bigint | number })[]>(Prisma.sql`SET STATEMENT max_statement_time=5 FOR
+    const [r] = await db.$queryRaw<(Row & { channel: MemberRequestChannel; duplicate: bigint | number; converted?: bigint | number })[]>(Prisma.sql`SET STATEMENT max_statement_time=5 FOR
       SELECT ${select(t.cols, 'r.')}, ${channelExpression(type)} AS channel,
         EXISTS(SELECT 1 FROM ${table} other WHERE other.doc_no = r.doc_no AND other.id <> r.id) AS duplicate ${loanExtras}
       FROM ${table} r WHERE ${where} ORDER BY r.id LIMIT 1`);
