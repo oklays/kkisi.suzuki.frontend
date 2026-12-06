@@ -1,0 +1,7 @@
+# Aturan bisnis
+
+- Tiga kelompok nilai terpisah. Pengajuan asal dibaca dari `trans_pinjaman_pengajuan`, simulasi merupakan draft yang hanya dibaca, dan parameter dokumen hasil berasal dari `trans_pinjaman` ketika referensi serta NIK cocok tunggal.
+- Detail editable hanya pada `OPEN`, tanpa dokumen hasil, dengan `kosipa.request.decide` dan master aktif yang memberikan batas nominal/tenor. Simulasi menolak field tambahan. Batas memakai irisan master mobile dan produk. Varian Kasbon menggunakan tenor satu kali atau lebih dari satu sesuai label produk dan batas master.
+- Data lama dengan produk inaktif masih dapat dilihat dan disimulasikan pada nominal dan tenor asal ketika metode dan jasa dapat dipastikan. Untuk PWA, kecocokan nama produk aktif yang tepat diprioritaskan. Untuk permohonan legacy, kode produk mengikat konfigurasi; master yang bertentangan tetap membutuhkan klarifikasi.
+- `APPROVED` dan `BELUM LUNAS` menandai header kewajiban aktif. Analisis menggunakan angsuran header, termasuk header tanpa jadwal yang dapat diverifikasi. Sisa pokok dan jumlah cicilan dihitung dari jadwal `Belum Bayar` yang cocok NIK dan dokumen.
+- Potongan terproyeksi menggunakan angsuran berjalan ditambah angsuran pertama hasil simulasi. Legacy mengambil 70% gaji sebagai pembanding informatif. Ambang yang mengikat keputusan, penanganan produk khusus/rollover dan keseluruhan komponen payroll belum ditetapkan pada bukti yang tersedia. [Rujukan simulasi dan potongan](../../../../legacy/kosipa/application/modules/mobile/views/js/pinjaman_add_mobile_js.php#L581).

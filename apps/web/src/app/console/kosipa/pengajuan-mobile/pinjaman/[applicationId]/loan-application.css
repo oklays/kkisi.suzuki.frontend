@@ -1,0 +1,128 @@
+.kosipa-module .console-page.loan-review {
+  --review-text: #152347;
+  --review-muted: #475775;
+  --review-line: #dce7fa;
+  --review-blue: #0655dc;
+  --review-soft: #eaf1fe;
+  max-width: 1600px;
+  gap: 12px;
+  min-width: 0;
+  color: var(--review-text);
+  font-size: 13px;
+}
+.loan-review-header { display: flex; align-items: center; gap: 13px; padding: 3px 4px 6px; }
+.loan-review-art { width: 86px; height: 53px; object-fit: contain; }
+.loan-review-title { flex: 1; min-width: 0; }
+.loan-review-title h1 { margin: 0; font-size: clamp(23px, 2vw, 30px); line-height: 1.15; letter-spacing: -.035em; }
+.loan-review-title p, .loan-review-intro { margin: 5px 0 0; color: var(--review-muted); }
+.loan-review-icon { background: var(--review-soft); color: var(--review-blue); border-radius: 9px; display: inline-grid; width: 31px; height: 31px; place-items: center; flex: none; }
+.loan-review-title-icon { width: 51px; height: 51px; border-radius: 13px; }
+.loan-review-buttons { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.loan-review-button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; padding: 7px 11px; min-height: 38px; border: 1px solid #cad9f0; border-radius: 8px; color: var(--review-text); background: white; text-decoration: none; font: inherit; font-weight: 660; cursor: pointer; }
+.loan-review-button:hover { background: #f0f5ff; }
+.loan-review-button:disabled { opacity: .58; cursor: not-allowed; }
+.loan-review-primary { color: white; border-color: var(--review-blue); background: var(--review-blue); }
+.loan-review-primary:hover { background: #0547b8; }
+.loan-review-outline { border-color: var(--review-blue); color: var(--review-blue); }
+.loan-review-danger { border-color: #b63042; color: #9e2535; }
+.loan-review-danger:hover { background: #fff2f3; }
+.loan-review-banner { display: grid; grid-template-columns: 1.5fr 1fr 1.25fr 1.12fr max-content; margin: 0; padding: 13px 11px; border: 1px solid #d9e5fa; border-radius: 12px; background: linear-gradient(108deg, #e9f1ff, #e6edfc); }
+.loan-review-banner > div { display: flex; min-width: 0; align-items: center; gap: 9px; padding-inline: clamp(8px, 1.15vw, 18px); }
+.loan-review-banner > div + div { border-inline-start: 1px solid #fff; }
+.loan-review-banner .loan-review-icon { background: #dce8ff; }
+.loan-review-banner dt { color: var(--review-muted); font-size: 11px; font-weight: 600; }
+.loan-review-banner dd { margin: 3px 0 0; font-size: 14px; font-weight: 760; overflow-wrap: anywhere; }
+.loan-review-banner small { color: var(--review-muted); }
+.loan-review-banner .loan-review-badge { margin: 0; display: inline-flex; align-items: center; gap: 6px; padding: 7px 10px; border-radius: 8px; background: #e1e9fb; color: #173b79; white-space: nowrap; }
+.loan-review-badge[data-status="OPEN"] { background: #fff2dc; color: #913b07; }
+.loan-review-badge[data-status="APPROVED"] { background: #e1f6eb; color: #155f3d; }
+.loan-review-badge[data-status="REJECTED"] { background: #ffe8eb; color: #9e2535; }
+.loan-review-grid { display: grid; min-width: 0; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 12px; align-items: start; }
+.loan-review-card { min-width: 0; margin: 0; padding: 10px 12px 12px; border: 1px solid var(--review-line); border-radius: 12px; background: white; }
+.loan-review-card h2 { display: flex; align-items: center; gap: 9px; margin: 0 0 8px; font-size: 17px; letter-spacing: -.022em; }
+.loan-review-card h3 { margin: 0; font-size: 13px; color: var(--review-text); }
+.loan-review-information { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
+.loan-review-information section, .loan-review-form, .loan-review-analysis { min-width: 0; overflow: hidden; border: 1px solid #e4ecfb; border-radius: 8px; }
+.loan-review-information h3 { padding: 6px 8px; background: var(--review-soft); }
+.loan-review-facts { margin: 0; padding: 3px 8px; }
+.loan-review-facts > div { display: grid; min-width: 0; grid-template-columns: minmax(0, 1fr) minmax(0, 1.08fr); align-items: baseline; gap: 7px; padding-block: 4px; }
+.loan-review-facts > div + div { border-top: 1px solid #edf2fb; }
+.loan-review-facts dt { color: var(--review-muted); }
+.loan-review-facts dd { margin: 0; font-weight: 620; text-align: end; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.loan-review-accent { color: var(--review-blue); }
+.loan-review-intro { margin: -2px 0 9px; font-size: 12px; }
+.loan-review-form { display: grid; gap: 8px; padding: 8px; background: #f7f9fe; }
+.loan-review-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; min-width: 0; }
+.loan-review-policy-fields { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.loan-review-fields label, .loan-review-dialog label { display: block; margin-bottom: 3px; font-size: 12px; font-weight: 660; }
+.loan-review-fields :is(input, select), .loan-review-dialog textarea { width: 100%; min-width: 0; min-height: 36px; padding: 5px 8px; border: 1px solid #cbd8ed; border-radius: 6px; background: #fff; color: var(--review-text); font: inherit; }
+.loan-review-fields input[readonly] { background: #f2f5fc; }
+.loan-review-fields .money-input:has(input[readonly]) { background: #f2f5fc; }
+.loan-review-fields .money-input input { border: 0; }
+.loan-review-fields [aria-invalid="true"] { border-color: #a32b37; }
+.loan-review-calculate { justify-content: flex-end; }
+.loan-review-callout { margin: 8px 0; padding: 7px 9px; border-radius: 7px; background: #fff2dc; color: #804007; }
+.loan-review-results { display: grid; gap: 8px; margin-top: 8px; }
+.loan-review-results[data-stale="true"] { border-inline-start: 2px solid #ce8b28; padding-inline-start: 6px; }
+.loan-review-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; margin: 0; border-radius: 8px; background: var(--review-soft); }
+.loan-review-metrics > div { padding: 7px 8px; min-width: 0; }
+.loan-review-metrics > div + div { border-inline-start: 1px solid white; }
+.loan-review-metrics dt { color: var(--review-muted); font-size: 11px; }
+.loan-review-metrics dd { margin: 2px 0 0; font-size: clamp(15px, 1.28vw, 22px); font-weight: 760; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.loan-review-metrics > div:first-child dd { color: var(--review-blue); }
+.loan-review-analysis { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 10px; padding: 8px; }
+.loan-review-analysis h3 { margin-bottom: 5px; }
+.loan-review-analysis > section { min-width: 0; }
+.kosipa-module .loan-review .kosipa-table { font-size: 12px; font-variant-numeric: tabular-nums; }
+.kosipa-module .loan-review .kosipa-table :is(td, th) { padding: 5px 8px; }
+.kosipa-module .loan-review .kosipa-table tbody th { background: transparent; }
+.kosipa-module .loan-review .kosipa-table thead th { background: var(--review-soft); color: var(--review-text); white-space: nowrap; }
+.loan-review .kosipa-table .num { text-align: end; white-space: nowrap; }
+.loan-review-schedule .kosipa-table-scroll { max-height: 220px; }
+.loan-review-payroll { padding-inline-start: 8px; border-inline-start: 1px solid #e4ecfb; }
+.loan-payroll-total { display: flex; align-items: baseline; flex-wrap: wrap; justify-content: space-between; gap: 2px 8px; padding: 6px 8px; border-inline-start: 3px solid var(--review-blue); border-radius: 5px; background: var(--review-soft); color: #1146ab; font-weight: 710; }
+.loan-review-payroll .loan-review-facts { padding-inline: 0; }
+.loan-review-payroll .loan-review-facts > div { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); }
+.loan-review-payroll progress { display: block; width: 100%; height: 9px; margin-block: 5px; accent-color: #16714a; }
+.loan-review-payroll progress[data-over="true"] { accent-color: #ac293d; }
+.loan-review-note { margin: 6px 0 0; color: var(--review-muted); font-size: 12px; }
+.loan-review-more > summary { cursor: pointer; font-weight: 710; }
+.loan-review-footer { position: sticky; bottom: 0; z-index: 2; display: flex; justify-content: space-between; gap: 8px; align-items: center; padding: 9px 12px; border: 1px solid var(--review-line); border-radius: 10px; background: #f8fbff; }
+.loan-review-footer p { margin: 0; }
+.loan-review-dialog { width: min(490px, calc(100% - 32px)); padding: 16px; border: 1px solid var(--review-line); border-radius: 12px; color: var(--review-text); }
+.loan-review-dialog::backdrop { background: #14244470; }
+.loan-review-dialog header { display: flex; justify-content: space-between; gap: 8px; align-items: center; }
+.loan-review-dialog h2 { margin: 0; font-size: 20px; }
+.loan-review-dialog .loan-review-facts { margin-block: 10px; padding: 6px 8px; background: #f2f6fe; border-radius: 7px; }
+.loan-review-dialog textarea { min-height: 98px; resize: vertical; }
+.loan-review-dialog .loan-review-buttons { justify-content: flex-end; margin-top: 10px; }
+.loan-review :is(a, button, summary, input, select, textarea):focus-visible { outline: 2px solid var(--review-blue); outline-offset: 2px; }
+
+@media (max-width: 1250px) {
+  .loan-review-grid { grid-template-columns: minmax(0, 4fr) minmax(0, 7fr); }
+  .loan-review-information { grid-template-columns: minmax(0, 1fr); }
+  .loan-review-analysis { grid-template-columns: minmax(0, 1fr); }
+  .loan-review-payroll { padding-inline-start: 0; border-inline-start: 0; }
+}
+@media (max-width: 900px) {
+  .loan-review-art { display: none; }
+  .loan-review-header { flex-wrap: wrap; }
+  .loan-review-grid { grid-template-columns: minmax(0, 1fr); }
+  .loan-review-information { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .loan-review-banner { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px 4px; }
+  .loan-review-banner > div:nth-child(odd) { border-inline-start: 0; }
+}
+@media (max-width: 530px) {
+  .loan-review-title { flex-basis: calc(100% - 54px); }
+  .loan-review-product { grid-column: 1 / -1; }
+  .loan-review-title-icon { width: 39px; height: 39px; }
+  .loan-review-banner { padding: 9px 4px; }
+  .loan-review-banner > div { gap: 6px; }
+  .loan-review-banner .loan-review-icon { display: none; }
+  .loan-review-banner dd { font-size: 13px; }
+  .loan-review-information { grid-template-columns: minmax(0, 1fr); }
+  .loan-review-fields, .loan-review-policy-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .loan-review-metrics { grid-template-columns: minmax(0, 1fr); }
+  .loan-review-metrics > div + div { border-inline-start: 0; border-top: 1px solid white; }
+  .loan-review-footer { position: static; flex-wrap: wrap; }
+}

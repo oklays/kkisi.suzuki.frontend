@@ -43,6 +43,17 @@ export class PrismaKosipaDirectory implements KosipaDirectory, ConsoleUserDirect
     return rows.map((r) => r.url);
   }
 
+  async loanApplicationPostingMenu(kosipaUserId: number): Promise<number | null> {
+    const [menu] = await this.db.$queryRaw<{ id: Num }[]>`SET STATEMENT max_statement_time=5 FOR
+      SELECT m.id FROM ref_menu m
+        JOIN ref_menu_akses ma ON ma.id_menu = m.id AND ma.status = 1 AND ma.posting > 0
+        JOIN ref_group g ON g.id = ma.id_group AND g.status = 1
+        JOIN ref_group_akses ga ON ga.id_group = g.id AND ga.status = 1
+      WHERE ga.id_user = ${kosipaUserId} AND m.status = 1 AND UPPER(m.url) = 'MOBILE/PINJAMAN_MOBILE_C'
+      ORDER BY m.id LIMIT 1`;
+    return menu ? Number(menu.id) : null;
+  }
+
   /** Same activity rule as validateSession: user, role and home branch active. */
   async consoleUser(id: number) {
     const rows = await this.db.$queryRaw<{ id: Num; ok: Num; role_id: Num | null }[]>`SET STATEMENT max_statement_time=5 FOR

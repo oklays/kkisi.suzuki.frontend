@@ -48,6 +48,7 @@
     "./kosipa/product-master-version": "./src/kosipa/product-master-version.ts",
     "./kosipa/savings-deposit": "./src/kosipa/savings-deposit.ts",
     "./kosipa/loan-decision": "./src/kosipa/loan-decision.ts",
+    "./kosipa/loan-application-review": "./src/kosipa/loan-application-review.ts",
     "./kosipa/member-request": "./src/kosipa/member-request.ts",
     "./kosipa/wajib-link": "./src/kosipa/wajib-link.ts"
   },
