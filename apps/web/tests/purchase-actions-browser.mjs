@@ -1,5 +1,5 @@
 // Detail-action browser acceptance for Pembelian against the disposable kkisi_purchase_staging fixture only.
-// Flows: return with a lost response, payment, cancellation retried with the same key, stale version and a
+// Flows: return with a lost response, payment, return after payment (supplier credit), cancellation retried with the same key, stale version and a
 // correction delta. After each flow the persisted stock is compared with an independent five-source SQL query.
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
@@ -122,7 +122,29 @@ try {
   assert.equal((await documentState(a.purchaseId)).paid, '500.00');
   await page.goto(new URL(`/purchase/${a.purchaseId}`, origin).href, { waitUntil: 'domcontentloaded' });
   await page.getByText('Jumlah terbayar tersimpan', { exact: true }).waitFor();
-  assert.equal(await page.getByRole('button', { name: 'Buat retur', exact: true }).count(), 0, 'paid documents offer no further return');
+  // D-04/H-05: a paid document may still be returned. Returning the remaining two units drops the total to zero, so
+  // the Rp500 already paid becomes supplier credit once, and no refund receivable is raised on the return.
+  panel = await open(a.purchaseId, 'Buat retur');
+  await panel.getByText('Sudah diretur 1 · Sisa 2', { exact: false }).waitFor();
+  await panel.getByLabel('Unit retur', { exact: false }).fill('2');
+  await panel.getByLabel('Alasan', { exact: true }).fill('Fixture browser retur setelah dibayar');
+  await panel.getByText(/Selisih Rp\s?500 menjadi kredit pemasok\./).waitFor();
+  await capture('return-after-payment-1440');
+  await panel.getByRole('button', { name: 'Simpan retur', exact: true }).click();
+  await panel.getByText('Retur tersimpan dan stok telah dikurangi.', { exact: true }).waitFor();
+  assert.equal(await stock(), before, 'the receipt is fully returned');
+  const settled = await documentState(a.purchaseId);
+  assert.equal(settled.returns, 2);
+  assert.equal(settled.paid, '500.00', 'the payment record is preserved, never rewritten');
+  const [money] = await db.$queryRaw`SELECT CAST(h.grand_total AS DECIMAL(18,2)) AS total,
+    (SELECT CAST(COALESCE(SUM(r.grand_total - r.paid_amount),0) AS DECIMAL(18,2)) FROM db_purchasereturn r WHERE r.purchase_id=h.id) AS refundDue
+    FROM db_purchase h WHERE h.id=${a.purchaseId}`;
+  assert.equal(money.total.toFixed(2), '0.00', 'the full return nets the purchase total exactly to zero');
+  assert.equal(money.refundDue.toFixed(2), '0.00', 'a return is never a second refund claim (H-05)');
+  await page.goto(new URL(`/purchase/${a.purchaseId}`, origin).href, { waitUntil: 'domcontentloaded' });
+  await page.getByText('Jumlah terbayar tersimpan', { exact: true }).waitFor();
+  assert.equal(await page.getByRole('button', { name: 'Buat retur', exact: true }).count(), 0, 'nothing is left to return');
+  assert.equal(await page.getByRole('link', { name: 'Koreksi pembelian', exact: true }).count(), 0, 'returned documents are not corrected');
   result.returnAndPayment = a.purchaseId;
 
   // 4. Cancellation whose request failed is retried with the identical body and key.

@@ -80,6 +80,22 @@ try {
     await product.press('Enter');
     await page.getByLabel('Qty', { exact: true }).fill('3');
     await page.getByLabel('Referensi supplier').fill('SYNTH-BROWSER-ORDER');
+    // D-03: discount and charge fields exist only when the finance-approved policy is configured on the server.
+    const baseline = process.env.PURCHASE_FINANCIAL_POLICY === 'baseline-v1';
+    assert.equal(await page.getByRole('group', { name: 'Diskon dan biaya dokumen' }).count(), baseline ? 1 : 0, 'discount fields follow the policy flag');
+    if (baseline) {
+      // 3 x Rp1.000 = Rp3.000; 10% line discount -> Rp2.700; Rp200 document discount -> Rp2.500; Rp50 charges -> Rp2.550.
+      await page.getByRole('combobox', { name: /^Jenis diskon / }).first().selectOption('percent');
+      await page.getByLabel('Diskon baris', { exact: true }).fill('10');
+      await page.getByLabel('Diskon dokumen', { exact: true }).fill('200');
+      await page.getByLabel('Biaya lain (Rp)', { exact: true }).fill('50');
+      const rows = page.locator('dl.purchase-breakdown');
+      await rows.getByText(/Rp\s?3\.000/).waitFor();
+      await rows.getByText(/−Rp\s?300$/).waitFor();
+      await rows.getByText(/−Rp\s?200$/).waitFor();
+      await rows.getByText(/Rp\s?50$/).waitFor();
+      await page.getByText(/^Rp\s?2\.550$/).first().waitFor();
+    }
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'create form fits 390px');
     await screenshot(page, 'purchase-create-390');
     if (mutate) {
@@ -93,10 +109,21 @@ try {
       await page.getByRole('heading', { name: body.result.code }).waitFor();
       await page.getByText('Stok belum diposting', { exact: true }).waitFor();
       await page.getByText('SYNTH-BROWSER-ORDER', { exact: true }).waitFor();
+      if (process.env.PURCHASE_FINANCIAL_POLICY === 'baseline-v1') await page.getByText(/^Rp\s?2\.550$/).first().waitFor();
     }
   }
-  console.log('Purchase browser passed at 390/768/1280/1440 px: company scope, list, details, two payment rows, report, and empty state.' +
-    (process.env.PURCHASE_BROWSER_MUTATE === '1' ? ' Synthetic order created using the form and read back with versioned detail.' : ''));
+
+  // 200% browser zoom at 1280 px is a 640 x 475 CSS viewport: content must reflow without horizontal scrolling.
+  await page.setViewportSize({ width: 640, height: 475 });
+  for (const path of ['/purchase?from=2026-12-01&to=2026-12-01&q=SYNTH-HISTORY', '/purchase/880001', '/purchase/new', '/purchase/report?from=2026-12-01&to=2026-12-01']) {
+    await visit(path);
+    await page.locator('h1').first().waitFor();
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${path} leaks horizontal scroll at 200% zoom`);
+    await screenshot(page, `purchase-zoom200-${path.split('?')[0].replaceAll('/', '-').slice(1)}`);
+  }
+  console.log('Purchase browser passed at 390/768/1280/1440 px and 200% zoom: company scope, list, details, two payment rows, report, and empty state.' +
+    (process.env.PURCHASE_BROWSER_MUTATE === '1' ? ' Synthetic order created using the form and read back with versioned detail.' : '') +
+    (process.env.PURCHASE_FINANCIAL_POLICY === 'baseline-v1' ? ' D-03 discounts and charges computed Rp2.550 in the form and on the saved document.' : ''));
 } finally {
   await browser.close();
 }
