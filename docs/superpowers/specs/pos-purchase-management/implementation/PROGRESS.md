@@ -63,3 +63,26 @@ Last run: lint 0 errors; typecheck clean; purchase unit tests 30 pass, 14 env-sk
 5. H-05 historical anomaly report from the staging copy, skipped-test audit, the Phase 3 documents and runbooks, full gates, commits.
 
 Fixture notes: `004_writer_fence.sql` and `fixture_writer_fence.sql` are applied to `kkisi_purchase_staging`; accounts `legacy_fixture` and `fence_operator` exist; their DSNs are in the private env file outside the repository. Synthetic tax id 2 (11%) and opname `SO-FIXTURE-CLOSED` (item 1, through 2026-12-05) were added.
+
+## Phase 3 checkpoint P3-C2 — 10 December 2026 (Phase 3 complete)
+
+Resumed from P3-C1. Every item on the P3-C1 resume list is done:
+
+| Item | Result |
+|---|---|
+| Browser rerun with `baseline-v1` and 200% zoom | Both suites pass (`browser-4.log`, `browser-actions-4.log`) |
+| WS-12 cross-module | 6 race tests with real adapters; [CROSS_MODULE_INTEGRATION_REPORT.md](CROSS_MODULE_INTEGRATION_REPORT.md) |
+| WS-14 performance | S0/S1/S2/S2c at 128 MB and 1 GB on the production-volume clone; [PERFORMANCE_BENCHMARK.md](PERFORMANCE_BENCHMARK.md) |
+| D-07 export | `.xlsx` (not CSV, to reuse the existing writer and keep exact numbers) with formula guard and 5,000-row cap |
+| D-05 consignment | Own fence domain, stays legacy; Next.js refuses it |
+| WS-11 parity | [LEGACY_PARITY_MATRIX.md](LEGACY_PARITY_MATRIX.md) |
+| H-05 | Read-only query `db/purchase/reports/h05_supplier_return_double_netting.sql`; [HISTORICAL_ANOMALY_REPORT.md](HISTORICAL_ANOMALY_REPORT.md) |
+| WS-13 | 002, 004, 005 rehearsed (forward, repeat, partial failure, rollback); 002 made repeatable |
+| Skipped-test audit | 276 skips: 21 Pembelian (all run separately, all pass), 255 other modules (unchanged count) |
+| Documents and runbooks | All Phase 3 documents in this folder |
+
+Final gates: lint 0 errors; typecheck clean; `pnpm test` 0 failures (domain 454, application 250, mobile 57, web 625 pass / 276 skip); build passes; purchase DB 20/20 and reconciliation 2/2; both browser suites pass. See [TEST_EXECUTION_REPORT.md](TEST_EXECUTION_REPORT.md).
+
+**Status: IMPLEMENTED — VERIFICATION INCOMPLETE.** See [RELEASE_READINESS_REPORT.md](RELEASE_READINESS_REPORT.md) for the gates and who needs to act.
+
+Fixture state left behind (local only): `kkisi_purchase_staging` has the fence installed with company 1 domains back at `legacy`; `kkisi_purchase_perf` has 001, 002 and 005 applied and 004 rolled back. The local fixture dev server on :3578 was stopped for the build.

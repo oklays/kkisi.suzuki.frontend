@@ -2,6 +2,28 @@
 
 Audit date **9 December 2026, WIB**. The historical audit below covered discovery, specification and planning. The later implementation directive is tracked in [implementation checkpoints](implementation/PROGRESS.md), [traceability](implementation/TRACEABILITY.md) and [release readiness](implementation/RELEASE_READINESS.md).
 
+**Phase 3 (10 December 2026): IMPLEMENTED — VERIFICATION INCOMPLETE.** The module is implemented and verified on local fixtures and a production-volume clone. The production writer-ownership gate, finance approvals, consignment, print parity and hardware remain open. Start with [RELEASE_READINESS_REPORT.md](implementation/RELEASE_READINESS_REPORT.md).
+
+| Phase 3 document | Contents |
+|---|---|
+| [PHASE-3-PLAN.md](implementation/PHASE-3-PLAN.md) | Workstreams, environments, commits |
+| [BUSINESS_RULES_FINAL.md](implementation/BUSINESS_RULES_FINAL.md) | Rules the writer enforces |
+| [DECISION_REGISTER.md](implementation/DECISION_REGISTER.md) | D-01…D-08, H-05, P3 decisions and approvers |
+| [WRITER_OWNERSHIP_AND_FENCING.md](implementation/WRITER_OWNERSHIP_AND_FENCING.md) | D-01 fence design, evidence, production prerequisites |
+| [LEGACY_PARITY_MATRIX.md](implementation/LEGACY_PARITY_MATRIX.md) | Legacy vs Next.js, feature by feature |
+| [FINANCIAL_RECONCILIATION_REPORT.md](implementation/FINANCIAL_RECONCILIATION_REPORT.md) | Golden fixtures and raw-row reconciliation |
+| [HISTORICAL_ANOMALY_REPORT.md](implementation/HISTORICAL_ANOMALY_REPORT.md) | H-05 supplier-return double netting (aggregates) |
+| [CROSS_MODULE_INTEGRATION_REPORT.md](implementation/CROSS_MODULE_INTEGRATION_REPORT.md) | Shared effects with POS, returns, opname, products |
+| [CONCURRENCY_VERIFICATION_REPORT.md](implementation/CONCURRENCY_VERIFICATION_REPORT.md) | Locking design and race results |
+| [MIGRATION_REHEARSAL_REPORT.md](implementation/MIGRATION_REHEARSAL_REPORT.md) | 002/004/005 forward, repeat, partial failure, rollback |
+| [PERFORMANCE_BENCHMARK.md](implementation/PERFORMANCE_BENCHMARK.md) | Fixture and production-volume measurements |
+| [SECURITY_VERIFICATION_REPORT.md](implementation/SECURITY_VERIFICATION_REPORT.md) | Flags, request controls, database privileges |
+| [UI_UX_ACCEPTANCE_REPORT.md](implementation/UI_UX_ACCEPTANCE_REPORT.md) | Layout, print audit, hardware gate |
+| [TEST_EXECUTION_REPORT.md](implementation/TEST_EXECUTION_REPORT.md) | Gate results and skipped-test audit |
+| [PRODUCTION_CUTOVER_RUNBOOK.md](implementation/PRODUCTION_CUTOVER_RUNBOOK.md) | Staged cutover with go/no-go criteria |
+| [ROLLBACK_RUNBOOK.md](implementation/ROLLBACK_RUNBOOK.md) | Rollback by stage |
+| [RELEASE_READINESS_REPORT.md](implementation/RELEASE_READINESS_REPORT.md) | Status, gates, risks, owners |
+
 **Overall readiness: NOT READY — CRITICAL UNRESOLVED RISKS.** The module is feasible within the existing monorepo. Read-only history and pure calculation work can be planned independently; enabling purchase writes requires resolving inventory writer ownership, historical data exceptions and the financial decisions below. This status concerns implementation of the full operational module, not the usefulness or availability of this audit.
 
 ## Executive assessment

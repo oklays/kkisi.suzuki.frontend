@@ -1,3 +1,5 @@
+> Superseded on 10 December 2026 by [RELEASE_READINESS_REPORT.md](RELEASE_READINESS_REPORT.md). Kept as the Phase 2 record.
+
 # Decisions and release gates
 
 Status **NOT READY — CRITICAL UNRESOLVED RISKS** for operational activation. The application writer is reachable only with an explicit staging flag, a dedicated database name, paired loopback DSNs and a separate writer account. Production configuration is rejected regardless of the generic POS write flag. The whole module is also behind `PURCHASE_MODULE_ENABLED`, default off. With it off, the console hides both Pembelian entries, `/purchase` pages answer 404 and every `/api/purchase` route answers 404 before reading a session or the database. Merging this branch therefore exposes nothing until a release enables the flag.
