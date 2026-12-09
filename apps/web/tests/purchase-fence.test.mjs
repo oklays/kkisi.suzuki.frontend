@@ -12,6 +12,7 @@ const enabled = process.env.PURCHASE_DB_TESTS === '1' && Boolean(process.env.PUR
 const reason = 'needs PURCHASE_DB_TESTS=1 with PURCHASE_FENCE_LEGACY_URL and PURCHASE_FENCE_OPERATOR_URL';
 const today = new Date('2026-12-09T04:00:00Z');
 const COMPANY2_PURCHASE = 880002;
+const CONSIGNMENT = 870001;
 
 function clients() {
   const writer = new PrismaClient({ datasources: { db: { url: validatePurchaseWriteConfig() } } });
@@ -59,8 +60,7 @@ test('the database fence refuses the writer that does not own a company purchase
     await assert.rejects(c.legacy.$executeRaw`UPDATE db_purchaseitems SET purchase_qty=purchase_qty WHERE purchase_id=${company1.id}`, /NX_WRITER_FENCED purchase/);
     await assert.rejects(c.legacy.$executeRaw`INSERT INTO db_purchasepayments (purchase_id,payment_date,payment_type,payment,payment_note,created_date,created_by,system_ip,system_name,status)
       VALUES (${company1.id},'2026-12-09','Cash',1,'legacy omits company_id','2026-12-09','legacy','','legacy',1)`, /NX_WRITER_FENCED purchase/);
-    await assert.rejects(c.legacy.$executeRaw`INSERT INTO db_supplier_payments (supplier_id,purchasepayment_id,payment_date,payment_type,payment,payment_note,system_ip,system_name,created_date,created_by,status)
-      VALUES (1,0,'2026-12-09','Cash',1,'legacy projection','','legacy','2026-12-09','legacy',1)`, /NX_WRITER_FENCED purchase/);
+    // The supplier payment projection is shared while legacy still owns consignment: see the D-05 test below.
     // Company 2 has no fence row, so legacy owns it: legacy writes pass and the registered Next.js writer is refused,
     // both by the application check and, if that is bypassed, by the trigger.
     // No row and an explicit legacy row mean the same: legacy owns company 2.
@@ -160,6 +160,44 @@ test('a Next.js stock domain refuses legacy stock writes and admits only registe
     }
   } finally {
     await restoreLegacy(c.operator, 2, 'stock').catch(() => {});
+    await c.close();
+  }
+});
+
+const projectionRow = (db) => db.$executeRaw`INSERT INTO db_supplier_payments (supplier_id,purchasepayment_id,payment_date,payment_type,payment,payment_note,system_ip,system_name,created_date,created_by,status,company_id)
+  VALUES (1,0,'2026-12-09','Cash',1,'legacy projection','','legacy','2026-12-09','legacy',1,1)`;
+const rolledBack = (db, work) => db.$transaction(async (tx) => { assert.equal(await work(tx), 1); throw new Error('rollback'); })
+  .catch((error) => assert.equal(error.message, 'rollback'));
+
+test('D-05: consignment stays with legacy while Next.js owns the company\'s regular purchases', { skip: !enabled && reason }, async () => {
+  const c = clients();
+  try {
+    assert.equal((await fence(c.operator, 1, 'purchase'))?.owner, 'nextjs');
+    assert.equal((await fence(c.operator, 1, 'consignment'))?.owner ?? 'legacy', 'legacy');
+    const [regular] = await c.writer.$queryRaw`SELECT id FROM db_purchase WHERE company_id=1 AND jenis_pembelian='Reguler' ORDER BY id LIMIT 1`;
+    // Legacy keeps writing consignment header, lines, payments and returns of the same company.
+    assert.equal(await touchPurchase(c.legacy, CONSIGNMENT), 1);
+    assert.equal(await c.legacy.$executeRaw`UPDATE db_purchaseitems SET purchase_qty=purchase_qty WHERE purchase_id=${CONSIGNMENT}`, 1);
+    await rolledBack(c.legacy, (tx) => tx.$executeRaw`INSERT INTO db_purchasepayments (purchase_id,payment_date,payment_type,payment,payment_note,created_date,created_by,system_ip,system_name,status,company_id)
+      VALUES (${CONSIGNMENT},'2026-12-09','Cash',1,'legacy consignment payment','2026-12-09','legacy','','legacy',1,1)`);
+    // The registered Next.js purchase account is refused on consignment rows, by the database and by the application.
+    await assert.rejects(touchPurchase(c.writer, CONSIGNMENT), /NX_WRITER_FENCED consignment/);
+    await assert.rejects(new PrismaPurchaseCommandRepository(c.writer).execute({ companyId: 1, userId: 1, roleId: 1 },
+      parsePurchaseCommand({ operation: 'payment', purchaseId: CONSIGNMENT, commandKey: crypto.randomUUID(), expectedVersion: 1,
+        method: 'Cash', amount: '1', date: '2026-12-09', reason: 'consignment refused', note: '' }), today),
+      (error) => error.code === 'UNSUPPORTED_POLICY');
+    // Changing a document's kind needs both owners, so neither side can move a document into its own domain.
+    await assert.rejects(c.legacy.$executeRaw`UPDATE db_purchase SET jenis_pembelian='Konsinyasi' WHERE id=${regular.id}`, /NX_WRITER_FENCED purchase/);
+    await assert.rejects(c.legacy.$executeRaw`UPDATE db_purchase SET jenis_pembelian='Reguler' WHERE id=${CONSIGNMENT}`, /NX_WRITER_FENCED purchase/);
+    // Legacy rebuilds the supplier projection after a consignment payment, so it may write it while it owns consignment.
+    await rolledBack(c.legacy, projectionRow);
+    await move(c.operator, 1, 'consignment', 'frozen');
+    await assert.rejects(touchPurchase(c.legacy, CONSIGNMENT), /NX_WRITER_FENCED consignment/);
+    await assert.rejects(projectionRow(c.legacy), /NX_WRITER_FENCED purchase/);
+    // Next.js still writes the projection for the regular purchases it owns.
+    await rolledBack(c.writer, projectionRow);
+  } finally {
+    await restoreLegacy(c.operator, 1, 'consignment').catch(() => {});
     await c.close();
   }
 });

@@ -2,8 +2,10 @@
 -- Tables, function and triggers are additive. 004_writer_fence_rollback.sql removes the enforcement objects.
 --
 -- Ownership is recorded per company and domain:
---   purchase  db_purchase, db_purchaseitems, db_purchasepayments, db_purchasereturn, db_purchaseitemsreturn,
---             db_purchasepaymentsreturn, db_supplier_payments
+--   purchase     regular (Reguler) documents in db_purchase, db_purchaseitems, db_purchasepayments, db_purchasereturn,
+--                db_purchaseitemsreturn, db_purchasepaymentsreturn
+--   consignment  the same tables for Konsinyasi documents (D-05: Next.js does not write them, so this normally stays legacy)
+--   purchase or consignment  db_supplier_payments, a projection legacy rebuilds per supplier across both kinds
 --   stock     db_items.stock, db_stockentry, db_salesitems, db_salesitemsreturn (item lines of every stock source
 --             outside the purchase domain)
 -- Owners: legacy (default when no row exists), frozen (nobody writes), nextjs (only registered Next.js accounts).
@@ -25,7 +27,7 @@ CREATE TABLE IF NOT EXISTS nx_writer_fence (
   changed_by VARCHAR(100) NOT NULL,
   reason VARCHAR(500) NOT NULL,
   PRIMARY KEY (company_id, domain),
-  CONSTRAINT chk_nx_fence_domain CHECK (domain IN ('purchase', 'stock')),
+  CONSTRAINT chk_nx_fence_domain CHECK (domain IN ('purchase', 'consignment', 'stock')),
   CONSTRAINT chk_nx_fence_owner CHECK (owner IN ('legacy', 'frozen', 'nextjs'))
 ) ENGINE=InnoDB;
 
@@ -33,8 +35,14 @@ CREATE TABLE IF NOT EXISTS nx_writer_account (
   account VARCHAR(80) NOT NULL,
   domain VARCHAR(16) NOT NULL,
   PRIMARY KEY (account, domain),
-  CONSTRAINT chk_nx_account_domain CHECK (domain IN ('purchase', 'stock', 'operator'))
+  CONSTRAINT chk_nx_account_domain CHECK (domain IN ('purchase', 'consignment', 'stock', 'operator'))
 ) ENGINE=InnoDB;
+
+-- Installs made before the consignment domain existed get the widened checks; a rerun replaces them with themselves.
+ALTER TABLE nx_writer_fence DROP CONSTRAINT IF EXISTS chk_nx_fence_domain;
+ALTER TABLE nx_writer_fence ADD CONSTRAINT chk_nx_fence_domain CHECK (domain IN ('purchase', 'consignment', 'stock'));
+ALTER TABLE nx_writer_account DROP CONSTRAINT IF EXISTS chk_nx_account_domain;
+ALTER TABLE nx_writer_account ADD CONSTRAINT chk_nx_account_domain CHECK (domain IN ('purchase', 'consignment', 'stock', 'operator'));
 
 CREATE TABLE IF NOT EXISTS nx_writer_fence_log (
   id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
@@ -63,13 +71,40 @@ BEGIN
   IF p_company IS NOT NULL THEN
     SELECT owner INTO v_owner FROM nx_writer_fence WHERE company_id = p_company AND domain = p_domain LOCK IN SHARE MODE;
   END IF;
+  -- A registered Next.js purchase account also counts as a consignment writer, so a legacy-owned consignment domain
+  -- refuses it even though nobody registers accounts for consignment today.
   SELECT COUNT(*) INTO v_registered FROM nx_writer_account
-    WHERE account = SUBSTRING_INDEX(USER(), '@', 1) AND domain = p_domain;
+    WHERE account = SUBSTRING_INDEX(USER(), '@', 1) AND (domain = p_domain OR (p_domain = 'consignment' AND domain = 'purchase'));
   SET v_owner = COALESCE(v_owner, 'legacy');
   IF v_owner = 'frozen' THEN RETURN 0; END IF;
   IF v_owner = 'nextjs' THEN RETURN v_registered > 0; END IF;
-  IF p_domain = 'purchase' THEN RETURN v_registered = 0; END IF;
+  IF p_domain IN ('purchase', 'consignment') THEN RETURN v_registered = 0; END IF;
   RETURN 1;
+END//
+
+-- Konsinyasi documents form their own domain; anything else, including a missing header, is a regular purchase.
+DROP FUNCTION IF EXISTS nx_purchase_domain//
+CREATE FUNCTION nx_purchase_domain(p_kind VARCHAR(32)) RETURNS VARCHAR(16) DETERMINISTIC NO SQL
+  RETURN IF(p_kind = 'Konsinyasi', 'consignment', 'purchase')//
+
+DROP PROCEDURE IF EXISTS nx_fence_assert//
+CREATE PROCEDURE nx_fence_assert(p_company INT, p_domain VARCHAR(16)) NOT DETERMINISTIC READS SQL DATA SQL SECURITY DEFINER
+BEGIN
+  DECLARE v_message VARCHAR(64);
+  IF nx_writer_permitted(p_company, p_domain) = 0 THEN
+    SET v_message = CONCAT('NX_WRITER_FENCED ', p_domain);
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = v_message;
+  END IF;
+END//
+
+-- The supplier payment projection is rebuilt by legacy after any payment of either kind, so it accepts whoever owns
+-- regular or consignment purchases for the company. db_purchasepayments stays the source of truth.
+DROP PROCEDURE IF EXISTS nx_fence_assert_projection//
+CREATE PROCEDURE nx_fence_assert_projection(p_company INT) NOT DETERMINISTIC READS SQL DATA SQL SECURITY DEFINER
+BEGIN
+  IF nx_writer_permitted(p_company, 'purchase') = 0 AND nx_writer_permitted(p_company, 'consignment') = 0 THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'NX_WRITER_FENCED purchase';
+  END IF;
 END//
 
 -- Only the schema owner that defined these objects, or an account it registered as operator, may change ownership
@@ -126,119 +161,92 @@ CREATE TRIGGER nx_fence_au AFTER UPDATE ON nx_writer_fence FOR EACH ROW
   INSERT INTO nx_writer_fence_log (company_id, domain, from_owner, to_owner, epoch, changed_at, changed_by, session_account, reason)
   VALUES (NEW.company_id, NEW.domain, OLD.owner, NEW.owner, NEW.epoch, NEW.changed_at, NEW.changed_by, USER(), NEW.reason)//
 
--- Purchase domain. Child rows resolve the company from their header because legacy payment inserts omit company_id.
+-- Purchase and consignment domains. Child rows resolve company and kind from their header because legacy payment
+-- inserts omit company_id. An update checks the row before and after, so moving a row across documents or kinds needs
+-- both owners.
 DROP TRIGGER IF EXISTS nx_fence_purchase_bi//
 CREATE TRIGGER nx_fence_purchase_bi BEFORE INSERT ON db_purchase FOR EACH ROW
-  IF nx_writer_permitted(NEW.company_id, 'purchase') = 0 THEN
-    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'NX_WRITER_FENCED purchase';
-  END IF//
+  CALL nx_fence_assert(NEW.company_id, nx_purchase_domain(NEW.jenis_pembelian))//
 DROP TRIGGER IF EXISTS nx_fence_purchase_bu//
-CREATE TRIGGER nx_fence_purchase_bu BEFORE UPDATE ON db_purchase FOR EACH ROW
-  IF nx_writer_permitted(OLD.company_id, 'purchase') = 0 OR nx_writer_permitted(NEW.company_id, 'purchase') = 0 THEN
-    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'NX_WRITER_FENCED purchase';
-  END IF//
+CREATE TRIGGER nx_fence_purchase_bu BEFORE UPDATE ON db_purchase FOR EACH ROW BEGIN
+  CALL nx_fence_assert(OLD.company_id, nx_purchase_domain(OLD.jenis_pembelian));
+  CALL nx_fence_assert(NEW.company_id, nx_purchase_domain(NEW.jenis_pembelian));
+END//
 DROP TRIGGER IF EXISTS nx_fence_purchase_bd//
 CREATE TRIGGER nx_fence_purchase_bd BEFORE DELETE ON db_purchase FOR EACH ROW
-  IF nx_writer_permitted(OLD.company_id, 'purchase') = 0 THEN
-    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'NX_WRITER_FENCED purchase';
-  END IF//
+  CALL nx_fence_assert(OLD.company_id, nx_purchase_domain(OLD.jenis_pembelian))//
 
 DROP TRIGGER IF EXISTS nx_fence_purchaseitems_bi//
 CREATE TRIGGER nx_fence_purchaseitems_bi BEFORE INSERT ON db_purchaseitems FOR EACH ROW
-  IF nx_writer_permitted(COALESCE((SELECT h.company_id FROM db_purchase h WHERE h.id = NEW.purchase_id), NEW.company_id), 'purchase') = 0 THEN
-    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'NX_WRITER_FENCED purchase';
-  END IF//
+  CALL nx_fence_assert(COALESCE((SELECT h.company_id FROM db_purchase h WHERE h.id = NEW.purchase_id), NEW.company_id), nx_purchase_domain((SELECT h.jenis_pembelian FROM db_purchase h WHERE h.id = NEW.purchase_id)))//
 DROP TRIGGER IF EXISTS nx_fence_purchaseitems_bu//
-CREATE TRIGGER nx_fence_purchaseitems_bu BEFORE UPDATE ON db_purchaseitems FOR EACH ROW
-  IF nx_writer_permitted(COALESCE((SELECT h.company_id FROM db_purchase h WHERE h.id = OLD.purchase_id), OLD.company_id), 'purchase') = 0
-     OR nx_writer_permitted(COALESCE((SELECT h.company_id FROM db_purchase h WHERE h.id = NEW.purchase_id), NEW.company_id), 'purchase') = 0 THEN
-    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'NX_WRITER_FENCED purchase';
-  END IF//
+CREATE TRIGGER nx_fence_purchaseitems_bu BEFORE UPDATE ON db_purchaseitems FOR EACH ROW BEGIN
+  CALL nx_fence_assert(COALESCE((SELECT h.company_id FROM db_purchase h WHERE h.id = OLD.purchase_id), OLD.company_id), nx_purchase_domain((SELECT h.jenis_pembelian FROM db_purchase h WHERE h.id = OLD.purchase_id)));
+  CALL nx_fence_assert(COALESCE((SELECT h.company_id FROM db_purchase h WHERE h.id = NEW.purchase_id), NEW.company_id), nx_purchase_domain((SELECT h.jenis_pembelian FROM db_purchase h WHERE h.id = NEW.purchase_id)));
+END//
 DROP TRIGGER IF EXISTS nx_fence_purchaseitems_bd//
 CREATE TRIGGER nx_fence_purchaseitems_bd BEFORE DELETE ON db_purchaseitems FOR EACH ROW
-  IF nx_writer_permitted(COALESCE((SELECT h.company_id FROM db_purchase h WHERE h.id = OLD.purchase_id), OLD.company_id), 'purchase') = 0 THEN
-    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'NX_WRITER_FENCED purchase';
-  END IF//
+  CALL nx_fence_assert(COALESCE((SELECT h.company_id FROM db_purchase h WHERE h.id = OLD.purchase_id), OLD.company_id), nx_purchase_domain((SELECT h.jenis_pembelian FROM db_purchase h WHERE h.id = OLD.purchase_id)))//
 
 DROP TRIGGER IF EXISTS nx_fence_purchasepayments_bi//
 CREATE TRIGGER nx_fence_purchasepayments_bi BEFORE INSERT ON db_purchasepayments FOR EACH ROW
-  IF nx_writer_permitted(COALESCE((SELECT h.company_id FROM db_purchase h WHERE h.id = NEW.purchase_id), NEW.company_id), 'purchase') = 0 THEN
-    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'NX_WRITER_FENCED purchase';
-  END IF//
+  CALL nx_fence_assert(COALESCE((SELECT h.company_id FROM db_purchase h WHERE h.id = NEW.purchase_id), NEW.company_id), nx_purchase_domain((SELECT h.jenis_pembelian FROM db_purchase h WHERE h.id = NEW.purchase_id)))//
 DROP TRIGGER IF EXISTS nx_fence_purchasepayments_bu//
-CREATE TRIGGER nx_fence_purchasepayments_bu BEFORE UPDATE ON db_purchasepayments FOR EACH ROW
-  IF nx_writer_permitted(COALESCE((SELECT h.company_id FROM db_purchase h WHERE h.id = OLD.purchase_id), OLD.company_id), 'purchase') = 0 THEN
-    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'NX_WRITER_FENCED purchase';
-  END IF//
+CREATE TRIGGER nx_fence_purchasepayments_bu BEFORE UPDATE ON db_purchasepayments FOR EACH ROW BEGIN
+  CALL nx_fence_assert(COALESCE((SELECT h.company_id FROM db_purchase h WHERE h.id = OLD.purchase_id), OLD.company_id), nx_purchase_domain((SELECT h.jenis_pembelian FROM db_purchase h WHERE h.id = OLD.purchase_id)));
+  CALL nx_fence_assert(COALESCE((SELECT h.company_id FROM db_purchase h WHERE h.id = NEW.purchase_id), NEW.company_id), nx_purchase_domain((SELECT h.jenis_pembelian FROM db_purchase h WHERE h.id = NEW.purchase_id)));
+END//
 DROP TRIGGER IF EXISTS nx_fence_purchasepayments_bd//
 CREATE TRIGGER nx_fence_purchasepayments_bd BEFORE DELETE ON db_purchasepayments FOR EACH ROW
-  IF nx_writer_permitted(COALESCE((SELECT h.company_id FROM db_purchase h WHERE h.id = OLD.purchase_id), OLD.company_id), 'purchase') = 0 THEN
-    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'NX_WRITER_FENCED purchase';
-  END IF//
+  CALL nx_fence_assert(COALESCE((SELECT h.company_id FROM db_purchase h WHERE h.id = OLD.purchase_id), OLD.company_id), nx_purchase_domain((SELECT h.jenis_pembelian FROM db_purchase h WHERE h.id = OLD.purchase_id)))//
 
 DROP TRIGGER IF EXISTS nx_fence_purchasereturn_bi//
 CREATE TRIGGER nx_fence_purchasereturn_bi BEFORE INSERT ON db_purchasereturn FOR EACH ROW
-  IF nx_writer_permitted(COALESCE((SELECT h.company_id FROM db_purchase h WHERE h.id = NEW.purchase_id), NEW.company_id), 'purchase') = 0 THEN
-    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'NX_WRITER_FENCED purchase';
-  END IF//
+  CALL nx_fence_assert(COALESCE((SELECT h.company_id FROM db_purchase h WHERE h.id = NEW.purchase_id), NEW.company_id), nx_purchase_domain((SELECT h.jenis_pembelian FROM db_purchase h WHERE h.id = NEW.purchase_id)))//
 DROP TRIGGER IF EXISTS nx_fence_purchasereturn_bu//
-CREATE TRIGGER nx_fence_purchasereturn_bu BEFORE UPDATE ON db_purchasereturn FOR EACH ROW
-  IF nx_writer_permitted(COALESCE((SELECT h.company_id FROM db_purchase h WHERE h.id = OLD.purchase_id), OLD.company_id), 'purchase') = 0 THEN
-    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'NX_WRITER_FENCED purchase';
-  END IF//
+CREATE TRIGGER nx_fence_purchasereturn_bu BEFORE UPDATE ON db_purchasereturn FOR EACH ROW BEGIN
+  CALL nx_fence_assert(COALESCE((SELECT h.company_id FROM db_purchase h WHERE h.id = OLD.purchase_id), OLD.company_id), nx_purchase_domain((SELECT h.jenis_pembelian FROM db_purchase h WHERE h.id = OLD.purchase_id)));
+  CALL nx_fence_assert(COALESCE((SELECT h.company_id FROM db_purchase h WHERE h.id = NEW.purchase_id), NEW.company_id), nx_purchase_domain((SELECT h.jenis_pembelian FROM db_purchase h WHERE h.id = NEW.purchase_id)));
+END//
 DROP TRIGGER IF EXISTS nx_fence_purchasereturn_bd//
 CREATE TRIGGER nx_fence_purchasereturn_bd BEFORE DELETE ON db_purchasereturn FOR EACH ROW
-  IF nx_writer_permitted(COALESCE((SELECT h.company_id FROM db_purchase h WHERE h.id = OLD.purchase_id), OLD.company_id), 'purchase') = 0 THEN
-    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'NX_WRITER_FENCED purchase';
-  END IF//
+  CALL nx_fence_assert(COALESCE((SELECT h.company_id FROM db_purchase h WHERE h.id = OLD.purchase_id), OLD.company_id), nx_purchase_domain((SELECT h.jenis_pembelian FROM db_purchase h WHERE h.id = OLD.purchase_id)))//
 
 DROP TRIGGER IF EXISTS nx_fence_purchaseitemsreturn_bi//
 CREATE TRIGGER nx_fence_purchaseitemsreturn_bi BEFORE INSERT ON db_purchaseitemsreturn FOR EACH ROW
-  IF nx_writer_permitted(COALESCE((SELECT r.company_id FROM db_purchasereturn r WHERE r.id = NEW.return_id), NEW.company_id), 'purchase') = 0 THEN
-    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'NX_WRITER_FENCED purchase';
-  END IF//
+  CALL nx_fence_assert(COALESCE((SELECT x.company_id FROM db_purchasereturn x WHERE x.id = NEW.return_id), NEW.company_id), nx_purchase_domain((SELECT h.jenis_pembelian FROM db_purchasereturn x JOIN db_purchase h ON h.id = x.purchase_id WHERE x.id = NEW.return_id)))//
 DROP TRIGGER IF EXISTS nx_fence_purchaseitemsreturn_bu//
-CREATE TRIGGER nx_fence_purchaseitemsreturn_bu BEFORE UPDATE ON db_purchaseitemsreturn FOR EACH ROW
-  IF nx_writer_permitted(COALESCE((SELECT r.company_id FROM db_purchasereturn r WHERE r.id = OLD.return_id), OLD.company_id), 'purchase') = 0 THEN
-    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'NX_WRITER_FENCED purchase';
-  END IF//
+CREATE TRIGGER nx_fence_purchaseitemsreturn_bu BEFORE UPDATE ON db_purchaseitemsreturn FOR EACH ROW BEGIN
+  CALL nx_fence_assert(COALESCE((SELECT x.company_id FROM db_purchasereturn x WHERE x.id = OLD.return_id), OLD.company_id), nx_purchase_domain((SELECT h.jenis_pembelian FROM db_purchasereturn x JOIN db_purchase h ON h.id = x.purchase_id WHERE x.id = OLD.return_id)));
+  CALL nx_fence_assert(COALESCE((SELECT x.company_id FROM db_purchasereturn x WHERE x.id = NEW.return_id), NEW.company_id), nx_purchase_domain((SELECT h.jenis_pembelian FROM db_purchasereturn x JOIN db_purchase h ON h.id = x.purchase_id WHERE x.id = NEW.return_id)));
+END//
 DROP TRIGGER IF EXISTS nx_fence_purchaseitemsreturn_bd//
 CREATE TRIGGER nx_fence_purchaseitemsreturn_bd BEFORE DELETE ON db_purchaseitemsreturn FOR EACH ROW
-  IF nx_writer_permitted(COALESCE((SELECT r.company_id FROM db_purchasereturn r WHERE r.id = OLD.return_id), OLD.company_id), 'purchase') = 0 THEN
-    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'NX_WRITER_FENCED purchase';
-  END IF//
+  CALL nx_fence_assert(COALESCE((SELECT x.company_id FROM db_purchasereturn x WHERE x.id = OLD.return_id), OLD.company_id), nx_purchase_domain((SELECT h.jenis_pembelian FROM db_purchasereturn x JOIN db_purchase h ON h.id = x.purchase_id WHERE x.id = OLD.return_id)))//
 
 DROP TRIGGER IF EXISTS nx_fence_purchasepaymentsreturn_bi//
 CREATE TRIGGER nx_fence_purchasepaymentsreturn_bi BEFORE INSERT ON db_purchasepaymentsreturn FOR EACH ROW
-  IF nx_writer_permitted(COALESCE((SELECT r.company_id FROM db_purchasereturn r WHERE r.id = NEW.return_id), NEW.company_id), 'purchase') = 0 THEN
-    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'NX_WRITER_FENCED purchase';
-  END IF//
+  CALL nx_fence_assert(COALESCE((SELECT x.company_id FROM db_purchasereturn x WHERE x.id = NEW.return_id), NEW.company_id), nx_purchase_domain((SELECT h.jenis_pembelian FROM db_purchasereturn x JOIN db_purchase h ON h.id = x.purchase_id WHERE x.id = NEW.return_id)))//
 DROP TRIGGER IF EXISTS nx_fence_purchasepaymentsreturn_bu//
-CREATE TRIGGER nx_fence_purchasepaymentsreturn_bu BEFORE UPDATE ON db_purchasepaymentsreturn FOR EACH ROW
-  IF nx_writer_permitted(COALESCE((SELECT r.company_id FROM db_purchasereturn r WHERE r.id = OLD.return_id), OLD.company_id), 'purchase') = 0 THEN
-    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'NX_WRITER_FENCED purchase';
-  END IF//
+CREATE TRIGGER nx_fence_purchasepaymentsreturn_bu BEFORE UPDATE ON db_purchasepaymentsreturn FOR EACH ROW BEGIN
+  CALL nx_fence_assert(COALESCE((SELECT x.company_id FROM db_purchasereturn x WHERE x.id = OLD.return_id), OLD.company_id), nx_purchase_domain((SELECT h.jenis_pembelian FROM db_purchasereturn x JOIN db_purchase h ON h.id = x.purchase_id WHERE x.id = OLD.return_id)));
+  CALL nx_fence_assert(COALESCE((SELECT x.company_id FROM db_purchasereturn x WHERE x.id = NEW.return_id), NEW.company_id), nx_purchase_domain((SELECT h.jenis_pembelian FROM db_purchasereturn x JOIN db_purchase h ON h.id = x.purchase_id WHERE x.id = NEW.return_id)));
+END//
 DROP TRIGGER IF EXISTS nx_fence_purchasepaymentsreturn_bd//
 CREATE TRIGGER nx_fence_purchasepaymentsreturn_bd BEFORE DELETE ON db_purchasepaymentsreturn FOR EACH ROW
-  IF nx_writer_permitted(COALESCE((SELECT r.company_id FROM db_purchasereturn r WHERE r.id = OLD.return_id), OLD.company_id), 'purchase') = 0 THEN
-    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'NX_WRITER_FENCED purchase';
-  END IF//
+  CALL nx_fence_assert(COALESCE((SELECT x.company_id FROM db_purchasereturn x WHERE x.id = OLD.return_id), OLD.company_id), nx_purchase_domain((SELECT h.jenis_pembelian FROM db_purchasereturn x JOIN db_purchase h ON h.id = x.purchase_id WHERE x.id = OLD.return_id)))//
 
 DROP TRIGGER IF EXISTS nx_fence_supplier_payments_bi//
 CREATE TRIGGER nx_fence_supplier_payments_bi BEFORE INSERT ON db_supplier_payments FOR EACH ROW
-  IF nx_writer_permitted(COALESCE((SELECT s.company_id FROM db_suppliers s WHERE s.id = NEW.supplier_id), NEW.company_id), 'purchase') = 0 THEN
-    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'NX_WRITER_FENCED purchase';
-  END IF//
+  CALL nx_fence_assert_projection(COALESCE((SELECT s.company_id FROM db_suppliers s WHERE s.id = NEW.supplier_id), NEW.company_id))//
 DROP TRIGGER IF EXISTS nx_fence_supplier_payments_bu//
-CREATE TRIGGER nx_fence_supplier_payments_bu BEFORE UPDATE ON db_supplier_payments FOR EACH ROW
-  IF nx_writer_permitted(COALESCE((SELECT s.company_id FROM db_suppliers s WHERE s.id = OLD.supplier_id), OLD.company_id), 'purchase') = 0 THEN
-    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'NX_WRITER_FENCED purchase';
-  END IF//
+CREATE TRIGGER nx_fence_supplier_payments_bu BEFORE UPDATE ON db_supplier_payments FOR EACH ROW BEGIN
+  CALL nx_fence_assert_projection(COALESCE((SELECT s.company_id FROM db_suppliers s WHERE s.id = OLD.supplier_id), OLD.company_id));
+  CALL nx_fence_assert_projection(COALESCE((SELECT s.company_id FROM db_suppliers s WHERE s.id = NEW.supplier_id), NEW.company_id));
+END//
 DROP TRIGGER IF EXISTS nx_fence_supplier_payments_bd//
 CREATE TRIGGER nx_fence_supplier_payments_bd BEFORE DELETE ON db_supplier_payments FOR EACH ROW
-  IF nx_writer_permitted(COALESCE((SELECT s.company_id FROM db_suppliers s WHERE s.id = OLD.supplier_id), OLD.company_id), 'purchase') = 0 THEN
-    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'NX_WRITER_FENCED purchase';
-  END IF//
+  CALL nx_fence_assert_projection(COALESCE((SELECT s.company_id FROM db_suppliers s WHERE s.id = OLD.supplier_id), OLD.company_id))//
 
 -- Stock domain. The PPOB balance row is a separate wallet, not stock, and stays outside the fence.
 DROP TRIGGER IF EXISTS nx_fence_items_bu//

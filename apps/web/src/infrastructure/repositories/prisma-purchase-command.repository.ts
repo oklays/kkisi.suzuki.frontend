@@ -121,11 +121,13 @@ export class PrismaPurchaseCommandRepository implements PurchaseCommandRepositor
 
     const context: Context = { ...ctx, username: actor.username, today: day(now), now, company };
     const previous = 'purchaseId' in command ? await scopedHeader(tx, ctx, command.purchaseId) : null;
+    // D-05: consignment is refused before any metadata check, so a legacy Konsinyasi document never reads as a
+    // reconciliation problem. Its domain stays with legacy (004_writer_fence.sql).
+    if (('input' in command && command.input.kind !== 'Reguler') || (previous && previous.jenis_pembelian !== 'Reguler')) reject('UNSUPPORTED_POLICY', 'kind');
     if (previous && previous.version === null) reject('HISTORICAL_RECONCILIATION_REQUIRED');
     const expected = 'input' in command ? command.input.expectedVersion : command.expectedVersion;
     if (previous && Number(previous.version) !== expected) reject('VERSION_CONFLICT');
     if (previous?.state === 'reversed') reject('INVALID_TRANSITION');
-    if (('input' in command && command.input.kind !== 'Reguler') || (previous && previous.jenis_pembelian !== 'Reguler')) reject('UNSUPPORTED_POLICY', 'kind');
     const supplierId = 'input' in command ? command.input.supplierId : previous!.supplier_id;
     const suppliers = [...new Set([supplierId, ...(previous ? [previous.supplier_id] : [])])].sort((a, b) => a - b);
     const locked = await tx.$queryRaw<{ id: number }[]>(Prisma.sql`SELECT id FROM db_suppliers

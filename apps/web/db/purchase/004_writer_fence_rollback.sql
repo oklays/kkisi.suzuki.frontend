@@ -43,5 +43,8 @@ DROP TRIGGER IF EXISTS nx_fence_au;
 DROP TRIGGER IF EXISTS nx_account_bi;
 DROP TRIGGER IF EXISTS nx_account_bu;
 DROP TRIGGER IF EXISTS nx_account_bd;
+DROP PROCEDURE IF EXISTS nx_fence_assert;
+DROP PROCEDURE IF EXISTS nx_fence_assert_projection;
+DROP FUNCTION IF EXISTS nx_purchase_domain;
 DROP FUNCTION IF EXISTS nx_writer_permitted;
 DROP FUNCTION IF EXISTS nx_fence_admin;
