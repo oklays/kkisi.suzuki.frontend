@@ -13,6 +13,9 @@
 -- Every guarded write reads the fence row with a shared lock. An ownership change takes the exclusive lock, so it
 -- waits until every in-flight guarded transaction on that company ends, and every later write sees the new owner.
 
+-- Each trigger change needs an exclusive metadata lock on its table. Fail fast instead of queueing every POS query
+-- behind a long open transaction; the script is repeatable, so rerun it once the table is quiet.
+SET SESSION lock_wait_timeout = 3;
 CREATE TABLE IF NOT EXISTS nx_writer_fence (
   company_id INT NOT NULL,
   domain VARCHAR(16) NOT NULL,
