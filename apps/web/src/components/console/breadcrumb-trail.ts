@@ -14,7 +14,7 @@ export type CrumbIconKey = keyof typeof CRUMB_ICONS;
 export type TailCrumb = { label: string; href?: string; icon?: CrumbIconKey };
 
 /** Registry entries whose "new record" page is named after the action rather than a generic "Tambah". */
-const NEW_LABELS: Readonly<Record<string, string>> = { 'kosipa-members': 'Daftarkan anggota' };
+const NEW_LABELS: Readonly<Record<string, string>> = { 'kosipa-members': 'Daftarkan anggota', 'toko-purchase': 'Buat Pembelian' };
 
 /** Registry entries whose detail page has a more specific icon than the generic document. */
 const DETAIL_ICONS: Readonly<Record<string, LucideIcon>> = { 'kosipa-members': UserRound };
@@ -45,7 +45,7 @@ function deeperCrumbs(current: TrailEntry, pathname = ''): BreadcrumbItem[] {
   const base = current.href.split('?')[0];
   const rest = pathname.replace(/\/$/, '').slice(base.length).split('/').filter(Boolean);
   const detail = (href?: string): BreadcrumbItem => ({ label: 'Detail', href, icon: DETAIL_ICONS[current.id] ?? FileText, prefetch: href ? kosipaPrefetch(href) : undefined });
-  if (rest.length === 1 && rest[0] === 'baru') return [{ label: NEW_LABELS[current.id] ?? 'Tambah', icon: UserPlus }];
+  if (rest.length === 1 && (rest[0] === 'baru' || (current.id === 'toko-purchase' && rest[0] === 'new'))) return [{ label: NEW_LABELS[current.id] ?? 'Tambah', icon: UserPlus }];
   if (rest.length === 2 && rest[1] === 'ubah') return [detail(`${base}/${rest[0]}`), { label: 'Ubah', icon: Pencil }];
   return [detail()];
 }

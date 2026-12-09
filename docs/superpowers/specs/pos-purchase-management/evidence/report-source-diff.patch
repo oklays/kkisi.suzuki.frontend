@@ -1,0 +1,44 @@
+--- local/Reports_model.php
++++ deployed/Reports_model.php
+@@ -506,11 +506,7 @@
+ 
+ 		$tot_persedian = $so_old + $po_depo + $po_cash + $po_kredit;
+ 		$tot_hpp = $tot_persedian - $so;
+-		$sales_qris = $this->db->query("SELECT COALESCE(sum(a.grand_total))  AS tot_sales
+-				FROM db_sales a
+-				where a.sales_status='Final' and year(a.sales_date)='$tahun' 
+-				and  MONTH(a.sales_date)='$bulan' and a.payment_type='QRIS' $where_cabang ")->row()->tot_sales;
+-		$tot_sales = $sales_kredit + $sales_cash + $sales_qris;
++		$tot_sales = $sales_kredit + $sales_cash;
+ 		$total = $tot_sales - $tot_hpp;
+ 		$result = array(
+ 			'tot_persedia_awal' => rupiah($so_old),
+@@ -522,7 +518,6 @@
+ 			'tot_hpp' => rupiah($tot_hpp),
+ 			'tot_sales_kredit' => rupiah($sales_kredit),
+ 			'tot_sales_cash' => rupiah($sales_cash),
+-			'tot_sales_qris' => rupiah($sales_qris),
+ 			'tot_sales' => rupiah($tot_sales),
+ 			'total' => rupiah($total),
+ 
+@@ -623,11 +618,7 @@
+ 
+ 		$tot_persedian = $so_old + $po_depo + $po_cash + $po_kredit;
+ 		$tot_hpp = $tot_persedian - $so;
+-		$sales_qris = $this->db->query("SELECT COALESCE(sum(a.grand_total))  AS tot_sales
+-				FROM db_sales a
+-				where a.sales_status='Final' and year(a.sales_date)='$tahun' 
+-				and  MONTH(a.sales_date)='$bulan' and a.payment_type='QRIS' $where_cabang ")->row()->tot_sales;
+-		$tot_sales = $sales_kredit + $sales_cash + $sales_qris;
++		$tot_sales = $sales_kredit + $sales_cash;
+ 		$total = $tot_sales - $tot_hpp;
+ 		$result = array(
+ 			'tot_persedia_awal' => rupiah($so_old),
+@@ -639,7 +630,6 @@
+ 			'tot_hpp' => rupiah($tot_hpp),
+ 			'tot_sales_kredit' => rupiah($sales_kredit),
+ 			'tot_sales_cash' => rupiah($sales_cash),
+-			'tot_sales_qris' => rupiah($sales_qris),
+ 			'tot_sales' => rupiah($tot_sales),
+ 			'total' => rupiah($total),
+ 

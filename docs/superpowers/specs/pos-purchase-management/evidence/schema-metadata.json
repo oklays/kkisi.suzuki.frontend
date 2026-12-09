@@ -1,0 +1,122 @@
+{
+  "server": [
+    {
+      "version": "10.11.20-MariaDB-cll-lve",
+      "isolation_level": "REPEATABLE-READ",
+      "server_read_only": "0"
+    }
+  ],
+  "volumes": [
+    {
+      "TABLE_NAME": "db_purchaseitems",
+      "ENGINE": "InnoDB",
+      "TABLE_ROWS": "66894"
+    },
+    {
+      "TABLE_NAME": "products",
+      "ENGINE": "InnoDB",
+      "TABLE_ROWS": "17602"
+    },
+    {
+      "TABLE_NAME": "db_items",
+      "ENGINE": "InnoDB",
+      "TABLE_ROWS": "20443"
+    },
+    {
+      "TABLE_NAME": "db_supplier_payments",
+      "ENGINE": "InnoDB",
+      "TABLE_ROWS": "1761"
+    },
+    {
+      "TABLE_NAME": "db_purchase",
+      "ENGINE": "InnoDB",
+      "TABLE_ROWS": "5840"
+    },
+    {
+      "TABLE_NAME": "db_purchasereturn",
+      "ENGINE": "InnoDB",
+      "TABLE_ROWS": "783"
+    },
+    {
+      "TABLE_NAME": "db_purchaseitemsreturn",
+      "ENGINE": "InnoDB",
+      "TABLE_ROWS": "7238"
+    },
+    {
+      "TABLE_NAME": "db_purchasepayments",
+      "ENGINE": "InnoDB",
+      "TABLE_ROWS": "998"
+    },
+    {
+      "TABLE_NAME": "db_stockentry",
+      "ENGINE": "InnoDB",
+      "TABLE_ROWS": "3074"
+    },
+    {
+      "TABLE_NAME": "db_suppliers",
+      "ENGINE": "InnoDB",
+      "TABLE_ROWS": "236"
+    },
+    {
+      "TABLE_NAME": "db_salesitems",
+      "ENGINE": "InnoDB",
+      "TABLE_ROWS": "779501"
+    },
+    {
+      "TABLE_NAME": "db_purchasepaymentsreturn",
+      "ENGINE": "InnoDB",
+      "TABLE_ROWS": "0"
+    }
+  ],
+  "triggers": [],
+  "routines": [
+    {
+      "ROUTINE_NAME": "proc_hari_simpanan",
+      "ROUTINE_TYPE": "PROCEDURE"
+    },
+    {
+      "ROUTINE_NAME": "proc_outstanding_pinjman",
+      "ROUTINE_TYPE": "PROCEDURE"
+    },
+    {
+      "ROUTINE_NAME": "proc_simpanan",
+      "ROUTINE_TYPE": "PROCEDURE"
+    },
+    {
+      "ROUTINE_NAME": "proc_simpanan_outstanding",
+      "ROUTINE_TYPE": "PROCEDURE"
+    },
+    {
+      "ROUTINE_NAME": "proc_stock_opname",
+      "ROUTINE_TYPE": "PROCEDURE"
+    },
+    {
+      "ROUTINE_NAME": "xproc_report_outstanding_cicilan",
+      "ROUTINE_TYPE": "PROCEDURE"
+    },
+    {
+      "ROUTINE_NAME": "xproc_update_saldo_akhir",
+      "ROUTINE_TYPE": "PROCEDURE"
+    },
+    {
+      "ROUTINE_NAME": "x_proc_create_matrix",
+      "ROUTINE_TYPE": "PROCEDURE"
+    },
+    {
+      "ROUTINE_NAME": "x_proc_create_matrix_dtl",
+      "ROUTINE_TYPE": "PROCEDURE"
+    },
+    {
+      "ROUTINE_NAME": "x_proc_create_shu",
+      "ROUTINE_TYPE": "PROCEDURE"
+    }
+  ],
+  "unavailable_tables": {
+    "db_items_stock": {
+      "error": 1146
+    },
+    "db_rolepermissions": {
+      "error": 1146
+    }
+  }
+}

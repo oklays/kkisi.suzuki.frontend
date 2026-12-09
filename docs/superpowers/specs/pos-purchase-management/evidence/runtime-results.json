@@ -1,0 +1,23 @@
+{
+    "runtime": {
+        "php_cli": "5.6.40",
+        "ci_stricton": false
+    },
+    "session": [
+        {
+            "sql_mode": "NO_AUTO_CREATE_USER,NO_ENGINE_SUBSTITUTION",
+            "max_connections": "1000"
+        }
+    ],
+    "trigger_visibility": [],
+    "return_orphans": [
+        {
+            "n": "0"
+        }
+    ],
+    "return_over_qty": [
+        {
+            "n": "49"
+        }
+    ]
+}
