@@ -7,7 +7,7 @@ export type ConsoleIcon =
   // KOSIPA
   | 'overview' | 'members' | 'savings' | 'deposit' | 'shareLink' | 'voluntary' | 'memberRequests' | 'loans' | 'loanRegular' | 'loanBank' | 'loanCash' | 'loanFinancing' | 'loanSalary' | 'loanMortgage' | 'loanSettlement' | 'loanRollover' | 'loanAll' | 'installments' | 'payroll' | 'reportMembers' | 'reportSavings' | 'reportLoans' | 'reportPayroll' | 'quality'
   // TOKO & POS
-  | 'pos' | 'history' | 'returns' | 'products'
+  | 'pos' | 'history' | 'returns' | 'products' | 'purchase'
   // Warehouse and administration
   | 'stockOpname' | 'preview' | 'distribution' | 'mapping' | 'receiving' | 'identity' | 'masterData' | 'access'
   // sidebar footer actions that are not registry routes
@@ -73,6 +73,8 @@ export const CONSOLE_NAVIGATION: readonly ConsoleNavEntry[] = [
   { id: 'toko-sales', section: 'toko', label: 'Riwayat Transaksi', href: '/sales', order: 2, anyOf: ['toko.sales.view'], readiness: 'available', icon: 'history', excludePrefix: '/sales/returns', description: 'Cari transaksi dan cetak ulang struk' },
   { id: 'toko-returns', section: 'toko', label: 'Retur Penjualan', href: '/sales/returns', order: 3, anyOf: ['toko.returns.view'], readiness: 'available', icon: 'returns', description: 'Daftar dan detail retur cabang' },
   { id: 'toko-products', section: 'toko', label: 'Produk & Inventory', href: '/products', order: 4, anyOf: ['toko.products.view'], readiness: 'available', icon: 'products', description: 'Katalog produk cabang' },
+  { id: 'toko-purchase', section: 'toko', label: 'Pembelian', href: '/purchase', order: 5, anyOf: ['toko.purchase.view'], readiness: 'available', icon: 'purchase', excludePrefix: '/purchase/report', description: 'Riwayat pembelian supplier di cabang aktif' },
+  { id: 'toko-purchase-report', section: 'toko', label: 'Laporan Pembelian', href: '/purchase/report', order: 6, anyOf: ['toko.purchase.report'], readiness: 'available', icon: 'reportLoans' },
 
   { id: 'warehouse-inventory', section: 'warehouse', label: 'Warehouse & Stock Opname', href: '/inventory', order: 1, anyOf: ['toko.inventory.view'], readiness: 'available', icon: 'stockOpname', description: 'Master gudang dan stock opname cabang' },
   { id: 'warehouse-preview', section: 'warehouse', label: 'Pratinjau Warehouse (sintetis)', href: '/console/warehouse', order: 2, anyOf: ['warehouse.preview.view'], readiness: 'available', icon: 'preview', description: 'Pratinjau data SINTETIS; tidak terhubung ke Gudang atau stok TOKO' },
@@ -89,9 +91,13 @@ export const CONSOLE_NAVIGATION: readonly ConsoleNavEntry[] = [
 const WRITE_FOUNDATION_ENTRIES = new Set(['settings-kosipa-access']);
 
 /** Registry minus entries whose deployment flag is off. The flag is read by the caller (server side); every page still enforces its own gate. */
-export function deployedNavigation(publicSavingsConsole: boolean, kosipaWriteFoundation = false): readonly ConsoleNavEntry[] {
-  if (publicSavingsConsole && kosipaWriteFoundation) return CONSOLE_NAVIGATION;
-  return CONSOLE_NAVIGATION.filter((e) => (publicSavingsConsole || e.id !== 'kosipa-public-savings') && (kosipaWriteFoundation || !WRITE_FOUNDATION_ENTRIES.has(e.id)));
+/** Entries hidden until the Pembelian module flag (PURCHASE_MODULE_ENABLED) is on. */
+const PURCHASE_ENTRIES = new Set(['toko-purchase', 'toko-purchase-report']);
+
+export function deployedNavigation(publicSavingsConsole: boolean, kosipaWriteFoundation = false, purchaseModule = false): readonly ConsoleNavEntry[] {
+  if (publicSavingsConsole && kosipaWriteFoundation && purchaseModule) return CONSOLE_NAVIGATION;
+  return CONSOLE_NAVIGATION.filter((e) => (publicSavingsConsole || e.id !== 'kosipa-public-savings') &&
+    (kosipaWriteFoundation || !WRITE_FOUNDATION_ENTRIES.has(e.id)) && (purchaseModule || !PURCHASE_ENTRIES.has(e.id)));
 }
 
 /** Dashboard module cards: which sections form a module and how it is described. */

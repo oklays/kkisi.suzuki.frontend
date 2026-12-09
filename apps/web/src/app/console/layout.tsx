@@ -5,6 +5,7 @@ import { ConsoleFrame, type ConsoleNavGroup } from '@/components/console/Console
 import { SIDEBAR_COOKIE, SIDEBAR_THEME_COOKIE, parseSidebarPrefs } from '@/components/console/sidebar/prefs';
 import { deployedNavigation, SECTION_LABELS } from '@/features/console/navigation';
 import { publicSavingsConsoleEnabled } from '@/features/public-savings/flags';
+import { purchaseModuleEnabled } from '@/features/purchase/flags';
 import { kosipaWriteGrantsEnabled } from '@/infrastructure/console/kosipa-ownership';
 import { requireConsoleSession } from '@/infrastructure/auth/page-guard';
 import { consoleEnabled } from '@/infrastructure/console/flags';
@@ -33,7 +34,7 @@ export default async function ConsoleLayout({ children }: { children: React.Reac
     viewer = { userId: ctx.userId, userName: ctx.userName, branchName: company?.name ?? 'Cabang', companyId: ctx.companyId,
       canSwitchBranch: ctx.canSwitchBranch, companies, csrfToken: services.keys.csrfToken(ctx.sidHash) };
   } catch { return <Unavailable />; }
-  const entries = deployedNavigation(publicSavingsConsoleEnabled(), kosipaWriteGrantsEnabled()).filter((e) => !(auth.cashier && e.id === 'dashboard'));
+  const entries = deployedNavigation(publicSavingsConsoleEnabled(), kosipaWriteGrantsEnabled(), purchaseModuleEnabled()).filter((e) => !(auth.cashier && e.id === 'dashboard'));
   const groups: ConsoleNavGroup[] = visibleNavigation(entries, capabilities)
     .map((g) => ({ section: g.section, label: SECTION_LABELS[g.section], items: g.items }));
   const jar = await cookies();

@@ -17,6 +17,8 @@
     "./pos/sale": "./src/pos/sale.ts",
     "./pos/receipt": "./src/pos/receipt.ts",
     "./pos/payment-method": "./src/pos/payment-method.ts",
+    "./purchase": "./src/purchase/index.ts",
+    "./purchase/history": "./src/purchase/history.ts",
     "./sales/history": "./src/sales/history.ts",
     "./sales/export": "./src/sales/export.ts",
     "./sales/return": "./src/sales/return.ts",

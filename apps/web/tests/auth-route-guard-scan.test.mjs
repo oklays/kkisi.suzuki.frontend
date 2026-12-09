@@ -96,7 +96,8 @@ test('every state-changing handler demands CSRF (guard csrf:true or its own orig
     if (/export\s+async\s+function\s+(POST|PUT|PATCH|DELETE)\b/.test(src)) mutating.push(file);
     if (/export\s+async\s+function\s+GET\b/.test(src)) {
       const h = handlerSource(src, 'GET');
-      assert.doesNotMatch(h, /\.(create|revoke|revokeAll|setCompany|purge|recordFailure|clear|touch)\(/, `GET route ${rel(file)} must not write`);
+      // pdf-lib's PDFDocument.create() builds an in-memory document; it is not a persistence write.
+      assert.doesNotMatch(h, /(?<!PDFDocument)\.(create|revoke|revokeAll|setCompany|purge|recordFailure|clear|touch)\(/, `GET route ${rel(file)} must not write`);
     }
   }
   for (const file of mutating) {
@@ -146,11 +147,12 @@ test('no code path reads a company from the client or from POS_COMPANY_ID', () =
     const src = readFileSync(file, 'utf8');
     assert.doesNotMatch(src, /POS_COMPANY_ID/, rel(file));
     assert.doesNotMatch(src, /searchParams\.get\(['"](company_?id|companyId)['"]\)/i, rel(file));
-    if (!['src/infrastructure/db/prisma-pos-write.ts','src/infrastructure/db/prisma-register-write.ts','src/infrastructure/db/prisma-inventory-write.ts','src/infrastructure/db/prisma-product-write.ts','src/infrastructure/db/prisma-return-write.ts','src/infrastructure/db/prisma-kosipa-master-write.ts'].includes(rel(file))) assert.doesNotMatch(src, /DATABASE_URL(?:_REGISTER|_INVENTORY|_PRODUCT|_RETURN|_KOSIPA_MASTER)?_WRITE/, rel(file));
+    if (!['src/infrastructure/db/prisma-pos-write.ts','src/infrastructure/db/prisma-register-write.ts','src/infrastructure/db/prisma-inventory-write.ts','src/infrastructure/db/prisma-product-write.ts','src/infrastructure/db/prisma-return-write.ts','src/infrastructure/db/prisma-kosipa-master-write.ts','src/infrastructure/db/prisma-purchase-write.ts'].includes(rel(file))) assert.doesNotMatch(src, /DATABASE_URL(?:_REGISTER|_INVENTORY|_PRODUCT|_RETURN|_KOSIPA_MASTER|_PURCHASE)?_WRITE/, rel(file));
     if (!rel(file).startsWith('src/infrastructure/db/') && rel(file) !== 'src/infrastructure/console/services.ts') assert.doesNotMatch(src, /prisma-kosipa-master-write/, `${rel(file)} cannot import the KOSIPA master write client`);
     if (!rel(file).startsWith('src/infrastructure/db/') && !rel(file).startsWith('src/infrastructure/pos/')) assert.doesNotMatch(src, /prisma-pos-write/, `${rel(file)} cannot import the write client`);
     if (!rel(file).startsWith('src/infrastructure/db/') && !rel(file).startsWith('src/infrastructure/inventory/')) assert.doesNotMatch(src, /prisma-inventory-write/, `${rel(file)} cannot import the inventory write client`);
     if (!rel(file).startsWith('src/infrastructure/db/') && rel(file) !== 'src/infrastructure/sales/return-handlers.ts') assert.doesNotMatch(src, /prisma-return-write/, `${rel(file)} cannot import the sales return write client`);
+    if (!rel(file).startsWith('src/infrastructure/db/') && !['src/infrastructure/purchase/command-handlers.ts','src/infrastructure/purchase/command-availability.ts'].includes(rel(file))) assert.doesNotMatch(src, /prisma-purchase-write/, `${rel(file)} cannot import the purchase write client`);
     if (!rel(file).startsWith('src/infrastructure/db/') && !rel(file).startsWith('src/infrastructure/products/') && !['src/infrastructure/repositories/prisma-product-edit.repository.ts','src/infrastructure/repositories/prisma-product-add.repository.ts'].includes(rel(file))) assert.doesNotMatch(src, /prisma-product-write/, `${rel(file)} cannot import the product write client`);
   }
 });

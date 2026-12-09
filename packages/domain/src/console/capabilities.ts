@@ -14,6 +14,8 @@ export const TOKO_CAPABILITIES = [
   'toko.inventory.view',
   'toko.inventory.so',
   'toko.inventory.warehouse',
+  'toko.purchase.view',
+  'toko.purchase.report',
 ] as const;
 
 export type TokoCapability = (typeof TOKO_CAPABILITIES)[number];
@@ -89,7 +91,7 @@ export type CapabilitySet = ReadonlySet<Capability>;
 /** Every db_permissions slug the TOKO mapping reads; resolved in one batched query. */
 export const TOKO_PERMISSION_SLUGS = [
   'sales_add', 'sales_view', 'sales_payment_view', 'sales_return_view', 'sales_return_add',
-  'items_view', 'items_add', 'items_edit', 'inventory_so', 'inventory_view',
+  'items_view', 'items_add', 'items_edit', 'inventory_so', 'inventory_view', 'purchase_view', 'purchase_report',
 ] as const;
 export type TokoPermissionSlug = (typeof TOKO_PERMISSION_SLUGS)[number];
 
@@ -121,6 +123,8 @@ export function tokoCapabilities(granted: ReadonlySet<string>, canSwitchBranch: 
   if (so) out.add('toko.inventory.so');
   if (warehouse) out.add('toko.inventory.warehouse');
   if (so || warehouse) out.add('toko.inventory.view');
+  if (has('purchase_view')) out.add('toko.purchase.view');
+  if (has('purchase_report')) out.add('toko.purchase.report');
   return out;
 }
 
@@ -134,7 +138,7 @@ export function iamCapabilities(granted: ReadonlySet<string>, canSwitchBranch: b
 }
 
 /** Capabilities that make a user more than a cashier; their absence routes a fresh login straight to /pos. */
-const MANAGEMENT: readonly Capability[] = ['toko.products.view', 'toko.inventory.view', ...KOSIPA_CAPABILITIES, ...IAM_CAPABILITIES];
+const MANAGEMENT: readonly Capability[] = ['toko.products.view', 'toko.inventory.view', 'toko.purchase.view', 'toko.purchase.report', ...KOSIPA_CAPABILITIES, ...IAM_CAPABILITIES];
 
 export type LandingInput = { capabilities: CapabilitySet; consoleEnabled: boolean };
 

@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { LogOut } from "lucide-react";
+import { BEFORE_BRANCH_CHANGE, BRANCH_CHANGED } from "@/features/pos/session-events";
 import type { PosSession } from "@/features/pos/types";
 
 async function post(path: string, csrfToken: string, body: unknown): Promise<Response> {
@@ -20,11 +21,11 @@ export function SessionControls({ session }: { session: PosSession }) {
   }
 
   async function switchBranch(companyId: number) {
-    if (companyId === session.companyId) return;
+    if (companyId === session.companyId || !window.dispatchEvent(new Event(BEFORE_BRANCH_CHANGE, { cancelable: true }))) return;
     setBusy(true); setMessage("");
     try {
       const response = await post("/api/auth/company", session.csrfToken, { companyId });
-      if (response.ok) { window.location.reload(); return; }
+      if (response.ok) { window.dispatchEvent(new Event(BRANCH_CHANGED)); window.location.reload(); return; }
       setMessage(response.status === 403 ? "Tutup sesi kasir yang terbuka di cabang lain lebih dulu." : "Cabang tidak dapat dipilih.");
     } catch { setMessage("Cabang tidak dapat dipilih."); }
     setBusy(false);
