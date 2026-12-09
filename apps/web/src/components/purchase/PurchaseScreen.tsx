@@ -1,7 +1,8 @@
 import Link from 'next/link';
-import { Plus, Search, SlidersHorizontal } from 'lucide-react';
+import { Download, Plus, Search, SlidersHorizontal } from 'lucide-react';
 import { PURCHASE_HISTORY_STATUSES, type PurchaseQuery } from '@koperasi/domain/purchase/history';
 import type { PurchasePage } from '@koperasi/application/purchase/history';
+import { PURCHASE_EXPORT_MAX_ROWS } from '@koperasi/application/purchase/report-export';
 import { PageBreadcrumbs } from '@/components/console/PageBreadcrumbs';
 import {
   PurchaseMessage, PurchasePaginationBar, PurchaseStatus, purchaseDate, purchaseMoney, purchaseNumber,
@@ -15,6 +16,15 @@ function toURL(query: PurchaseQuery, path: string, page: number): string {
     if (value !== '' && value !== null) params.set(key, String(value));
   }
   return `${path}?${params}`;
+}
+
+/** The export takes the report's filters only; it always covers the whole filtered range, not the visible page. */
+function exportURL(query: PurchaseQuery): string {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(query)) {
+    if (key !== 'page' && key !== 'pageSize' && value !== '' && value !== null) params.set(key, String(value));
+  }
+  return `/api/purchase/report/export?${params}`;
 }
 
 export function PurchaseScreen({ query, result, report, viewPrices, viewDetail, canReport, canCreate, feedback }: {
@@ -37,6 +47,9 @@ export function PurchaseScreen({ query, result, report, viewPrices, viewDetail, 
       <div className="purchase-actions">
         {!report && canReport && <Link className="purchase-button" href={toURL(query, '/purchase/report', 1)} prefetch={false}>Laporan Pembelian</Link>}
         {!report && canCreate && <Link className="purchase-button purchase-button-primary" href="/purchase/new" prefetch={false}><Plus size={17} aria-hidden="true" />Buat Pembelian</Link>}
+        {report && result && result.pagination.total > 0 && (result.pagination.total <= PURCHASE_EXPORT_MAX_ROWS
+          ? <a className="purchase-button" href={exportURL(query)} download><Download size={17} aria-hidden="true" />Unduh Excel</a>
+          : <p className="purchase-export-limit">Lebih dari {PURCHASE_EXPORT_MAX_ROWS.toLocaleString('id-ID')} dokumen. Persempit rentang tanggal untuk mengunduh Excel.</p>)}
       </div>
     </header>
     {feedback === 'forbidden' ? <PurchaseMessage title="Akses ditolak" text="Akun Anda belum memiliki izin untuk membuka halaman ini." /> : <>

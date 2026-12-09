@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { inflateRawSync } from 'node:zlib';
 import { chromium } from 'playwright';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -7,6 +8,14 @@ const origin = new URL(process.env.APP_ORIGIN ?? 'http://127.0.0.1:3578');
 assert.equal(origin.hostname, '127.0.0.1', 'a disposable local purchase staging instance is required');
 assert.ok(process.env.PURCHASE_BROWSER_USER && process.env.PURCHASE_BROWSER_PASSWORD, 'provide disposable browser credentials');
 const screenshots = process.env.PURCHASE_BROWSER_SCREENSHOTS;
+
+/** First worksheet of an .xlsx: its local ZIP header sits right before the entry name (fixed 30-byte layout). */
+function worksheet(zip) {
+  const at = zip.indexOf('xl/worksheets/sheet1.xml');
+  assert.ok(at >= 30, 'workbook has a first worksheet');
+  const size = zip.readUInt32LE(at - 12), nameLength = zip.readUInt16LE(at - 4), extra = zip.readUInt16LE(at - 2);
+  return inflateRawSync(zip.subarray(at + nameLength + extra, at + nameLength + extra + size)).toString();
+}
 if (screenshots) await mkdir(screenshots, { recursive: true });
 const browser = await chromium.launch({ channel: 'chrome', headless: true, timeout: 120_000 });
 
@@ -62,6 +71,18 @@ try {
   await visit('/purchase/report?from=2026-12-01&to=2026-12-01&q=SYNTH-HISTORY');
   await page.getByRole('heading', { name: 'Laporan Pembelian', exact: true }).waitFor();
   await page.getByRole('link', { name: 'SYNTH-HISTORY-01' }).waitFor();
+  // D-07: the report downloads the whole filtered range as .xlsx through the real snapshot loader, company-scoped.
+  const download = page.getByRole('link', { name: 'Unduh Excel' });
+  assert.equal(await download.getAttribute('href'), '/api/purchase/report/export?from=2026-12-01&to=2026-12-01&q=SYNTH-HISTORY&sort=newest');
+  const workbook = await page.request.get(new URL(await download.getAttribute('href'), origin).href);
+  assert.equal(workbook.status(), 200);
+  assert.match(workbook.headers()['content-type'], /spreadsheetml\.sheet$/);
+  assert.match(workbook.headers()['cache-control'], /no-store/);
+  const zipped = await workbook.body();
+  assert.equal(zipped.subarray(0, 2).toString(), 'PK');
+  const sheet = worksheet(zipped);
+  assert.match(sheet, /SYNTH-HISTORY-01/);
+  assert.ok(!sheet.includes('SYNTH-HISTORY-02'), 'the second company never appears in the export');
   await visit('/purchase?from=2026-12-01&to=2026-12-01&q=SYNTH-DOES-NOT-EXIST');
   await page.getByRole('heading', { name: 'Belum ada pembelian untuk filter ini' }).waitFor();
 
@@ -121,7 +142,7 @@ try {
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${path} leaks horizontal scroll at 200% zoom`);
     await screenshot(page, `purchase-zoom200-${path.split('?')[0].replaceAll('/', '-').slice(1)}`);
   }
-  console.log('Purchase browser passed at 390/768/1280/1440 px and 200% zoom: company scope, list, details, two payment rows, report, and empty state.' +
+  console.log('Purchase browser passed at 390/768/1280/1440 px and 200% zoom: company scope, list, details, two payment rows, report with .xlsx export, and empty state.' +
     (process.env.PURCHASE_BROWSER_MUTATE === '1' ? ' Synthetic order created using the form and read back with versioned detail.' : '') +
     (process.env.PURCHASE_FINANCIAL_POLICY === 'baseline-v1' ? ' D-03 discounts and charges computed Rp2.550 in the form and on the saved document.' : ''));
 } finally {

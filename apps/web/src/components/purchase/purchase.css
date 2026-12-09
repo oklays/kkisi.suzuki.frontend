@@ -21,6 +21,7 @@
 .purchase-filter-more[open] summary::before { content: "▾"; }
 .purchase-filter-extra { grid-template-columns: repeat(5, minmax(0, 1fr)); padding: 4px 0 2px; }
 .purchase-actions, .purchase-pagination nav, .purchase-related-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.purchase-export-limit { margin: 0; max-width: 32ch; color: #475569; font-size: .875rem; }
 .purchase-button {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 44px; padding: 7px 12px; border-radius: 8px;
   color: #003399; background: #fff; border: 1px solid #7c899d; text-decoration: none; font-weight: 750; cursor: pointer;

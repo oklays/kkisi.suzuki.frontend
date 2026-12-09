@@ -6,6 +6,7 @@
   "exports": {
     "./purchase/commands": "./src/purchase/commands.ts",
     "./purchase/history": "./src/purchase/history.ts",
+    "./purchase/report-export": "./src/purchase/report-export.ts",
     "./inventory": "./src/inventory/index.ts",
     "./pos/catalog": "./src/pos/catalog.ts",
     "./pos/contracts": "./src/pos/contracts.ts",
