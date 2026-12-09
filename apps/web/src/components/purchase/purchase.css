@@ -154,3 +154,20 @@
   font: inherit; text-align: right; font-variant-numeric: tabular-nums; background: #fff; color: #17233b;
 }
 .purchase-revision-quantity:focus-visible { outline: 3px solid #3265bd; outline-offset: 2px; }
+
+.purchase-discount-field { display: grid; gap: 5px; min-width: 0; }
+.purchase-discount-field small { color: #475569; }
+.purchase-discount-pair { display: grid; grid-template-columns: minmax(56px, auto) minmax(0, 1fr); gap: 6px; }
+.purchase-discount-pair select, .purchase-discount-pair input {
+  min-height: 44px; min-width: 0; padding: 8px 10px; border-radius: 7px; background: #fff; color: #17233b; border: 1px solid #7c899d;
+}
+.purchase-discount-pair select:focus-visible, .purchase-discount-pair input:focus-visible { outline: 3px solid #1d4ed8; outline-offset: 1px; }
+.purchase-breakdown { display: grid; gap: 4px; margin: 8px 0 0; padding: 8px 0 0; border-top: 1px solid #d8e0ea; }
+.purchase-breakdown > div { display: flex; justify-content: space-between; gap: 12px; }
+.purchase-breakdown dt { color: #475569; }
+.purchase-breakdown dd { margin: 0; font-variant-numeric: tabular-nums; }
+@media (min-width: 1051px) {
+  .purchase-entry-line-discount {
+    grid-template-columns: minmax(0,1.4fr) minmax(60px,.45fr) minmax(0,.65fr) minmax(0,.9fr) minmax(0,1.1fr) minmax(0,.9fr) minmax(0,.9fr);
+  }
+}

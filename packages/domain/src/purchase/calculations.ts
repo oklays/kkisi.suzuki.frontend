@@ -19,7 +19,7 @@ type PurchaseCalculationInput = Pick<SavePurchase, 'headerDiscount' | 'headerCha
 };
 
 export type PurchaseFixturePolicy = {
-  readonly mode: 'synthetic-fixture';
+  readonly mode: 'synthetic-fixture' | 'baseline-v1';
   readonly fractionalSen: 'half-up';
   readonly finalRounding: 'none' | 'ceil-rupiah';
   readonly allowZeroPrice: boolean;
@@ -28,6 +28,19 @@ export type PurchaseFixturePolicy = {
 /** Candidate financial rules for the comparison fixtures in D-03, pending approval. */
 export const PURCHASE_FIXTURE_POLICY: PurchaseFixturePolicy = Object.freeze({
   mode: 'synthetic-fixture',
+  fractionalSen: 'half-up',
+  finalRounding: 'ceil-rupiah',
+  allowZeroPrice: false,
+});
+
+/**
+ * D-03 baseline v1, authorized for development and staging on 9 December 2026 (BUSINESS_RULES_FINAL.md):
+ * exact sen arithmetic, half-up at every proportional step, line discount before line tax, header discount on the
+ * discounted line subtotal with exclusive tax outside its base, untaxed or taxed other charges, then one ceiling to
+ * whole Rupiah. Every document records this mode so later rule changes never reinterpret posted amounts.
+ */
+export const PURCHASE_BASELINE_POLICY_V1: PurchaseFixturePolicy = Object.freeze({
+  mode: 'baseline-v1',
   fractionalSen: 'half-up',
   finalRounding: 'ceil-rupiah',
   allowZeroPrice: false,
@@ -129,7 +142,7 @@ function calculateLine(line: PurchaseLineInput, index: number, options: Purchase
 
 export function calculatePurchase(input: PurchaseCalculationInput, options: PurchaseCalculationOptions = {}): PurchaseTotals {
   if (options.fixturePolicy && (
-    options.fixturePolicy.mode !== 'synthetic-fixture' || options.fixturePolicy.fractionalSen !== 'half-up' ||
+    !['synthetic-fixture', 'baseline-v1'].includes(options.fixturePolicy.mode) || options.fixturePolicy.fractionalSen !== 'half-up' ||
     !['none', 'ceil-rupiah'].includes(options.fixturePolicy.finalRounding) ||
     typeof options.fixturePolicy.allowZeroPrice !== 'boolean'
   )) throw new PurchaseError('UNSUPPORTED_POLICY');
@@ -167,4 +180,51 @@ export function calculatePurchase(input: PurchaseCalculationInput, options: Purc
     totalSen: checkedSen(unroundedTotalSen + roundingSen, 'totalSen'),
     lines,
   };
+}
+
+function floorDiv(numerator: bigint, denominator: bigint): bigint {
+  const quotient = numerator / denominator;
+  return numerator % denominator !== BigInt(0) && (numerator < BigInt(0)) !== (denominator < BigInt(0)) ? quotient - BigInt(1) : quotient;
+}
+
+/**
+ * Splits a document total over its lines in proportion to each line total (largest remainder, earlier line first on
+ * ties), so header discount, charges, header tax and rounding belong to exactly one line each and the parts always
+ * add up to the total. Lines with no value share by quantity only when every line total is zero.
+ */
+export function allocatePurchaseTotal(totalSen: number, lines: readonly { totalSen: number; quantity: number }[]): number[] {
+  if (!Number.isSafeInteger(totalSen) || !lines.length) throw new PurchaseError('INVALID_INPUT', 'totalSen');
+  const byValue = lines.some((line) => line.totalSen > 0);
+  const weights = lines.map((line) => BigInt(byValue ? line.totalSen : line.quantity));
+  if (weights.some((weight) => weight < BigInt(0))) throw new PurchaseError('INVALID_INPUT', 'lines');
+  const whole = weights.reduce((sum, weight) => sum + weight, BigInt(0));
+  if (whole === BigInt(0)) throw new PurchaseError('INVALID_INPUT', 'lines');
+  const target = BigInt(totalSen);
+  const parts = weights.map((weight, index) => {
+    const raw = target * weight;
+    const base = floorDiv(raw, whole);
+    return { index, base, remainder: raw - base * whole };
+  });
+  let left = target - parts.reduce((sum, part) => sum + part.base, BigInt(0));
+  for (const part of [...parts].sort((a, b) => (a.remainder === b.remainder ? a.index - b.index : a.remainder > b.remainder ? -1 : 1))) {
+    if (left <= BigInt(0)) break;
+    part.base += BigInt(1);
+    left -= BigInt(1);
+  }
+  return parts.map((part) => Number(part.base));
+}
+
+/**
+ * Value of returning `returning` units of a line whose document share is `lineSen` for `quantity` units, after
+ * `already` units were returned. Cumulative half-up rounding makes successive partial returns add up exactly to the
+ * line share, so a full return or cancellation always nets the document to zero.
+ */
+export function purchaseReturnValueSen(lineSen: number, quantity: number, already: number, returning: number): number {
+  if (![lineSen, quantity, already, returning].every(Number.isSafeInteger) || quantity <= 0 || already < 0 || returning <= 0 ||
+    already + returning > quantity) throw new PurchaseError('RETURN_QUANTITY_EXCEEDED', 'lines');
+  const share = (units: number) => {
+    const denominator = BigInt(quantity);
+    return floorDiv(BigInt(lineSen) * BigInt(units) * BigInt(2) + denominator, denominator * BigInt(2));
+  };
+  return Number(share(already + returning) - share(already));
 }

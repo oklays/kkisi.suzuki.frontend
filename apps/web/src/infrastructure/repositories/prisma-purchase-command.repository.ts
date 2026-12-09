@@ -3,15 +3,16 @@ import { capLockWait } from '../db/lock-wait.ts';
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { toMinorUnits } from '@koperasi/domain/money';
 import {
-  assertPurchaseTransition, calculatePurchase, purchaseStockDeltas,
+  allocatePurchaseTotal, assertPurchaseTransition, calculatePurchase, purchaseReturnValueSen, purchaseStockDeltas,
   type PurchaseContext, type PurchaseCommandResult, type SavePurchase,
 } from '@koperasi/domain/purchase';
 import {
   purchaseCommandKey, purchaseCommandPermissions, type PurchaseCommand, type PurchaseCommandRepository,
   type PurchaseOperation,
 } from '@koperasi/application/purchase/commands';
+import { purchaseFinancialPolicy } from '../../features/purchase/financial-policy.ts';
 import {
-  activeTaxRates, dbc, lastId, lockItems, money, periodDate, postStock, recordPayment, reject, sourceLines,
+  activeTaxRates, assertOpenPeriod, dbc, lastId, lockItems, money, periodDate, postStock, recordPayment, reject, sourceLines,
   supplierBalance, updateBalance, writeHeader, writeLines, type Db, type Header, type Item, type SourceLine,
   type Totals,
 } from './purchase-command-sources.ts';
@@ -29,6 +30,11 @@ const months = ['I','II','III','IV','V','VI','VII','VIII','IX','X','XI','XII'];
 const day = (now: Date) => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Jakarta', year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
 const hash = (command: PurchaseCommand) => createHash('sha256').update(JSON.stringify(command)).digest();
 const returnBit = (header: Header) => header.return_bit === '1';
+
+// The database fence (004_writer_fence.sql) signals this marker when a write reaches a domain that this account does not own.
+function fenced(error: unknown) {
+  return String((error as { message?: unknown } | null)?.message ?? '').includes('NX_WRITER_FENCED');
+}
 
 function retryable(error: unknown) {
   const e = error as { code?: string; meta?: { code?: string } };
@@ -59,10 +65,12 @@ async function scopedHeader(db: Db, ctx: PurchaseContext, id: number): Promise<H
 export class PrismaPurchaseCommandRepository implements PurchaseCommandRepository {
   private readonly db: PrismaClient;
   private readonly checkpoint?: (stage: FaultStage) => void;
+  private readonly policy: ReturnType<typeof purchaseFinancialPolicy>;
 
-  constructor(db: PrismaClient, checkpoint?: (stage: FaultStage) => void) {
+  constructor(db: PrismaClient, checkpoint?: (stage: FaultStage) => void, policy = purchaseFinancialPolicy()) {
     this.db = db;
     this.checkpoint = checkpoint;
+    this.policy = policy;
   }
 
   async result(ctx: PurchaseContext, commandKey: string) {
@@ -78,6 +86,7 @@ export class PrismaPurchaseCommandRepository implements PurchaseCommandRepositor
           isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted, maxWait: 5000, timeout: 15000,
         });
       } catch (error) {
+        if (fenced(error)) reject('WRITER_FENCED');
         if (attempt >= 2 || !retryable(error)) throw error;
         await new Promise((resolve) => setTimeout(resolve, 20 * (attempt + 1) + Math.random() * 20));
       }
@@ -104,6 +113,11 @@ export class PrismaPurchaseCommandRepository implements PurchaseCommandRepositor
       if (saved.actor_id !== userId || saved.operation !== command.operation || !digest.equals(Buffer.from(saved.request_hash))) reject('KEY_CONFLICT');
       return { ...decode(saved).result, replayed: true };
     }
+    // A committed result stays recoverable during a freeze. New effects need current ownership. The shared lock makes an
+    // ownership transfer wait for this transaction, and the database triggers refuse the write even if this check is bypassed.
+    const [fence] = await tx.$queryRaw<{ owner: string }[]>`SELECT owner FROM nx_writer_fence
+      WHERE company_id=${companyId} AND domain='purchase' LOCK IN SHARE MODE`;
+    if (fence?.owner !== 'nextjs') reject('WRITER_FENCED');
 
     const context: Context = { ...ctx, username: actor.username, today: day(now), now, company };
     const previous = 'purchaseId' in command ? await scopedHeader(tx, ctx, command.purchaseId) : null;
@@ -170,7 +184,10 @@ export class PrismaPurchaseCommandRepository implements PurchaseCommandRepositor
     const input = command.input;
     assertPurchaseTransition(previous?.purchase_status ?? null, input.status, command.operation === 'edit' || command.operation === 'create' ? 'save' : command.operation);
     periodDate(input.purchaseDate, ctx.today, 'purchaseDate');
-    if (previous && (returnBit(previous) || money(previous.paid_amount) !== 0)) reject('UNSUPPORTED_POLICY');
+    // A returned document keeps its return valuation anchored to the original lines, so it cannot be rewritten.
+    // A paid document can be corrected: a lower total leaves a supplier credit, a higher one a remaining payable.
+    if (previous && returnBit(previous)) reject('UNSUPPORTED_POLICY');
+    if (previous && money(previous.paid_amount) !== 0 && command.operation !== 'correct') reject('UNSUPPORTED_POLICY');
     if (previous?.purchase_status === 'Received') {
       const replacementIds = new Set(input.lines.map((line) => line.itemId));
       if (input.purchaseDate !== previous.purchase_date || input.supplierId !== previous.supplier_id ||
@@ -181,21 +198,24 @@ export class PrismaPurchaseCommandRepository implements PurchaseCommandRepositor
     const items = await lockItems(tx, ctx.companyId, ids);
     if (input.lines.some((line) => line.unitsPerPack !== items.get(line.itemId)?.unit_perpack)) reject('INVALID_INPUT', 'unitsPerPack');
     const taxRatesBps = await activeTaxRates(tx, input);
-    const totals = calculatePurchase(input, { taxRatesBps });
+    const totals = calculatePurchase(input, { taxRatesBps, fixturePolicy: this.policy });
+    // A correction may change quantity and cost. Only items whose cost, tax or expiry changed carry a master effect,
+    // so a quantity-only correction never rewinds later product-master edits. Selling prices are never corrected here.
+    let repriced: ReadonlySet<number> | null = null;
     if (command.operation === 'correct') {
-      // A quantity correction must not rewind later changes to the product master.
-      // Price, tax and expiry changes on a received document need a separate policy.
-      const oldAttributes = oldLines.map((line) => JSON.stringify([
-        line.item_id, money(line.price_per_unit), line.unit_perpack, line.tax_id, line.tax_type, line.expiry_date,
-      ])).sort();
-      const attributes = input.lines.map((line) => JSON.stringify([
-        line.itemId, toMinorUnits(line.unitPrice), line.unitsPerPack, line.taxId, line.taxType, line.expiryDate,
-      ])).sort();
-      if (JSON.stringify(oldAttributes) !== JSON.stringify(attributes) ||
-          input.lines.some((line) => line.sellingPriceUpdate)) reject('UNSUPPORTED_POLICY', 'lines');
+      if (input.lines.some((line) => line.sellingPriceUpdate)) reject('UNSUPPORTED_POLICY', 'lines');
+      const attributes = (itemId: number, cost: number, taxId: number | null, taxType: string | null, expiry: string | null) =>
+        JSON.stringify([itemId, cost, taxId, taxType, expiry]);
+      const before = new Set(oldLines.map((line) => attributes(line.item_id, money(line.price_per_unit), line.tax_id, line.tax_type, line.expiry_date)));
+      repriced = new Set(input.lines.filter((line) => !before.has(attributes(line.itemId, toMinorUnits(line.unitPrice), line.taxId, line.taxType, line.expiryDate)))
+        .map((line) => line.itemId));
+    }
+    if (input.status === 'Received') {
+      const posted = [...new Set([...input.lines.map((line) => line.itemId), ...oldLines.map((line) => line.item_id)])].sort((a, b) => a - b);
+      await assertOpenPeriod(tx, ctx.companyId, posted, input.purchaseDate, ctx.today, 'purchaseDate');
     }
     const temporary = 'NX-' + digest.toString('hex').slice(0, 40);
-    const id = await writeHeader(tx, ctx, input, totals, temporary, 0, previous?.id);
+    const id = await writeHeader(tx, ctx, input, totals, temporary, previous ? money(previous.paid_amount) : 0, previous?.id);
     let code = previous?.purchase_code;
     if (!code) {
       const prefix = ctx.company.purchase_init;
@@ -212,7 +232,9 @@ export class PrismaPurchaseCommandRepository implements PurchaseCommandRepositor
     const before = previous && { status: previous.purchase_status, lines: oldLines.map((line) => ({ itemId: line.item_id, quantity: line.purchase_qty })) };
     const stock = await postStock(tx, ctx.companyId, items, purchaseStockDeltas(before, { status: input.status, lines: totals.lines }));
     this.checkpoint?.('stock');
-    const prices = input.status === 'Received' && command.operation !== 'correct' ? await this.masterEffects(tx, ctx, id, input, totals, items) : [];
+    const prices = input.status !== 'Received' ? [] : command.operation !== 'correct'
+      ? await this.masterEffects(tx, ctx, id, input, totals, items)
+      : repriced?.size ? await this.masterEffects(tx, ctx, id, { ...input, lines: input.lines.filter((line) => repriced.has(line.itemId)) }, totals, items) : [];
     this.checkpoint?.('master');
     let paymentId: number | null = null;
     if (input.initialPayment) {
@@ -226,7 +248,7 @@ export class PrismaPurchaseCommandRepository implements PurchaseCommandRepositor
       totalSen: totals.totalSen, sourceTable: 'db_purchase', sourceId: id, snapshot: {
         before: previous ? { status: previous.purchase_status, totalSen: money(previous.grand_total), lines: oldLines } : null,
         after: { date: input.purchaseDate, status: input.status, totals, lines: postedLines },
-        stock, prices, paymentId,
+        policy: this.policy?.mode ?? 'whole-rupiah-v0', stock, prices, paymentId,
       } };
   }
 
@@ -244,8 +266,13 @@ export class PrismaPurchaseCommandRepository implements PurchaseCommandRepositor
       FROM db_purchase h JOIN db_purchaseitems d ON d.purchase_id=h.id
       WHERE h.company_id=${ctx.companyId} AND h.purchase_status='Received' AND d.item_id IN (${Prisma.join([...byItem.keys()])})
         AND (h.purchase_date>${input.purchaseDate} OR (h.purchase_date=${input.purchaseDate} AND h.id>${purchaseId}))`);
-    if (newer.length) reject('UNSUPPORTED_POLICY', 'purchaseDate');
-    const cases = [...byItem];
+    // D-06: an older receipt still posts its stock, but the newer receipt keeps ownership of the product's last cost.
+    // A selling-price change on such a line would silently override a newer decision, so it is refused instead.
+    const superseded = new Set(newer.map((row) => row.item_id));
+    if (input.lines.some((line) => superseded.has(line.itemId) && line.sellingPriceUpdate)) reject('UNSUPPORTED_POLICY', 'purchaseDate');
+    const skipped = [...superseded].sort((a, b) => a - b).map((itemId) => ({ itemId, skipped: 'newer-receipt' as const }));
+    const cases = [...byItem].filter(([id]) => !superseded.has(id));
+    if (!cases.length) return skipped;
     const value = (field: 'cost' | 'taxId' | 'taxType' | 'expiry' | 'selling' | 'expire') =>
       Prisma.sql`CASE id ${Prisma.join(cases.map(([id, next]) =>
         Prisma.sql`WHEN ${id} THEN ${field === 'expire' ? Number(next.expiry !== null) : next[field]}`), ' ')} END`;
@@ -258,7 +285,7 @@ export class PrismaPurchaseCommandRepository implements PurchaseCommandRepositor
       return { itemId: id, before: { cost: before.purchase_price, price: before.price,
         selling: before.sales_price, taxId: before.tax_id, taxType: before.tax_type, expiry: before.expire_date }, after: next };
     });
-    return effects;
+    return [...effects, ...skipped];
   }
 
   private async pay(tx: Db, ctx: Context, header: Header, command: Extract<PurchaseCommand, { operation: 'payment' }>): Promise<Effect> {
@@ -282,32 +309,42 @@ export class PrismaPurchaseCommandRepository implements PurchaseCommandRepositor
       return { code: header.purchase_code, status: header.purchase_status, posting: 'reversed', totalSen: total,
         sourceTable: 'db_purchase', sourceId: header.id, snapshot: { stock: [], previousStatus: header.purchase_status } };
     }
-    // Restrict the fixture path to unencumbered, fully attributable amounts.
-    // Legacy netting for payment reversals or taxed/discounted credits needs its own approved policy.
-    if (money(header.paid_amount) !== 0 || money(header.round_off) !== 0 || money(header.tot_discount_to_all_amt) !== 0 ||
-      money(header.other_charges_amt) !== 0 || (command.operation === 'cancel' && returnBit(header))) reject('UNSUPPORTED_POLICY');
+    const paid = money(header.paid_amount);
     const histories = await tx.$queryRaw<{ snapshot_json: string }[]>`SELECT snapshot_json FROM nx_purchase_event
-      WHERE company_id=${ctx.companyId} AND purchase_id=${header.id} AND operation='return' ORDER BY version`;
+      WHERE company_id=${ctx.companyId} AND purchase_id=${header.id} AND operation IN ('return','cancel') AND source_table='db_purchasereturn' ORDER BY version`;
     const existing = await tx.$queryRaw<{ n: bigint }[]>`SELECT COUNT(*) AS n FROM db_purchasereturn WHERE purchase_id=${header.id}`;
     if (Number(existing[0]?.n) !== histories.length) reject('HISTORICAL_RECONCILIATION_REQUIRED');
     const already = new Map<number, number>();
+    let returnedSen = 0;
     for (const event of histories) {
-      const { returnLines } = JSON.parse(event.snapshot_json) as { returnLines: { lineId: number; quantity: number }[] };
-      for (const line of returnLines) already.set(line.lineId, (already.get(line.lineId) ?? 0) + line.quantity);
+      const snapshot = JSON.parse(event.snapshot_json) as { returnLines: { lineId: number; quantity: number }[]; returnTotalSen: number };
+      returnedSen += snapshot.returnTotalSen;
+      for (const line of snapshot.returnLines) already.set(line.lineId, (already.get(line.lineId) ?? 0) + line.quantity);
     }
-    const source = new Map(lines.map((line) => [line.id, line]));
-    const requested = command.operation === 'return' ? command.lines : lines.map((line) => ({ lineId: line.id, quantity: line.purchase_qty }));
+    // D-03/D-04: every line owns a fixed share of the original document total, header discount, charges, header tax
+    // and rounding included. Returns take cumulative shares of that line, so partial returns add up exactly and a
+    // cancellation brings the document to zero. The original total is the current net total plus everything returned.
+    if (lines.some((line) => line.total_cost === null)) reject('HISTORICAL_RECONCILIATION_REQUIRED');
+    const originalSen = total + returnedSen;
+    const shares = allocatePurchaseTotal(originalSen, lines.map((line) => ({ totalSen: money(line.total_cost!), quantity: line.purchase_qty })));
+    const index = new Map(lines.map((line, position) => [line.id, position]));
+    const requested = command.operation === 'return' ? command.lines
+      : lines.map((line) => ({ lineId: line.id, quantity: line.purchase_qty - (already.get(line.id) ?? 0) })).filter((line) => line.quantity > 0);
+    if (!requested.length) reject('INVALID_TRANSITION');
+    const taken = new Map(already);
     const returnLines = requested.map(({ lineId, quantity }) => {
-      const line = source.get(lineId);
-      if (!line || quantity > line.purchase_qty - (already.get(lineId) ?? 0)) reject('RETURN_QUANTITY_EXCEEDED', 'lines');
-      const unitSen = money(line.price_per_unit);
-      const totalSen = unitSen * quantity;
-      if (!Number.isSafeInteger(totalSen) || unitSen % 100 !== 0 || (line.tax_amt && money(line.tax_amt) !== 0) ||
-        (line.discount_amt && money(line.discount_amt) !== 0) || !line.total_cost || money(line.total_cost) !== unitSen * line.purchase_qty) reject('UNSUPPORTED_POLICY');
-      return { lineId, itemId: line.item_id, quantity, unitSen, totalSen, taxId: line.tax_id, taxType: line.tax_type ?? 'Inclusive' };
+      const position = index.get(lineId);
+      if (position === undefined) reject('RETURN_QUANTITY_EXCEEDED', 'lines');
+      const line = lines[position];
+      const done = taken.get(lineId) ?? 0;
+      if (quantity > line.purchase_qty - done) reject('RETURN_QUANTITY_EXCEEDED', 'lines');
+      taken.set(lineId, done + quantity);
+      const totalSen = purchaseReturnValueSen(shares[position], line.purchase_qty, done, quantity);
+      return { lineId, itemId: line.item_id, quantity, unitSen: money(line.price_per_unit), totalSen, taxId: line.tax_id, taxType: line.tax_type ?? 'Inclusive' };
     });
     const returnTotal = returnLines.reduce((sum, line) => sum + line.totalSen, 0);
-    if (!Number.isSafeInteger(returnTotal) || returnTotal > total || (command.operation === 'cancel' && returnTotal !== total)) reject('UNSUPPORTED_POLICY');
+    if (!Number.isSafeInteger(returnTotal) || returnTotal > total || (command.operation === 'cancel' && returnTotal !== total)) reject('PURCHASE_UNAVAILABLE');
+    await assertOpenPeriod(tx, ctx.companyId, [...new Set(returnLines.map((line) => line.itemId))].sort((a, b) => a - b), command.date, ctx.today, 'date');
     const byItem = new Map<number, number>();
     for (const line of returnLines) byItem.set(line.itemId, (byItem.get(line.itemId) ?? 0) - line.quantity);
     const items = await lockItems(tx, ctx.companyId, [...byItem.keys()].sort((a, b) => a - b));
@@ -318,7 +355,7 @@ export class PrismaPurchaseCommandRepository implements PurchaseCommandRepositor
       (purchase_id,return_code,reference_no,return_date,return_status,supplier_id,subtotal,grand_total,return_note,created_date,
       created_by,system_ip,system_name,status,profit_margin_per,unit_sales_price,payment_status,paid_amount,company_id,konsinyasi)
       VALUES (${header.id},'',${header.purchase_code},${command.date},'Return',${header.supplier_id},${amount},${amount},${command.reason},
-      ${ctx.today},${ctx.username},'','Next.js Pembelian','1',0,0,${returnTotal === 0 ? 'Paid' : 'Unpaid'},0,${ctx.companyId},0)`;
+      ${ctx.today},${ctx.username},'','Next.js Pembelian','1',0,0,'Paid',${amount},${ctx.companyId},0)`;
     const returnId = await lastId(tx);
     await tx.$executeRaw`UPDATE db_purchasereturn SET return_code=${prefix + String(returnId).padStart(4, '0')} WHERE id=${returnId} AND company_id=${ctx.companyId}`;
     this.checkpoint?.('header');
@@ -333,14 +370,20 @@ export class PrismaPurchaseCommandRepository implements PurchaseCommandRepositor
     this.checkpoint?.('detail');
     const stock = await postStock(tx, ctx.companyId, items, [...byItem].map(([itemId, delta]) => ({ itemId, delta })));
     this.checkpoint?.('stock');
-    await updateBalance(tx, ctx.companyId, header.id, total - returnTotal, 0);
+    // H-05: the return reduces what is owed on this purchase exactly once. Legacy also raised purchase_return_due for
+    // the same amount, counting it twice. Here the return row is settled by the offset (paid_amount = amount), so the
+    // supplier's return due is unchanged; if the purchase was already paid beyond its new total, the difference stays
+    // on the purchase as a negative balance (supplier credit) and lowers the supplier's purchase_due once.
+    await updateBalance(tx, ctx.companyId, header.id, total - returnTotal, paid);
     await tx.$executeRaw`UPDATE db_purchase SET return_bit='1',tgl_retur=${command.date} WHERE id=${header.id} AND company_id=${ctx.companyId}`;
     await tx.$executeRaw`UPDATE db_suppliers s SET purchase_return_due=(
       SELECT COALESCE(SUM(r.grand_total-r.paid_amount),0) FROM db_purchasereturn r WHERE r.supplier_id=s.id AND r.company_id=s.company_id)
       WHERE s.id=${header.supplier_id} AND s.company_id=${ctx.companyId}`;
     return { code: header.purchase_code, status: header.purchase_status, posting: command.operation === 'cancel' ? 'reversed' : 'posted',
       totalSen: total - returnTotal, sourceTable: 'db_purchasereturn', sourceId: returnId,
-      snapshot: { returnId, returnLines, returnTotalSen: returnTotal, beforeTotalSen: total, afterTotalSen: total - returnTotal, stock } };
+      snapshot: { returnId, returnLines, returnTotalSen: returnTotal, beforeTotalSen: total, afterTotalSen: total - returnTotal, stock,
+        settlement: { paidSen: paid, outstandingBeforeSen: total - paid, outstandingAfterSen: total - returnTotal - paid,
+          supplierCreditSen: Math.max(0, paid - (total - returnTotal)), refundReceivableSen: 0 } } };
   }
 }
 

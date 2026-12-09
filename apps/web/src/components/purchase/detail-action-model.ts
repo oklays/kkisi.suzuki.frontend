@@ -1,5 +1,5 @@
 import type { PurchaseDetail } from '@koperasi/application/purchase/history';
-import type { PurchaseCommandResult } from '@koperasi/domain/purchase';
+import { purchaseReturnValueSen, type PurchaseCommandResult } from '@koperasi/domain/purchase';
 
 export type PurchaseDetailGrants = { edit: boolean; pay: boolean; return: boolean; cancel: boolean };
 export type PurchaseReturnOption = {
@@ -10,6 +10,8 @@ export type PurchaseReturnOption = {
   returned: number;
   remaining: number;
   unitPriceSen: number;
+  /** This line's share of the original document total, header discount, charges and rounding included. */
+  shareSen: number;
 };
 
 export function eligiblePurchaseDetailActions(
@@ -23,21 +25,23 @@ export function eligiblePurchaseDetailActions(
   if (!Number.isSafeInteger(version) || version === null || version <= 0 || purchase.kind !== 'Reguler' ||
     purchase.recordStatus !== 1 || !purchase.date || purchase.date < '2025-01-01' || purchase.date > today ||
     purchase.lineCount < 1 || purchase.lineCount > 200 || (!posted && !unposted) ||
-    grandTotalSen === null || paidSen === null || grandTotalSen < 0 || paidSen < 0 || paidSen > grandTotalSen ||
+    grandTotalSen === null || paidSen === null || grandTotalSen < 0 || paidSen < 0 ||
     warnings.some((warning) => warning !== 'LEGACY_RETURN_TOTAL')) return null;
 
+  // D-04: paid and partly returned documents are reversed with linked returns; any amount already paid beyond the
+  // new total stays as supplier credit. A returned document is no longer corrected, because its returns are valued
+  // from the original lines. Discounted, taxed and rounded documents use the same line shares as the server.
   const hasReturns = warnings.includes('LEGACY_RETURN_TOTAL');
-  const plainReceipt = purchase.discountSen === 0 && purchase.chargesSen === 0 && purchase.roundOffLegacySen === 0;
   return {
-    edit: grants.edit && paidSen === 0 && !hasReturns,
+    edit: grants.edit && !hasReturns && (posted || paidSen === 0),
     pay: grants.pay && posted && grandTotalSen > paidSen,
-    return: grants.return && posted && paidSen === 0 && plainReceipt && grandTotalSen > 0,
-    cancel: grants.cancel && paidSen === 0 && !hasReturns && (unposted || plainReceipt),
+    return: grants.return && posted && grandTotalSen > 0,
+    cancel: grants.cancel && (unposted ? paidSen === 0 : grandTotalSen > 0),
   };
 }
 
 export function previewPurchaseReturn(
-  options: readonly Pick<PurchaseReturnOption, 'id' | 'remaining' | 'unitPriceSen'>[],
+  options: readonly Pick<PurchaseReturnOption, 'id' | 'remaining' | 'purchased' | 'returned' | 'shareSen'>[],
   quantities: Readonly<Record<number, string>>,
   documentTotalSen: number,
 ) {
@@ -51,7 +55,7 @@ export function previewPurchaseReturn(
     const quantity = Number(value);
     if (!Number.isSafeInteger(quantity) || quantity > option.remaining) return null;
     if (!quantity) continue;
-    totalSen += quantity * option.unitPriceSen;
+    totalSen += purchaseReturnValueSen(option.shareSen, option.purchased, option.returned, quantity);
     baseQuantity += quantity;
     if (!Number.isSafeInteger(totalSen) || totalSen > documentTotalSen) return null;
     lines.push({ lineId: option.id, quantity });

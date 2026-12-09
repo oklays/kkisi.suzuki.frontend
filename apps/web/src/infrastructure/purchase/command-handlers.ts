@@ -51,6 +51,7 @@ function failure(services: AuthServices, caught: unknown) {
     code === 'NOT_FOUND' ? 404 :
     code === 'WRITE_NOT_CONFIGURED' || code === 'PURCHASE_UNAVAILABLE' ? 503 :
     code === 'UNSUPPORTED_POLICY' ? 422 :
+    code === 'WRITER_FENCED' ? 423 :
     ['INVALID_INPUT', 'INVALID_QUANTITY', 'QUANTITY_OVERFLOW', 'MONEY_OVERFLOW', 'INVALID_PAYMENT'].includes(code) ? 400 : 409;
   services.deps.log('purchase_command_rejected', { code });
   const field = isPurchaseInputError(caught) ? caught.field : undefined;

@@ -4,8 +4,8 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
-  calculatePurchase, MAX_PURCHASE_LINES, MAX_PURCHASE_QUANTITY, parseSavePurchase, purchaseLineIdentity,
-  type PurchaseCommandResult, type PurchaseLineInput, type PurchaseStatus, type PurchaseTerms, type SavePurchase,
+  calculatePurchase, MAX_PURCHASE_LINES, MAX_PURCHASE_QUANTITY, parseSavePurchase, PURCHASE_BASELINE_POLICY_V1, purchaseLineIdentity,
+  type PurchaseCommandResult, type PurchaseDiscount, type PurchaseLineInput, type PurchaseStatus, type PurchaseTerms, type SavePurchase,
 } from '@koperasi/domain/purchase';
 import { parseRupiahInput, rupiahFromSen, rupiahInputText } from '@koperasi/domain/money/rupiah';
 import type { PurchaseProduct, PurchaseSupplier } from '@koperasi/application/purchase/history';
@@ -13,9 +13,13 @@ import { BEFORE_BRANCH_CHANGE, BRANCH_CHANGED } from '@/features/pos/session-eve
 import { purchaseMoney, purchaseNumber } from './PurchaseDisplay';
 import { PurchaseLookupField } from './PurchaseLookupField';
 
+type DiscountKind = PurchaseDiscount['kind'];
 type DraftLine = {
   id: string; product: PurchaseProduct; quantity: string; unit: 'base' | 'pack'; price: string; expiry: string;
+  discountKind: DiscountKind; discount: string;
 };
+type Adjustments = { discountKind: DiscountKind; discount: string; charges: string };
+const NO_ADJUSTMENTS: Adjustments = { discountKind: 'fixed', discount: '', charges: '' };
 type ErrorState = { message: string; field?: string };
 type Command = { operation: 'create'; input: SavePurchase };
 const knownFailure: Record<string, string> = {
@@ -27,9 +31,32 @@ const knownFailure: Record<string, string> = {
   QUANTITY_OVERFLOW: 'Kuantitas melebihi batas yang dapat disimpan.',
   MONEY_OVERFLOW: 'Nilai pembelian melebihi batas yang dapat disimpan.',
   ITEM_LOCKED: 'Produk sedang dikunci oleh stok opname.',
-  UNSUPPORTED_POLICY: 'Isian tersebut berada di luar aturan penyimpanan yang tersedia di lingkungan uji.',
+  UNSUPPORTED_POLICY: 'Isian tersebut berada di luar aturan perhitungan pembelian yang aktif.',
+  CLOSED_PERIOD: 'Tanggal pembelian berada dalam periode yang sudah dihitung stock opname. Gunakan tanggal setelah periode itu.',
   WRITE_NOT_CONFIGURED: 'Penyimpanan pembelian tidak aktif.',
+  WRITER_FENCED: 'Pembelian di cabang ini sedang dikelola aplikasi lama atau dikunci untuk pemindahan. Tidak ada perubahan yang disimpan.',
 };
+
+// An empty field means no discount. Percent accepts up to two decimals (10 or 12,5); a fixed amount is Rupiah.
+function discountInput(kind: DiscountKind, text: string): PurchaseDiscount {
+  const raw = text.trim();
+  if (!raw) return { kind: 'fixed', value: '0' };
+  if (kind === 'percent') {
+    const value = raw.replace(',', '.');
+    if (!/^\d{1,3}(?:\.\d{1,2})?$/.test(value) || Number(value) > 100) throw new Error('INVALID_INPUT');
+    return { kind, value };
+  }
+  const amount = parseRupiahInput(raw, { maxIntegerDigits: 14 });
+  if (!amount.ok || amount.value === null) throw new Error('INVALID_INPUT');
+  return { kind, value: amount.value };
+}
+
+function chargesInput(text: string): string {
+  if (!text.trim()) return '0';
+  const amount = parseRupiahInput(text, { maxIntegerDigits: 14 });
+  if (!amount.ok || amount.value === null) throw new Error('INVALID_INPUT');
+  return amount.value;
+}
 
 function lineInput(draft: DraftLine): PurchaseLineInput {
   const price = parseRupiahInput(draft.price, { maxIntegerDigits: 14 });
@@ -38,7 +65,7 @@ function lineInput(draft: DraftLine): PurchaseLineInput {
   return {
     clientLineId: draft.id, itemId: draft.product.id, unitsPerPack: packFactor, unitPrice: price.value,
     ...(draft.unit === 'pack' ? { packCount: Number(draft.quantity) } : { quantity: Number(draft.quantity) }),
-    discount: { kind: 'fixed', value: '0' }, taxId: draft.product.taxId,
+    discount: discountInput(draft.discountKind, draft.discount), taxId: draft.product.taxId,
     taxType: draft.product.taxType === 'Exclusive' ? 'Exclusive' : 'Inclusive', expiryDate: draft.expiry || null,
   };
 }
@@ -48,17 +75,20 @@ function sameLine(left: DraftLine, right: DraftLine): boolean {
   catch { return false; }
 }
 
-function preview(lines: DraftLine[]) {
+function preview(lines: DraftLine[], adjustments: Adjustments, baseline: boolean) {
   try {
     const taxRatesBps = new Map(lines.flatMap(({ product }) => product.taxRateBps === null ? [] : [[product.taxId, product.taxRateBps]]));
-    return calculatePurchase({ lines: lines.map(lineInput), headerDiscount: { kind: 'fixed', value: '0' },
-      headerCharges: { amount: '0', taxId: null } }, { taxRatesBps });
+    return calculatePurchase({ lines: lines.map(lineInput), headerDiscount: discountInput(adjustments.discountKind, adjustments.discount),
+      headerCharges: { amount: chargesInput(adjustments.charges), taxId: null } },
+    { taxRatesBps, ...(baseline ? { fixturePolicy: PURCHASE_BASELINE_POLICY_V1 } : {}) });
   } catch { return null; }
 }
 
-export function PurchaseForm({ csrfToken, sessionScope, currentDate, canReceive }: {
-  csrfToken: string; sessionScope: string; currentDate: string; canReceive: boolean;
+/** financialPolicy comes from the server; without it the form keeps to untaxed, undiscounted whole-Rupiah purchases. */
+export function PurchaseForm({ csrfToken, sessionScope, currentDate, canReceive, financialPolicy = null }: {
+  csrfToken: string; sessionScope: string; currentDate: string; canReceive: boolean; financialPolicy?: 'baseline-v1' | null;
 }) {
+  const baseline = financialPolicy === 'baseline-v1';
   const router = useRouter();
   const storageKey = `kkisi-purchase-command:${sessionScope}`;
   const [supplier, setSupplier] = useState<PurchaseSupplier>();
@@ -69,6 +99,7 @@ export function PurchaseForm({ csrfToken, sessionScope, currentDate, canReceive 
   const [due, setDue] = useState('');
   const [invoice, setInvoice] = useState(false);
   const [note, setNote] = useState('');
+  const [adjustments, setAdjustments] = useState<Adjustments>(NO_ADJUSTMENTS);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState<ErrorState>();
   const [status, setStatus] = useState<'idle' | 'sending' | 'uncertain' | 'checking' | 'complete'>('idle');
@@ -81,8 +112,8 @@ export function PurchaseForm({ csrfToken, sessionScope, currentDate, canReceive 
   const focusQuantity = useRef('');
   const locked = status !== 'idle';
   const dirty = supplier !== undefined || lines.length > 0 || reference !== '' || terms !== 'Cash' || due !== '' ||
-    note !== '' || invoice || date !== currentDate;
-  const totals = preview(lines);
+    note !== '' || invoice || date !== currentDate || adjustments.discount !== '' || adjustments.charges !== '';
+  const totals = preview(lines, adjustments, baseline);
 
   useEffect(() => {
     let mounted = true;
@@ -155,7 +186,7 @@ export function PurchaseForm({ csrfToken, sessionScope, currentDate, canReceive 
       setError({ message: 'Satuan atau pajak produk belum tersedia. Pilih produk lain.', field: 'purchase-product' });
       return;
     }
-    if (product.taxRateBps !== 0) {
+    if (product.taxRateBps !== 0 && !baseline) {
       setError({ message: 'Penyimpanan produk berpajak belum tersedia di lingkungan uji.', field: 'purchase-product' });
       return;
     }
@@ -164,7 +195,7 @@ export function PurchaseForm({ csrfToken, sessionScope, currentDate, canReceive 
       return;
     }
     const draft: DraftLine = { id: crypto.randomUUID(), product, quantity: '1', unit: pack ? 'pack' : 'base',
-      price: rupiahInputText(product.costSen === null ? null : rupiahFromSen(product.costSen)), expiry: '' };
+      price: rupiahInputText(product.costSen === null ? null : rupiahFromSen(product.costSen)), expiry: '', discountKind: 'fixed', discount: '' };
     const prior = lines.find((line) => sameLine(line, draft));
     if (prior) { setMerge({ incoming: draft, prior }); return; }
     added(draft);
@@ -260,14 +291,17 @@ export function PurchaseForm({ csrfToken, sessionScope, currentDate, canReceive 
       setError({ message: 'Periksa kuantitas dan harga pada rincian produk.', field: `purchase-qty-${lines[lineIndex].id}` });
       return;
     }
-    if (!totals) { setError({ message: 'Periksa kuantitas, harga dan total pembelian dalam Rupiah bulat.', field: 'purchase-product' }); return; }
+    if (!totals) {
+      setError({ message: baseline ? 'Periksa kuantitas, harga, diskon dan biaya lain.' : 'Periksa kuantitas, harga dan total pembelian dalam Rupiah bulat.', field: 'purchase-product' });
+      return;
+    }
     const commandKey = crypto.randomUUID();
     let input;
     try {
       input = parseSavePurchase({ commandKey, supplierId: supplier.id, purchaseDate: date, referenceNo: reference,
         status: intended, kind: 'Reguler', terms, dueDate: terms === 'Kredit' ? due || null : null, note,
-        supplierTaxInvoice: invoice, lines: lines.map(lineInput), headerDiscount: { kind: 'fixed', value: '0' },
-        headerCharges: { amount: '0', taxId: null },
+        supplierTaxInvoice: invoice, lines: lines.map(lineInput), headerDiscount: discountInput(adjustments.discountKind, adjustments.discount),
+        headerCharges: { amount: chargesInput(adjustments.charges), taxId: null },
       });
     } catch { setError({ message: 'Tanggal, kuantitas, atau harga pembelian belum valid.' }); return; }
     if (intended === 'Received' && !window.confirm('Terima barang sekarang? Stok dan harga beli produk akan diperbarui setelah penyimpanan berhasil.')) return;
@@ -311,7 +345,7 @@ export function PurchaseForm({ csrfToken, sessionScope, currentDate, canReceive 
         </div>
       </div>}
       {lines.length === 0 && <p className="purchase-empty-text">Belum ada produk ditambahkan.</p>}
-      {lines.map((draft, index) => <div className="purchase-entry-line" key={draft.id}>
+      {lines.map((draft, index) => <div className={baseline ? "purchase-entry-line purchase-entry-line-discount" : "purchase-entry-line"} key={draft.id}>
         <div className="purchase-line-product">
           <strong>{draft.product.name}</strong>
           <small>{draft.product.code} · Stok saat dipilih {purchaseNumber(draft.product.stock)} · {purchaseNumber(draft.product.unitsPerPack)} unit/pak</small>
@@ -327,12 +361,44 @@ export function PurchaseForm({ csrfToken, sessionScope, currentDate, canReceive 
         <label className="purchase-field">Harga / unit dasar<input inputMode="decimal" required value={draft.price} maxLength={22}
           aria-invalid={!parseRupiahInput(draft.price, { maxIntegerDigits: 14 }).ok || undefined}
           onChange={(event) => update(draft.id, { price: event.target.value })} /></label>
+        {baseline && <div className="purchase-field purchase-discount-field">
+          <label htmlFor={`purchase-discount-${draft.id}`}>Diskon baris</label>
+          <span className="purchase-discount-pair">
+            <select aria-label={`Jenis diskon ${draft.product.name}`} value={draft.discountKind}
+              onChange={(event) => update(draft.id, { discountKind: event.target.value as DiscountKind })}>
+              <option value="fixed">Rp</option><option value="percent">%</option>
+            </select>
+            <input id={`purchase-discount-${draft.id}`} inputMode="decimal" maxLength={22} value={draft.discount} placeholder="0"
+              aria-invalid={(() => { try { discountInput(draft.discountKind, draft.discount); return undefined; } catch { return true; } })()}
+              onChange={(event) => update(draft.id, { discount: event.target.value })} />
+          </span>
+          {draft.product.taxRateBps ? <small>Pajak {purchaseNumber(draft.product.taxRateBps / 100)}% {draft.product.taxType === 'Exclusive' ? 'ditambahkan' : 'termasuk harga'}</small> : null}
+        </div>}
         <label className="purchase-field">Kedaluwarsa<input type="date" value={draft.expiry} onChange={(event) => update(draft.id, { expiry: event.target.value })} /></label>
         <div className="purchase-entry-line-end"><span>Subtotal</span><strong>{purchaseMoney(totals?.lines[index]?.totalSen ?? null)}</strong>
           <button type="button" className="purchase-inline-button" aria-label={`Hapus ${draft.product.name}, baris ${index + 1}`}
             onClick={() => { setLines(lines.filter((item) => item.id !== draft.id)); setMerge(undefined); }}>Hapus</button></div>
       </div>)}
     </fieldset>
+    {baseline && <fieldset className="purchase-panel purchase-section" disabled={locked}>
+      <legend>Diskon dan biaya dokumen</legend>
+      <div className="purchase-entry-fields">
+        <div className="purchase-field purchase-discount-field">
+          <label htmlFor="purchase-header-discount">Diskon dokumen</label>
+          <span className="purchase-discount-pair">
+            <select aria-label="Jenis diskon dokumen" value={adjustments.discountKind}
+              onChange={(event) => setAdjustments({ ...adjustments, discountKind: event.target.value as DiscountKind })}>
+              <option value="fixed">Rp</option><option value="percent">%</option>
+            </select>
+            <input id="purchase-header-discount" inputMode="decimal" maxLength={22} placeholder="0" value={adjustments.discount}
+              onChange={(event) => setAdjustments({ ...adjustments, discount: event.target.value })} />
+          </span>
+          <small>Dihitung dari subtotal setelah diskon baris, sebelum pajak yang ditambahkan.</small>
+        </div>
+        <label className="purchase-field">Biaya lain (Rp)<input inputMode="decimal" maxLength={22} placeholder="0" value={adjustments.charges}
+          onChange={(event) => setAdjustments({ ...adjustments, charges: event.target.value })} /></label>
+      </div>
+    </fieldset>}
     <section className="purchase-panel purchase-section">
       <h2>Ringkasan</h2>
       <dl className="purchase-metrics purchase-entry-metrics">
@@ -340,6 +406,14 @@ export function PurchaseForm({ csrfToken, sessionScope, currentDate, canReceive 
         <div><dt>Unit dasar</dt><dd>{purchaseNumber(totals ? totals.lines.reduce((sum, line) => sum + line.quantity, 0) : null)}</dd></div>
         <div><dt>Perkiraan total</dt><dd>{purchaseMoney(totals?.totalSen ?? null)}</dd></div>
       </dl>
+      {baseline && totals && <dl className="purchase-breakdown" aria-label="Rincian perhitungan">
+        <div><dt>Harga kotor</dt><dd>{purchaseMoney(totals.grossSen)}</dd></div>
+        {totals.lineDiscountSen > 0 && <div><dt>Diskon baris</dt><dd>−{purchaseMoney(totals.lineDiscountSen)}</dd></div>}
+        {totals.headerDiscountSen > 0 && <div><dt>Diskon dokumen</dt><dd>−{purchaseMoney(totals.headerDiscountSen)}</dd></div>}
+        {totals.taxSen > 0 && <div><dt>Pajak (termasuk dan ditambahkan)</dt><dd>{purchaseMoney(totals.taxSen)}</dd></div>}
+        {totals.headerChargeSen > 0 && <div><dt>Biaya lain</dt><dd>{purchaseMoney(totals.headerChargeSen)}</dd></div>}
+        {totals.roundingSen > 0 && <div><dt>Pembulatan ke Rupiah</dt><dd>{purchaseMoney(totals.roundingSen)}</dd></div>}
+      </dl>}
       <div className="purchase-actions">
         {locked ? <>
           {status === 'uncertain' && <button type="button" className="purchase-button purchase-button-primary" onClick={() => void checkRecovery()}>Periksa hasil penyimpanan</button>}

@@ -1,5 +1,6 @@
 import { Prisma } from '@prisma/client';
 import { toMinorUnits } from '@koperasi/domain/money';
+import { allocatePurchaseTotal, purchaseReturnValueSen } from '@koperasi/domain/purchase';
 import type { PurchaseReturnOption } from '../../components/purchase/detail-action-model.ts';
 import { prisma } from '../db/prisma.ts';
 
@@ -31,10 +32,12 @@ export async function purchaseReversalChoices(
   documentTotalSen: number,
 ): Promise<{ lines: PurchaseReturnOption[]; canCancel: boolean } | null> {
   const [documents, sources, returns] = await prisma.$transaction([
-    prisma.$queryRaw<{ return_bit: string; return_count: bigint; event_count: bigint }[]>`SELECT h.return_bit,
+    prisma.$queryRaw<{ return_bit: string; return_count: bigint; event_count: bigint; returned_sen: Prisma.Decimal | null }[]>`SELECT h.return_bit,
       (SELECT COUNT(*) FROM db_purchasereturn r WHERE r.purchase_id=h.id) AS return_count,
       (SELECT COUNT(*) FROM nx_purchase_event e WHERE e.company_id=h.company_id AND e.purchase_id=h.id
-        AND e.version<=m.version AND e.operation='return') AS event_count
+        AND e.version<=m.version AND e.operation='return') AS event_count,
+      (SELECT SUM(CAST(JSON_VALUE(e.snapshot_json,'$.returnTotalSen') AS DECIMAL(20,0))) FROM nx_purchase_event e
+        WHERE e.company_id=h.company_id AND e.purchase_id=h.id AND e.version<=m.version AND e.operation='return') AS returned_sen
       FROM db_purchase h JOIN nx_purchase_document m ON m.company_id=h.company_id AND m.purchase_id=h.id
       WHERE h.company_id=${companyId} AND h.id=${purchaseId} AND m.version=${version} AND m.state='posted'`,
     prisma.$queryRaw<SourceLine[]>`SELECT l.id,l.item_id,i.item_name,i.item_code,l.purchase_qty,
@@ -54,23 +57,25 @@ export async function purchaseReversalChoices(
   const [document] = documents;
   if (!document || document.return_count !== document.event_count ||
     (document.return_bit !== '0') !== (Number(document.return_count) > 0) ||
-    !sources.length || sources.length > 200 || returns.length > 200) return null;
+    !sources.length || sources.length > 200 || returns.length > 200 || sources.some((source) => !source.total_cost)) return null;
 
+  // Same rule as the command: every line owns a share of the original total (current net total plus returns), and
+  // each return takes a cumulative slice of that share, so this preview equals what the server will post.
+  const returnedSen = document.returned_sen === null ? 0 : Number(document.returned_sen);
+  const originalSen = documentTotalSen + returnedSen;
+  if (!Number.isSafeInteger(originalSen) || originalSen < 0) return null;
+  let shares: number[];
+  try { shares = allocatePurchaseTotal(originalSen, sources.map((source) => ({ totalSen: sen(source.total_cost!), quantity: source.purchase_qty }))); }
+  catch { return null; }
   const returnedByLine = new Map(returns.map((row) => [Number(row.line_id), Number(row.quantity)]));
   const lines: PurchaseReturnOption[] = [];
   let remainingTotalSen = 0;
-  for (const source of sources) {
+  for (const [index, source] of sources.entries()) {
     const returned = returnedByLine.get(source.id) ?? 0;
     returnedByLine.delete(source.id);
     if (!Number.isSafeInteger(returned) || returned < 0 || returned > source.purchase_qty) return null;
-    const unitPriceSen = sen(source.unit_price);
-    const lineTotalSen = unitPriceSen * source.purchase_qty;
-    if (unitPriceSen <= 0 || unitPriceSen % 100 || !Number.isSafeInteger(lineTotalSen) ||
-      !source.total_cost || sen(source.total_cost) !== lineTotalSen ||
-      (source.discount && sen(source.discount) !== 0) || (source.tax && sen(source.tax) !== 0)) return null;
     const remaining = source.purchase_qty - returned;
-    remainingTotalSen += remaining * unitPriceSen;
-    if (!Number.isSafeInteger(remainingTotalSen)) return null;
+    if (remaining > 0) remainingTotalSen += purchaseReturnValueSen(shares[index], source.purchase_qty, returned, remaining);
     lines.push({
       id: source.id,
       name: source.item_name?.trim() || `Produk #${source.item_id}`,
@@ -78,9 +83,10 @@ export async function purchaseReversalChoices(
       purchased: source.purchase_qty,
       returned,
       remaining,
-      unitPriceSen,
+      unitPriceSen: sen(source.unit_price),
+      shareSen: shares[index],
     });
   }
   if (returnedByLine.size || remainingTotalSen !== documentTotalSen) return null;
-  return { lines, canCancel: Number(document.event_count) === 0 };
+  return { lines, canCancel: remainingTotalSen > 0 || lines.some((line) => line.remaining > 0) };
 }

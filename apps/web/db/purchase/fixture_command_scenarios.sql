@@ -16,3 +16,6 @@ INSERT INTO db_users (id,username,fullname,role_id,company_id,akses_lokasi,statu
 VALUES (3,'purchase_fixture_price_editor','Synthetic Price Editor',3,1,1,1,'2026-12-09','2026-12-09');
 INSERT INTO db_permissions (role_id,permissions) VALUES (3,'purchase_view'),(3,'purchase_add'),(3,'purchase_edit'),(3,'items_edit');
 SET SESSION sql_mode = @purchase_fixture_original_mode;
+
+-- D-03 baseline fixtures: a synthetic 11% tax. The rate is a test value, not a statement of the applicable VAT rate.
+INSERT IGNORE INTO db_tax (id, tax_name, tax, group_bit, subtax_ids, status) VALUES (2, 'Synthetic 11%', 11.00, NULL, 0, 1);

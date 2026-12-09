@@ -94,6 +94,7 @@ export function PurchaseRevisionForm({ id, draft, csrfToken, scope }: { id: numb
         setSubmitted(null);
         show(output.error === 'VERSION_CONFLICT' ? 'Dokumen sudah berubah. Buka detail untuk membandingkan versi sebelum mengoreksi lagi.'
           : output.error === 'ITEM_LOCKED' ? 'Produk sedang dihitung dalam stock opname. Perubahan belum tersimpan.'
+          : output.error === 'WRITER_FENCED' ? 'Pembelian di cabang ini sedang dikelola aplikasi lama atau dikunci untuk pemindahan. Perubahan belum tersimpan.'
             : 'Perubahan ditolak. Periksa kuantitas dan status dokumen.');
       }
     } catch {

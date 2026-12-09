@@ -13,6 +13,10 @@ GRANT SELECT ON kkisi_purchase_staging.db_sales TO 'purchase_writer'@'__AUTH_HOS
 GRANT SELECT ON kkisi_purchase_staging.db_salesitems TO 'purchase_writer'@'__AUTH_HOST__';
 GRANT SELECT ON kkisi_purchase_staging.db_salesreturn TO 'purchase_writer'@'__AUTH_HOST__';
 GRANT SELECT ON kkisi_purchase_staging.db_salesitemsreturn TO 'purchase_writer'@'__AUTH_HOST__';
+-- D-06 closed-period check reads approved stock opname documents. D-01 ownership check reads the fence row.
+GRANT SELECT ON kkisi_purchase_staging.db_inventory_so TO 'purchase_writer'@'__AUTH_HOST__';
+GRANT SELECT ON kkisi_purchase_staging.db_inventory_so_dtl TO 'purchase_writer'@'__AUTH_HOST__';
+GRANT SELECT ON kkisi_purchase_staging.nx_writer_fence TO 'purchase_writer'@'__AUTH_HOST__';
 GRANT SELECT, INSERT ON kkisi_purchase_staging.db_purchase TO 'purchase_writer'@'__AUTH_HOST__';
 GRANT UPDATE (
   purchase_code, reference_no, purchase_date, purchase_status, supplier_id, other_charges_input,

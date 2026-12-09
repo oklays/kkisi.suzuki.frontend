@@ -31,31 +31,43 @@ test('detail actions require a current regular staging document and individual p
   }
 });
 
-test('eligibility honors payment, return and posting dependencies', () => {
-  assert.deepEqual(eligibility({}, { paidSen: 30_000 }), { edit: false, pay: true, return: false, cancel: false });
-  assert.deepEqual(eligibility({}, { paidSen: 100_000 }), { edit: false, pay: false, return: false, cancel: false });
+test('eligibility honors payment, return and posting dependencies (D-04)', () => {
+  // Paid and partly paid receipts can be corrected, returned or cancelled; what was paid beyond the new total stays as
+  // supplier credit. Only a document that already has returns is no longer corrected.
+  assert.deepEqual(eligibility({}, { paidSen: 30_000 }), { edit: true, pay: true, return: true, cancel: true });
+  assert.deepEqual(eligibility({}, { paidSen: 100_000 }), { edit: true, pay: false, return: true, cancel: true });
+  assert.deepEqual(eligibility({}, { grandTotalSen: 50_000, paidSen: 100_000 }), { edit: true, pay: false, return: true, cancel: true });
   assert.deepEqual(eligibility({ warnings: ['LEGACY_RETURN_TOTAL'] }),
-    { edit: false, pay: true, return: true, cancel: false });
+    { edit: false, pay: true, return: true, cancel: true });
+  assert.deepEqual(eligibility({ warnings: ['LEGACY_RETURN_TOTAL'] }, { grandTotalSen: 0 }),
+    { edit: false, pay: false, return: false, cancel: false });
   assert.deepEqual(eligibility({ posting: 'not-posted' }, { status: 'Pending' }),
     { edit: true, pay: false, return: false, cancel: true });
-  assert.deepEqual(eligibility({}, { discountSen: 500 }), { edit: true, pay: true, return: false, cancel: false });
+  assert.deepEqual(eligibility({ posting: 'not-posted' }, { status: 'Ordered', paidSen: 1 }),
+    { edit: false, pay: false, return: false, cancel: false });
+  // D-03: discounted, charged and rounded documents use the same line shares as the server.
+  assert.deepEqual(eligibility({}, { discountSen: 500, chargesSen: 100, roundOffLegacySen: -37 }), { edit: true, pay: true, return: true, cancel: true });
 });
 
-test('return preview computes exact values for remaining original-line quantities', () => {
+test('return preview uses each line share of the document total, cumulatively per line', () => {
   const lines = [
-    { id: 10, remaining: 3, unitPriceSen: 500 },
-    { id: 12, remaining: 1, unitPriceSen: 700 },
+    { id: 10, purchased: 3, returned: 0, remaining: 3, shareSen: 1_500 },
+    { id: 12, purchased: 1, returned: 0, remaining: 1, shareSen: 700 },
   ];
-  assert.deepEqual(previewPurchaseReturn(lines, { 10: '2', 12: '1' }, 2_000), {
+  // 1,500 x 2 / 3 = 1,000 and 700 x 1 / 1 = 700.
+  assert.deepEqual(previewPurchaseReturn(lines, { 10: '2', 12: '1' }, 2_200), {
     lines: [{ lineId: 10, quantity: 2 }, { lineId: 12, quantity: 1 }],
     baseQuantity: 3,
     totalSen: 1_700,
   });
   for (const quantities of [{ 12: '2' }, { 12: '0.5' }, { 12: '1e0' }, { 10: '4' }]) {
-    assert.equal(previewPurchaseReturn(lines, quantities, 2_000), null);
+    assert.equal(previewPurchaseReturn(lines, quantities, 2_200), null);
   }
   assert.equal(previewPurchaseReturn(lines, { 10: '2', 12: '1' }, 1_600), null);
-  assert.deepEqual(previewPurchaseReturn(lines, {}, 2_000), { lines: [], baseQuantity: 0, totalSen: 0 });
+  assert.deepEqual(previewPurchaseReturn(lines, {}, 2_200), { lines: [], baseQuantity: 0, totalSen: 0 });
+  // A share of 1,333 after a header discount: 2 of 3 units = 888.67 -> 889; the last unit is 1,333 - 889 = 444.
+  assert.equal(previewPurchaseReturn([{ id: 1, purchased: 3, returned: 0, remaining: 3, shareSen: 1_333 }], { 1: '2' }, 1_333).totalSen, 889);
+  assert.equal(previewPurchaseReturn([{ id: 1, purchased: 3, returned: 2, remaining: 1, shareSen: 1_333 }], { 1: '1' }, 444).totalSen, 444);
 });
 
 test('command-result classification preserves uncertain outcomes and stale-request failures', () => {

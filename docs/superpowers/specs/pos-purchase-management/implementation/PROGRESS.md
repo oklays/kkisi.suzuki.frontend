@@ -41,3 +41,25 @@ Codex stopped with five failing web tests in its final full run. The causes, fix
 | `PURCHASE_BROWSER_MUTATE=1 node tests/purchase-actions-browser.mjs` | 0 | Return with lost response, payment, same-key cancellation, stale version, correction delta, POS stock visibility |
 
 Next eligible work needs owner or finance input: D-01 writer fence, D-03 tax/discount/rounding, D-04 paid/returned reversal, D-05 consignment, D-06 backdating, D-07 export. Code-only work that remains: cross-adapter concurrency against sales return and stock opname, and print review against the legacy document fields.
+
+## Phase 3 checkpoint P3-C1 — 9 December 2026 (paused by owner)
+
+Baseline commit `d7acc23c` holds the Codex + Claude handover work. This checkpoint adds, all verified on the isolated fixture only:
+
+| Area | Done | Evidence |
+|---|---|---|
+| D-01 writer fence | `db/purchase/004_writer_fence.sql` (+ rollback): per-company `purchase`/`stock` ownership, triggers on all purchase tables and stock sources, shared-lock drain, operator-only transitions through `frozen`. App checks ownership inside the command transaction (`WRITER_FENCED`, HTTP 423). Production write mode `PURCHASE_WRITES_ENABLED=1` added, off by default. | `tests/purchase-fence.test.mjs` 4/4 with real legacy, writer, POS and operator accounts; `purchase-command-config.test.mjs` 2/2 |
+| D-03 money | `PURCHASE_BASELINE_POLICY_V1`, `allocatePurchaseTotal`, `purchaseReturnValueSen`; `PURCHASE_FINANCIAL_POLICY=baseline-v1` enables tax/discount/charges/rounding. Form gained line discount, document discount, other charges and a breakdown. | `packages/domain/tests/purchase-financial.test.mjs` 6/6 hand-computed |
+| D-04 / H-05 | Paid and partly returned purchases can be returned or cancelled; paid purchases can be corrected. A return nets the payable once (return row settled, no refund receivable); overpayment is supplier credit. | `tests/purchase-financial-db.test.mjs` 4/4 |
+| D-06 | Older receipt posts stock but skips master price (newer receipt wins); backdated movements into a period counted by an approved opname return `CLOSED_PERIOD`. | `purchase-db.test.mjs` test 4 updated, financial DB test 3 |
+
+Last run: lint 0 errors; typecheck clean; purchase unit tests 30 pass, 14 env-skipped; domain purchase 18 pass; all purchase DB suites with `--test-concurrency=1`: 12 pass, 1 skip (item 5 needs re-negating).
+
+**Resume here.** Remaining Phase 3 work, in order:
+1. Browser rerun with `PURCHASE_FINANCIAL_POLICY=baseline-v1` (form discount fields, return/cancel consequence text), plus 200% zoom.
+2. WS-12 cross-module concurrency: purchase vs sales return, stock opname finalize, product stock adjustment adapters.
+3. WS-14 performance on `kkisi_purchase_reconcile_staging_copy` (production volume, snapshot about 1 month old).
+4. D-07 export (CSV with formula-injection guard), D-05 consignment audit (still refused), WS-11 parity matrix.
+5. H-05 historical anomaly report from the staging copy, skipped-test audit, the Phase 3 documents and runbooks, full gates, commits.
+
+Fixture notes: `004_writer_fence.sql` and `fixture_writer_fence.sql` are applied to `kkisi_purchase_staging`; accounts `legacy_fixture` and `fence_operator` exist; their DSNs are in the private env file outside the repository. Synthetic tax id 2 (11%) and opname `SO-FIXTURE-CLOSED` (item 1, through 2026-12-05) were added.

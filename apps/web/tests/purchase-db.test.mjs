@@ -224,15 +224,22 @@ test('master prices change only on an authorized, chronologically latest receipt
     assert.equal(effect.after.cost, '12.00');
     assert.equal(effect.after.selling, '18.00');
 
-    // BR-003 / D-06: receiving the older order would rewind the latest cost, so the whole receipt is refused.
-    await assert.rejects(run({ operation: 'receive', purchaseId: older.purchaseId, reason: 'late delivery',
-      input: input({ expectedVersion: older.version, lines: [priced('11.00')] }) }), /UNSUPPORTED_POLICY/);
+    // BR-003 / D-06 (replaces the earlier whole-receipt refusal, H-04): the late delivery posts its stock, but the
+    // newer receipt keeps the product's last cost and selling price. The event records the skipped price effect.
+    // A selling-price change on the late line would override the newer decision, so that variant is refused.
+    await assert.rejects(repo.execute(editor, parsePurchaseCommand({ operation: 'receive', purchaseId: older.purchaseId, reason: 'late delivery',
+      input: input({ expectedVersion: older.version, lines: [priced('11.00', { sellingPriceUpdate: { unitPrice: '17.00' } })] }) }), today), /UNSUPPORTED_POLICY/);
+    const late = await run({ operation: 'receive', purchaseId: older.purchaseId, reason: 'late delivery',
+      input: input({ expectedVersion: older.version, lines: [priced('11.00')] }) });
+    assert.equal(late.posting, 'posted');
     assert.deepEqual(await prices(), { cost: '12.00', price: '12.00', selling: '18.00' });
-    assert.equal(await derivedStock(db, 6), stockBefore + 2);
+    assert.equal(await derivedStock(db, 6), stockBefore + 4);
+    const [lateEvent] = await db.$queryRaw`SELECT snapshot_json FROM nx_purchase_event WHERE id=${late.eventId}`;
+    assert.deepEqual(JSON.parse(lateEvent.snapshot_json).prices, [{ itemId: 6, skipped: 'newer-receipt' }]);
 
     // Without selling intent a newer receipt updates cost and keeps the selling price.
     await run({ operation: 'create', input: input({ lines: [priced('13.00')] }) });
     assert.deepEqual(await prices(), { cost: '13.00', price: '13.00', selling: '18.00' });
-    assert.equal(await derivedStock(db, 6), stockBefore + 4);
+    assert.equal(await derivedStock(db, 6), stockBefore + 6);
   });
 });

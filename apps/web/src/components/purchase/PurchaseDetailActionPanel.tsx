@@ -57,11 +57,21 @@ const errorCopy: Record<string, string> = {
   MONEY_OVERFLOW: 'Nominal melebihi batas yang dapat disimpan.',
   QUANTITY_OVERFLOW: 'Jumlah unit melebihi batas yang dapat disimpan.',
   PURCHASE_UNAVAILABLE: 'Layanan pembelian belum dapat memastikan hasil transaksi.',
+  WRITER_FENCED: 'Pembelian di cabang ini sedang dikelola aplikasi lama atau dikunci untuk pemindahan. Tidak ada perubahan yang disimpan.',
 };
 
 const accessFailures = new Set(['UNAUTHENTICATED', 'FORBIDDEN', 'NOT_FOUND', 'CSRF', 'KEY_CONFLICT']);
 const staleFailures = new Set(['VERSION_CONFLICT', 'INVALID_TRANSITION', 'RETURN_QUANTITY_EXCEEDED', 'KEY_CONFLICT']);
 const money = (sen: number) => formatRupiah(rupiahFromSen(sen));
+
+// H-05: a reversal lowers what is owed on this purchase once. Anything already paid beyond the new total is shown as
+// supplier credit, never as a second refund claim.
+function balanceAfter(newTotalSen: number, paidSen: number): string {
+  const owed = newTotalSen - paidSen;
+  if (owed > 0) return `Sisa tagihan menjadi ${money(owed)}.`;
+  if (owed === 0) return 'Tidak ada tagihan tersisa.';
+  return `Pembayaran yang sudah tercatat melebihi total baru. Selisih ${money(-owed)} menjadi kredit pemasok.`;
+}
 const number = new Intl.NumberFormat('id-ID');
 
 export function PurchaseDetailActionPanel(props: Props) {
@@ -84,6 +94,7 @@ export function PurchaseDetailActionPanel(props: Props) {
   const [replayAvailable, setReplayAvailable] = useState(false);
   const path = `/purchase/${purchaseId}`;
   const due = totalSen - paidSen;
+  const remainingUnits = returnLines.length ? returnLines.reduce((sum, line) => sum + line.remaining, 0) : baseQuantity;
   const action = picked?.action;
   const returnPreview = action === 'return' ? previewPurchaseReturn(returnLines, quantities, totalSen) : null;
   const waiting = phase === 'submitting' || phase === 'checking';
@@ -305,10 +316,12 @@ export function PurchaseDetailActionPanel(props: Props) {
                   {returnPreview ? <>Perkiraan retur <strong>{money(returnPreview.totalSen)}</strong> · Stok berkurang {number.format(returnPreview.baseQuantity)} unit</>
                     : 'Periksa kembali jumlah unit yang dimasukkan.'}
                 </p>
+                {returnPreview && returnPreview.totalSen > 0 && <p>{balanceAfter(totalSen - returnPreview.totalSen, paidSen)}</p>}
               </>}
               {action === 'cancel' && <div className="purchase-notice">
                 {status === 'Received' ? <>
-                  <p>Stok akan berkurang {baseQuantity === null ? 'sejumlah unit pembelian' : `${number.format(baseQuantity)} unit`}. Nilai yang dibalik {money(totalSen)}.</p>
+                  <p>Stok akan berkurang {remainingUnits === null ? 'sejumlah unit pembelian' : `${number.format(remainingUnits)} unit`}. Nilai yang dibalik {money(totalSen)}.</p>
+                  <p>{balanceAfter(0, paidSen)}</p>
                   <p>Stok dan riwayat transaksi diperiksa saat pembatalan disimpan.</p>
                 </> : <p>Dokumen senilai {money(totalSen)} akan dibatalkan. Stok belum diposting.</p>}
               </div>}

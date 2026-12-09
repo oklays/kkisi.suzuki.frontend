@@ -4,6 +4,7 @@ import { PurchaseMessage } from '@/components/purchase/PurchaseDisplay';
 import { PurchaseForm } from '@/components/purchase/PurchaseForm';
 import { requirePagePermission } from '@/infrastructure/auth/page-guard';
 import { purchaseStagingWritesAvailable } from '@/infrastructure/purchase/command-availability';
+import { purchaseFinancialPolicyName } from '@/features/purchase/financial-policy';
 import { purchaseToday } from '@koperasi/domain/purchase/history';
 
 export const metadata = { title: 'Buat Pembelian · Koperasi Suzuki Mart' };
@@ -29,6 +30,7 @@ export default async function NewPurchasePage() {
     <PageBreadcrumbs />
     <header className="purchase-heading"><div><h1>Buat Pembelian</h1><p>{company?.name ?? 'Cabang aktif'}</p></div></header>
     <PurchaseForm csrfToken={services.keys.csrfToken(ctx.sidHash)} sessionScope={`${ctx.userId}:${ctx.companyId}`}
-      currentDate={purchaseToday(services.deps.clock.now())} canReceive={canReceive} />
+      currentDate={purchaseToday(services.deps.clock.now())} canReceive={canReceive}
+      financialPolicy={purchaseFinancialPolicyName()} />
   </div>;
 }

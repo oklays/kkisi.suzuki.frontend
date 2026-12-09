@@ -34,7 +34,8 @@ export const dbc = (value: number) => {
   return fromMinorUnits(value, 2);
 };
 const discountType = (kind: 'fixed' | 'percent') => kind === 'fixed' ? 'in_fixed' : 'in_percentage';
-const paymentStatus = (paid: number, total: number) => paid === total ? 'Paid' : paid === 0 ? 'Unpaid' : 'Partial';
+// Paid also covers a document whose returns brought its total below the amount already paid (a supplier credit).
+const paymentStatus = (paid: number, total: number) => paid >= total ? 'Paid' : paid === 0 ? 'Unpaid' : 'Partial';
 
 export async function lastId(tx: Db): Promise<number> {
   const [result] = await tx.$queryRaw<{ id: bigint }[]>`SELECT LAST_INSERT_ID() AS id`;
@@ -45,6 +46,19 @@ export async function lastId(tx: Db): Promise<number> {
 
 export function periodDate(date: string, today: string, field: string) {
   if (date < '2025-01-01' || date > today) reject('INVALID_INPUT', field);
+}
+
+/**
+ * D-06: a stock movement dated before today must not land in a period that an approved stock opname has already
+ * counted for the same product, because the physical count would then include the goods twice. Same-day entries are
+ * treated as arriving after the count; only backdated movements are checked.
+ */
+export async function assertOpenPeriod(tx: Db, company: number, itemIds: number[], date: string, today: string, field: string) {
+  if (date >= today || !itemIds.length) return;
+  const counted = await tx.$queryRaw<{ item_id: number }[]>(Prisma.sql`SELECT d.item_id FROM db_inventory_so s
+    JOIN db_inventory_so_dtl d ON d.so_id=s.id
+    WHERE s.company_id=${company} AND s.doc_status=1 AND s.doc_date_end>=${date} AND d.item_id IN (${Prisma.join(itemIds)}) LIMIT 1`);
+  if (counted.length) reject('CLOSED_PERIOD', field);
 }
 
 export async function lockItems(tx: Db, company: number, ids: number[]): Promise<Map<number, Item>> {
