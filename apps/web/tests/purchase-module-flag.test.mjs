@@ -9,6 +9,7 @@ import {
   handlePurchaseDetail, handlePurchaseList, handlePurchaseLookups, handlePurchasePayments, handlePurchaseReport,
   handlePurchaseReturnDetail, handlePurchaseReturns,
 } from '../src/infrastructure/purchase/read-handlers.ts';
+import { handlePurchaseReportExport } from '../src/infrastructure/purchase/report-export.ts';
 
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
 // Any access to the services means the handler reached the session or database layer.
@@ -34,6 +35,7 @@ test('with the flag off every purchase API answers 404 before reading a session 
   const responses = await Promise.all([
     handlePurchaseList(untouchable, request('/api/purchase'), never),
     handlePurchaseReport(untouchable, request('/api/purchase/report'), never),
+    handlePurchaseReportExport(untouchable, request('/api/purchase/report/export'), never),
     handlePurchaseDetail(untouchable, request('/api/purchase/1'), '1', never),
     handlePurchaseLookups(untouchable, request('/api/purchase/lookups?type=supplier&q=a'), never),
     handlePurchasePayments(untouchable, request('/api/purchase/1/payments'), '1', never),
