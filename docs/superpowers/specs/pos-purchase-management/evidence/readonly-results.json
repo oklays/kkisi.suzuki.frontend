@@ -1,0 +1,219 @@
+{
+  "purchase_counts": {
+    "rows": [
+      {
+        "headers": "5882",
+        "received": "5868",
+        "ordered": "14",
+        "pending": "0",
+        "other_status": "0",
+        "warehouse_zero": "5882",
+        "negative_total": "7"
+      }
+    ],
+    "elapsed_ms": 5.336
+  },
+  "header_without_lines": {
+    "rows": [
+      {
+        "n": "25"
+      }
+    ],
+    "elapsed_ms": 52.48
+  },
+  "received_without_lines": {
+    "rows": [
+      {
+        "n": "22"
+      }
+    ],
+    "elapsed_ms": 32.457
+  },
+  "orphan_detail": {
+    "rows": [
+      {
+        "n": "99"
+      }
+    ],
+    "elapsed_ms": 32.199
+  },
+  "orphan_product": {
+    "rows": [
+      {
+        "n": "1276"
+      }
+    ],
+    "elapsed_ms": 157.536
+  },
+  "company_mismatch": {
+    "rows": [
+      {
+        "detail_header": "0",
+        "item_header": "0"
+      }
+    ],
+    "elapsed_ms": 183.182
+  },
+  "invalid_lines": {
+    "rows": [
+      {
+        "nonpositive_qty": "26",
+        "nonpositive_pack": "122",
+        "negative_price": "0",
+        "null_purchase_price": "289"
+      }
+    ],
+    "elapsed_ms": 40.916
+  },
+  "duplicate_codes": {
+    "rows": [
+      {
+        "groups_count": "0",
+        "excess_rows": "0"
+      }
+    ],
+    "elapsed_ms": 5.041
+  },
+  "duplicate_item_groups": {
+    "rows": [
+      {
+        "groups_count": "0",
+        "excess_rows": "0"
+      }
+    ],
+    "elapsed_ms": 51.948
+  },
+  "status_mismatch": {
+    "rows": [
+      {
+        "n": "298"
+      }
+    ],
+    "elapsed_ms": 34.886
+  },
+  "payment_orphans": {
+    "rows": [
+      {
+        "n": "0"
+      }
+    ],
+    "elapsed_ms": 4.755
+  },
+  "paid_mismatch": {
+    "rows": [
+      {
+        "n": "0"
+      }
+    ],
+    "elapsed_ms": 6.209
+  },
+  "warehouse_count": {
+    "rows": [
+      {
+        "n": "0"
+      }
+    ],
+    "elapsed_ms": 0.146
+  },
+  "recent_total_difference": {
+    "rows": [
+      {
+        "sampled_headers": "100",
+        "subtotal_diff": "1"
+      }
+    ],
+    "elapsed_ms": 31.792
+  },
+  "explain_list_legacy": {
+    "rows": [
+      {
+        "id": "1",
+        "select_type": "SIMPLE",
+        "table": "p",
+        "type": "index",
+        "possible_keys": null,
+        "key": "PRIMARY",
+        "key_len": "4",
+        "ref": null,
+        "rows": "25",
+        "Extra": "Using where"
+      },
+      {
+        "id": "1",
+        "select_type": "SIMPLE",
+        "table": "s",
+        "type": "eq_ref",
+        "possible_keys": "PRIMARY",
+        "key": "PRIMARY",
+        "key_len": "4",
+        "ref": "<legacy_schema>.p.supplier_id",
+        "rows": "1",
+        "Extra": ""
+      }
+    ],
+    "elapsed_ms": 0.276
+  },
+  "explain_list_range": {
+    "rows": [
+      {
+        "id": "1",
+        "select_type": "SIMPLE",
+        "table": "p",
+        "type": "index",
+        "possible_keys": null,
+        "key": "PRIMARY",
+        "key_len": "4",
+        "ref": null,
+        "rows": "25",
+        "Extra": "Using where"
+      },
+      {
+        "id": "1",
+        "select_type": "SIMPLE",
+        "table": "s",
+        "type": "eq_ref",
+        "possible_keys": "PRIMARY",
+        "key": "PRIMARY",
+        "key_len": "4",
+        "ref": "<legacy_schema>.p.supplier_id",
+        "rows": "1",
+        "Extra": ""
+      }
+    ],
+    "elapsed_ms": 0.168
+  },
+  "explain_item_lookup": {
+    "rows": [
+      {
+        "id": "1",
+        "select_type": "SIMPLE",
+        "table": "db_items",
+        "type": "ALL",
+        "possible_keys": null,
+        "key": null,
+        "key_len": null,
+        "ref": null,
+        "rows": "20443",
+        "Extra": "Using where"
+      }
+    ],
+    "elapsed_ms": 0.142
+  },
+  "explain_detail": {
+    "rows": [
+      {
+        "id": "1",
+        "select_type": "SIMPLE",
+        "table": "db_purchaseitems",
+        "type": "ALL",
+        "possible_keys": null,
+        "key": null,
+        "key_len": null,
+        "ref": null,
+        "rows": "66894",
+        "Extra": "Using where"
+      }
+    ],
+    "elapsed_ms": 0.083
+  }
+}

@@ -1,0 +1,43 @@
+# Implementation checkpoints
+
+The implementation lives on `feat/pos-purchase-management` from `8c7fc4cf` in a separate worktree. The audit baseline remains in the parent checkout. The opening inventory counted 14 specification documents, 12 evidence files, 42 requirements, 15 tasks and eight workstreams. The feature worktree contains a copy of that package for implementation review.
+
+| Task | State | Implementation and verification |
+|---|---|---|
+| TASK-001 | Partial | Writer evidence in RELEASE_READINESS.md. The incompatible stale recompute was reproduced with separate SQL sessions. External writer boundaries and the production procedure definition remain open. |
+| TASK-002 | Implemented, verification in progress | Purchase capability/navigation plus API, page, permission and CSRF gates. Mutation guards covered by purchase-command-http.test.mjs. Claude restored the five regressed route-guard and console scans and added the `PURCHASE_MODULE_ENABLED` release flag (default off). Live role inventory remains required before release. |
+| TASK-003 | Verified for implemented domain policy | packages/domain/src/purchase. Exact sen, quantity, conversion, transitions and staging calculation fixtures pass. Material financial approvals remain open. |
+| TASK-004 | Implemented, verification in progress | Prisma purchase reads, supplier/product lookups, query validation, bounded paginated history and company scope. |
+| TASK-005 | Verified for isolated staging | Purchase command outcomes, revisions and events persist atomically in schema-equivalent fixtures. Concurrent duplicate, conflicting key, stale revision, recovery and grants exercised. |
+| TASK-006 | Verified for implemented isolated subset | Pending, Ordered, Receive and same-item POS concurrency exercised with an independent five-source SQL oracle. Claude fixed receipts being refused into legacy negative stock and added T-PRICE/T-SCOPE database cases. Candidate cost/tax/expiry and mobile projection updates remain staging-only. |
+| TASK-007 | Partial | Revision-based quantity correction and linked full uncompensated cancellation for eligible documents exercised in DB fixture. Claude added the case where a later POS sale consumed the stock: cancellation is refused with no change. Amendments involving a removed product, already paid/returned documents or historic adoption are gated. |
+| TASK-008 | Partial | Positive regular supplier payments and simple unpaid supplier returns are implemented and exercised. Payment reversals, return correction/settlement and consignment writes depend on approved accounting rules. |
+| TASK-009 | Implemented | Read warnings and read-only reconciliation identify historical categories, validate source/cache and produce private dry-run candidates. No automatic mutation. |
+| TASK-010 | Verified in isolated browser for implemented actions | Existing console shell, history/detail/related data, new and revision screens, staged command recovery. Claude moved the detail-action browser script into the repository with five-source checks and restyled the correction screen. Scanner, printer, 200% zoom and release UAT remain. |
+| TASK-011 | Partial | Scoped reporting and historical payment/return views. Print variant and export parity tracked separately. |
+| TASK-012 | Partial | Bounded projections, measured index rehearsal, command instrumentation. Production-volume API and lock/concurrency performance targets remain open. |
+| TASK-013 | Verified on isolated schema and local staged copy | Additive metadata, least-privilege grants, indexes and inverse rehearsal. Runtime grants and locks must be revalidated for an authorized future production release. |
+| TASK-014 | Gated | Production activation is outside this directive. The deployed writer is not enabled by configuration; ownership and financial gates remain open. |
+| TASK-015 | Verified for the implemented subset | Full lint, typecheck, test and build pass after the handover repairs. All seven DB-backed tests and both browser suites pass on the isolated fixture. Policy-gated families remain open. |
+
+The baseline lint exited successfully with eight warnings, typecheck and production build passed, and recursive tests exited successfully. Baseline web suite reported 601 passed and 255 skipped. Domain and mobile reported 436 and 57 passed. Application reported 250 passed and zero failed, with additional suite-level entries accounting for the difference between tests and pass. The new isolated MariaDB command test uses actual writer grants and reopened connections. Fault injection terminated each of header, detail, stock, master, payment, audit, revision and idempotency stages, with unchanged source, command metadata and balances after rollback.
+
+Environment recovery included launching Docker Desktop and provisioning separate fixture and offline rehearsal databases. The original stopped `kkisi_staging` volume was preserved. Fixture setup corrects the product type to the verified `Produk Jadi` value. Prisma exposes unsigned raw revision columns as bigint, so the adapter explicitly normalizes versions. Column-limited grants exposed and removed an unnecessary warehouse UPDATE.
+
+
+## Claude checkpoint C1 — 9 December 2026
+
+Codex stopped with five failing web tests in its final full run. The causes, fixes and remaining findings are in [HANDOVER_REPORT.md](HANDOVER_REPORT.md).
+
+| Command (feature worktree) | Exit | Result |
+|---|---|---|
+| `pnpm lint` | 0 | 0 errors, 6 warnings, all in files outside Pembelian |
+| `pnpm typecheck` | 0 | All four packages |
+| `pnpm test` | 0 | Domain 448, application 250, mobile 57, web 619 passed. 0 failed. 261 web tests skipped because they need a database or browser environment; the purchase ones ran separately below. |
+| `pnpm build` | 0 | All 10 purchase API routes and 8 pages built. The only warning (`process.exit` in `instrumentation.ts`) is also in the pre-feature baseline. |
+| `PURCHASE_DB_TESTS=1 node --env-file=<fixture> --test tests/purchase-db.test.mjs tests/purchase-migration.test.mjs` | 0 | 5 passed, 0 skipped |
+| `node --env-file=<reconcile> --test tests/purchase-reconciliation.test.mjs` | 0 | 2 passed |
+| `PURCHASE_BROWSER_MUTATE=1 node tests/purchase-browser.mjs` | 0 | List, scope, detail, report, PDF variants, empty state, form-created Ordered document |
+| `PURCHASE_BROWSER_MUTATE=1 node tests/purchase-actions-browser.mjs` | 0 | Return with lost response, payment, same-key cancellation, stale version, correction delta, POS stock visibility |
+
+Next eligible work needs owner or finance input: D-01 writer fence, D-03 tax/discount/rounding, D-04 paid/returned reversal, D-05 consignment, D-06 backdating, D-07 export. Code-only work that remains: cross-adapter concurrency against sales return and stock opname, and print review against the legacy document fields.

@@ -4,6 +4,8 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./purchase/commands": "./src/purchase/commands.ts",
+    "./purchase/history": "./src/purchase/history.ts",
     "./inventory": "./src/inventory/index.ts",
     "./pos/catalog": "./src/pos/catalog.ts",
     "./pos/contracts": "./src/pos/contracts.ts",

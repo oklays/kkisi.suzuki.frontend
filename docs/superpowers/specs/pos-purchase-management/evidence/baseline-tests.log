@@ -1,0 +1,130 @@
+TAP version 13
+# Subtest: inventory management strips authority and validates before repository calls
+ok 1 - inventory management strips authority and validates before repository calls
+  ---
+  duration_ms: 2.275458
+  type: 'test'
+  ...
+# Subtest: branch users cannot read or write global warehouse data
+ok 2 - branch users cannot read or write global warehouse data
+  ---
+  duration_ms: 0.218958
+  type: 'test'
+  ...
+# Subtest: context eligibility uses the Jakarta business day and never exposes raw facts
+ok 3 - context eligibility uses the Jakarta business day and never exposes raw facts
+  ---
+  duration_ms: 17.26725
+  type: 'test'
+  ...
+# Subtest: ids are validated before the repository; absent rows are not found
+ok 4 - ids are validated before the repository; absent rows are not found
+  ---
+  duration_ms: 1.772417
+  type: 'test'
+  ...
+# Subtest: in-memory outbox: StockOutbox contract — insert-if-absent, immutable content, deterministic bounded order, compare-and-set transitions
+ok 5 - in-memory outbox: StockOutbox contract — insert-if-absent, immutable content, deterministic bounded order, compare-and-set transitions
+  ---
+  duration_ms: 20.145916
+  type: 'test'
+  ...
+# Subtest: in-memory applier: StockApplier contract — idempotent by intent key, independent keys add up exactly, nothing is half-applied
+ok 6 - in-memory applier: StockApplier contract — idempotent by intent key, independent keys add up exactly, nothing is half-applied
+  ---
+  duration_ms: 0.261125
+  type: 'test'
+  ...
+# Subtest: inventory validates real dates, UUIDs and bounded metadata
+ok 7 - inventory validates real dates, UUIDs and bounded metadata
+  ---
+  duration_ms: 16.404792
+  type: 'test'
+  ...
+# Subtest: physical zero and signed stock adjustments use exact money and INT bounds
+ok 8 - physical zero and signed stock adjustments use exact money and INT bounds
+  ---
+  duration_ms: 1.085417
+  type: 'test'
+  ...
+# Subtest: global warehouse parser validates contacts and restricts status
+ok 9 - global warehouse parser validates contacts and restricts status
+  ---
+  duration_ms: 0.388167
+  type: 'test'
+  ...
+# Subtest: physical valuation must survive legacy DOUBLE storage without changing cents
+ok 10 - physical valuation must survive legacy DOUBLE storage without changing cents
+  ---
+  duration_ms: 0.191917
+  type: 'test'
+  ...
+# Subtest: supervisor rule covers legacy roles 1-3 only and count mode defaults to replacing the quantity
+ok 11 - supervisor rule covers legacy roles 1-3 only and count mode defaults to replacing the quantity
+  ---
+  duration_ms: 0.309709
+  type: 'test'
+  ...
+# Subtest: count sheets accept comma, semicolon and tab files with or without a header and report bad rows by line
+ok 12 - count sheets accept comma, semicolon and tab files with or without a header and report bad rows by line
+  ---
+  duration_ms: 13.541041
+  type: 'test'
+  ...
+# Subtest: import payloads are bounded and exports neutralise spreadsheet formulas
+ok 13 - import payloads are bounded and exports neutralise spreadsheet formulas
+  ---
+  duration_ms: 0.999917
+  type: 'test'
+  ...
+# Subtest: money converts exact decimal strings to integer sen without floating point drift
+ok 14 - money converts exact decimal strings to integer sen without floating point drift
+  ---
+  duration_ms: 3.344667
+  type: 'test'
+  ...
+# Subtest: return request is bounded, sorted, deduplicated and needs a printable reason
+ok 15 - return request is bounded, sorted, deduplicated and needs a printable reason
+  ---
+  duration_ms: 3.776166
+  type: 'test'
+  ...
+# Subtest: refund leaves the drawer for Cash and QRIS and reduces credit usage for Kredit
+ok 16 - refund leaves the drawer for Cash and QRIS and reduces credit usage for Kredit
+  ---
+  duration_ms: 0.156542
+  type: 'test'
+  ...
+# Subtest: Cash/QRIS window is 7 calendar days across months; Kredit is the sale month only
+ok 17 - Cash/QRIS window is 7 calendar days across months; Kredit is the sale month only
+  ---
+  duration_ms: 4.893916
+  type: 'test'
+  ...
+# Subtest: cumulative allocation never drifts: partial refunds sum to the saved line total
+ok 18 - cumulative allocation never drifts: partial refunds sum to the saved line total
+  ---
+  duration_ms: 0.338833
+  type: 'test'
+  ...
+# Subtest: pricing rejects foreign items and never refunds past earlier returns
+ok 19 - pricing rejects foreign items and never refunds past earlier returns
+  ---
+  duration_ms: 0.160125
+  type: 'test'
+  ...
+# Subtest: eligibility explains every blocking reason
+ok 20 - eligibility explains every blocking reason
+  ---
+  duration_ms: 0.665917
+  type: 'test'
+  ...
+1..20
+# tests 20
+# suites 0
+# pass 20
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 238.359917

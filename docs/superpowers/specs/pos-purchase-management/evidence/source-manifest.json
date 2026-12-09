@@ -1,0 +1,260 @@
+[
+  {
+    "path": "application/controllers/Purchase.php",
+    "deployed_sha256": "87fa098c8a7b980771f7894380ecdadb7f93887228e9e9c3828cab9e0acb618a",
+    "local_sha256": "87fa098c8a7b980771f7894380ecdadb7f93887228e9e9c3828cab9e0acb618a",
+    "same": true
+  },
+  {
+    "path": "application/controllers/Purchase_return.php",
+    "deployed_sha256": "357bbd061bebf7c863352eae659e7dede879688cae29707a376c49a1043a50e7",
+    "local_sha256": "357bbd061bebf7c863352eae659e7dede879688cae29707a376c49a1043a50e7",
+    "same": true
+  },
+  {
+    "path": "application/core/MY_Controller.php",
+    "deployed_sha256": "1e2994afd17c6a741696504bc0ef5f7da94bdfa8bbe7f1881920250efb440e76",
+    "local_sha256": "1e2994afd17c6a741696504bc0ef5f7da94bdfa8bbe7f1881920250efb440e76",
+    "same": true
+  },
+  {
+    "path": "application/helpers/custom_helper.php",
+    "deployed_sha256": "6fe43b62023fce279dbec60879c5deda6018ea98a71ca120dfab1ecd30013e05",
+    "local_sha256": "6fe43b62023fce279dbec60879c5deda6018ea98a71ca120dfab1ecd30013e05",
+    "same": true
+  },
+  {
+    "path": "application/models/Pos_model.php",
+    "deployed_sha256": "a924e3a9b5e4dc8a61485adac81cdd4d2ff0a508a7c31d416feea751dc66dd57",
+    "local_sha256": "a924e3a9b5e4dc8a61485adac81cdd4d2ff0a508a7c31d416feea751dc66dd57",
+    "same": true
+  },
+  {
+    "path": "application/models/Purchase_model.php",
+    "deployed_sha256": "a66e3d3a26cee4b32e66eb7c331ed221c554de56ce6556ddc646599fbb3a1171",
+    "local_sha256": "a66e3d3a26cee4b32e66eb7c331ed221c554de56ce6556ddc646599fbb3a1171",
+    "same": true
+  },
+  {
+    "path": "application/models/Purchase_returns_model.php",
+    "deployed_sha256": "0e9f7aea6f71fdeeac6a7c8e80678957fc7adf3da1c16057ce12b5e7a8b0d20c",
+    "local_sha256": "0e9f7aea6f71fdeeac6a7c8e80678957fc7adf3da1c16057ce12b5e7a8b0d20c",
+    "same": true
+  },
+  {
+    "path": "application/views/modals/modal_purchase_item.php",
+    "deployed_sha256": "08302e3b75eafc36b47e5e32fd1cab7e8a578dedc2dd1043dd73b178b1d585b4",
+    "local_sha256": "08302e3b75eafc36b47e5e32fd1cab7e8a578dedc2dd1043dd73b178b1d585b4",
+    "same": true
+  },
+  {
+    "path": "application/views/print-purchase-invoice-konsinyasi.php",
+    "deployed_sha256": "3baf430f26ea8fe446835580b31cabe60a47c9ec561f88b73c8a1e4957382abf",
+    "local_sha256": "3baf430f26ea8fe446835580b31cabe60a47c9ec561f88b73c8a1e4957382abf",
+    "same": true
+  },
+  {
+    "path": "application/views/print-purchase-invoice.php",
+    "deployed_sha256": "99bff8daed3912e19f1721b7381821abd2e3459f937b3333a1a541bd45f4e5ce",
+    "local_sha256": "99bff8daed3912e19f1721b7381821abd2e3459f937b3333a1a541bd45f4e5ce",
+    "same": true
+  },
+  {
+    "path": "application/views/print-purchase-invoice_old.php",
+    "deployed_sha256": "72d6d86733eaca9fcc78a6863e92fff8ae6245ba38b3579e3e58ae03178d75cc",
+    "local_sha256": "72d6d86733eaca9fcc78a6863e92fff8ae6245ba38b3579e3e58ae03178d75cc",
+    "same": true
+  },
+  {
+    "path": "application/views/print-purchase-invoice_surjal.php",
+    "deployed_sha256": "7a116a9efe9665beb0d285f9d228ca8e922e12be2f0723d2fb5dc322cc40fb23",
+    "local_sha256": "7a116a9efe9665beb0d285f9d228ca8e922e12be2f0723d2fb5dc322cc40fb23",
+    "same": true
+  },
+  {
+    "path": "application/views/print-purchase-return-invoice.php",
+    "deployed_sha256": "bf4144d784cae72deb741c2c7340b67e69335334ec2d3313e2f21c53eae2e29f",
+    "local_sha256": "bf4144d784cae72deb741c2c7340b67e69335334ec2d3313e2f21c53eae2e29f",
+    "same": true
+  },
+  {
+    "path": "application/views/purchase-konsinyasi.php",
+    "deployed_sha256": "d108cf5b563dcc3293c8ba0a24d3c8da6374e09b4a5b768238c0c672270f4863",
+    "local_sha256": "d108cf5b563dcc3293c8ba0a24d3c8da6374e09b4a5b768238c0c672270f4863",
+    "same": true
+  },
+  {
+    "path": "application/views/purchase-konsinyasi_old.php",
+    "deployed_sha256": "1d5a24430724e0b69f57f0ca021ce64ac0c29f6c23726d23e7331dfd22534a7b",
+    "local_sha256": "1d5a24430724e0b69f57f0ca021ce64ac0c29f6c23726d23e7331dfd22534a7b",
+    "same": true
+  },
+  {
+    "path": "application/views/purchase-list-konsinyasi.php",
+    "deployed_sha256": "107cc79a2893d47e734aa47558bccaeb887ccc3a588c64043d4e5899714a768a",
+    "local_sha256": "107cc79a2893d47e734aa47558bccaeb887ccc3a588c64043d4e5899714a768a",
+    "same": true
+  },
+  {
+    "path": "application/views/purchase-list-konsinyasi_old.php",
+    "deployed_sha256": "3d20bf49cefb035ad08d284d315a26457ab0d17d123229c4413b416342019f68",
+    "local_sha256": "3d20bf49cefb035ad08d284d315a26457ab0d17d123229c4413b416342019f68",
+    "same": true
+  },
+  {
+    "path": "application/views/purchase-list.php",
+    "deployed_sha256": "87c69e8d30d68c40e32fc7fee1e25152fa4ddff62e16df8a268675c8eeca903f",
+    "local_sha256": "87c69e8d30d68c40e32fc7fee1e25152fa4ddff62e16df8a268675c8eeca903f",
+    "same": true
+  },
+  {
+    "path": "application/views/purchase-list_old.php",
+    "deployed_sha256": "dd1dcbc6ec90de27be476547b52757c05e3323a125f3fd6d07aa24ed4291ddc5",
+    "local_sha256": "dd1dcbc6ec90de27be476547b52757c05e3323a125f3fd6d07aa24ed4291ddc5",
+    "same": true
+  },
+  {
+    "path": "application/views/purchase-returns-list-konsinyasi.php",
+    "deployed_sha256": "526185318ff9ad946af78e12b71d6d1c95cc2ddf3f5f094f3188caf81f38070b",
+    "local_sha256": "526185318ff9ad946af78e12b71d6d1c95cc2ddf3f5f094f3188caf81f38070b",
+    "same": true
+  },
+  {
+    "path": "application/views/purchase-returns-list.php",
+    "deployed_sha256": "7f874b6cb6d75b695ba2fe197f4d9e6c23b26cb0c8a3b804cac7026d45e5668d",
+    "local_sha256": "7f874b6cb6d75b695ba2fe197f4d9e6c23b26cb0c8a3b804cac7026d45e5668d",
+    "same": true
+  },
+  {
+    "path": "application/views/purchase.php",
+    "deployed_sha256": "a54fda41b0fd26ee122350188aac7dfa67029cb08cc3212e8ad135d9565c4150",
+    "local_sha256": "a54fda41b0fd26ee122350188aac7dfa67029cb08cc3212e8ad135d9565c4150",
+    "same": true
+  },
+  {
+    "path": "application/views/purchase_return.php",
+    "deployed_sha256": "8b6bf309cd5c25d336d060496f2529ed34f9fd8be965ad6fa815baa6c1d1b925",
+    "local_sha256": "8b6bf309cd5c25d336d060496f2529ed34f9fd8be965ad6fa815baa6c1d1b925",
+    "same": true
+  },
+  {
+    "path": "application/views/purchase_return_konsinyasi.php",
+    "deployed_sha256": "6b03c585b0307b72c3d64c260ab170d2e5e38adc005beebc1969b0979a549347",
+    "local_sha256": "6b03c585b0307b72c3d64c260ab170d2e5e38adc005beebc1969b0979a549347",
+    "same": true
+  },
+  {
+    "path": "application/views/report-purchase-payments.php",
+    "deployed_sha256": "5d1057caead5cb0e2ab97670be74a7735c0434b69dc5e18fe4a74b26144a49f4",
+    "local_sha256": "5d1057caead5cb0e2ab97670be74a7735c0434b69dc5e18fe4a74b26144a49f4",
+    "same": true
+  },
+  {
+    "path": "application/views/report-purchase-return.php",
+    "deployed_sha256": "6a1c7232541a24627d7314965baa53aa1a72b49da08859df0bf99cd65b223319",
+    "local_sha256": "6a1c7232541a24627d7314965baa53aa1a72b49da08859df0bf99cd65b223319",
+    "same": true
+  },
+  {
+    "path": "application/views/report-purchase.php",
+    "deployed_sha256": "966d695d09ba456fb60cdd826cf9862c0718635dd3d2613d659af2eada23642f",
+    "local_sha256": "966d695d09ba456fb60cdd826cf9862c0718635dd3d2613d659af2eada23642f",
+    "same": true
+  },
+  {
+    "path": "theme/js/purchase.js",
+    "deployed_sha256": "5a8aee29f844f3f50b02d2aa70918de12c573dbddc50411c906729aa916a4988",
+    "local_sha256": "5a8aee29f844f3f50b02d2aa70918de12c573dbddc50411c906729aa916a4988",
+    "same": true
+  },
+  {
+    "path": "theme/js/purchase_return.js",
+    "deployed_sha256": "173a1cb2c79352950c511ef7db2ddf97e42e382cba00bb9685f9a0d9115ac6a9",
+    "local_sha256": "173a1cb2c79352950c511ef7db2ddf97e42e382cba00bb9685f9a0d9115ac6a9",
+    "same": true
+  },
+  {
+    "path": "theme/js/report-purchase.js",
+    "deployed_sha256": "7b7bc4823ec478f6d04f04ba55ecfd7d25db8edcddf461bcd3b5f09d6e6d6fa7",
+    "local_sha256": "7b7bc4823ec478f6d04f04ba55ecfd7d25db8edcddf461bcd3b5f09d6e6d6fa7",
+    "same": true
+  },
+  {
+    "path": "theme/js/report-purchase-report.js",
+    "deployed_sha256": "c7aa4441d4d90c0df38bd34036a6749c8aa6ade5e38d2fb5bc8a79278e9afeb7",
+    "local_sha256": "c7aa4441d4d90c0df38bd34036a6749c8aa6ade5e38d2fb5bc8a79278e9afeb7",
+    "same": true
+  },
+  {
+    "path": "theme/js/modals.js",
+    "deployed_sha256": "54e176e40bb0372624d4ddfda821daaa4a94588b3bd43f7081c62bab2707ad50",
+    "local_sha256": "54e176e40bb0372624d4ddfda821daaa4a94588b3bd43f7081c62bab2707ad50",
+    "same": true
+  },
+  {
+    "path": "application/models/Reports_model.php",
+    "deployed_sha256": "51bed7bda938f363bebd38d837fbb17c33197cba1dc5cf68cb1e9469c1258280",
+    "local_sha256": "68cd59992f4a3ca0114d8148e65f81bdbfec6b76582552c402af9ba235312844",
+    "same": false
+  },
+  {
+    "path": "application/models/Inventory_model.php",
+    "deployed_sha256": "406801bdbdc9291e9d867578613e87243acabc813bc45afdfb570f93b67467d1",
+    "local_sha256": "406801bdbdc9291e9d867578613e87243acabc813bc45afdfb570f93b67467d1",
+    "same": true
+  },
+  {
+    "path": "application/controllers/Inventory.php",
+    "deployed_sha256": "3d7b155f72938f55969f45a29abe1f811dae36fdfdf2ab6b56c7d1b071c43510",
+    "local_sha256": "3d7b155f72938f55969f45a29abe1f811dae36fdfdf2ab6b56c7d1b071c43510",
+    "same": true
+  },
+  {
+    "path": "application/models/Items_model.php",
+    "deployed_sha256": "3d4c019023da161e70ff641e753b55e6d04e76cdb897dcfb1fa2a5f56699e761",
+    "local_sha256": "3d4c019023da161e70ff641e753b55e6d04e76cdb897dcfb1fa2a5f56699e761",
+    "same": true
+  },
+  {
+    "path": "application/models/Sales_model.php",
+    "deployed_sha256": "1ab982cd8c4401f1d724784c3826af1f7ffefdf532affe4e5df9c6dda051a88c",
+    "local_sha256": "1ab982cd8c4401f1d724784c3826af1f7ffefdf532affe4e5df9c6dda051a88c",
+    "same": true
+  },
+  {
+    "path": "application/models/Sales_mobile_model.php",
+    "deployed_sha256": "e025af189f11c4f852fb91cd67547062e0e324fa0bdc3303d828a59306fa51fc",
+    "local_sha256": "e025af189f11c4f852fb91cd67547062e0e324fa0bdc3303d828a59306fa51fc",
+    "same": true
+  },
+  {
+    "path": "application/models/Sales_return_model.php",
+    "deployed_sha256": "0e49d05ea35a2df31f78db5ec8fff1ce74eb5bc9f01c0dde38169d8d0ecb22d9",
+    "local_sha256": "0e49d05ea35a2df31f78db5ec8fff1ce74eb5bc9f01c0dde38169d8d0ecb22d9",
+    "same": true
+  },
+  {
+    "path": "application/controllers/Items.php",
+    "deployed_sha256": "3d6538411b63afaf6ad71081ec7811f4132769e8cf8ba90dbc814a90dee7346c",
+    "local_sha256": "3d6538411b63afaf6ad71081ec7811f4132769e8cf8ba90dbc814a90dee7346c",
+    "same": true
+  },
+  {
+    "path": "application/controllers/Import.php",
+    "deployed_sha256": "cd9f6ee7eee90dc6b0505c13d9410070ac84b972c7ecb3c859ff8f28e4f123c0",
+    "local_sha256": "cd9f6ee7eee90dc6b0505c13d9410070ac84b972c7ecb3c859ff8f28e4f123c0",
+    "same": true
+  },
+  {
+    "path": "application/views/pur-invoice.php",
+    "deployed_sha256": "d6fde472d1018b777512b5997cc55651b2654011b6f33cfa2713e22cfa5705ae",
+    "local_sha256": "d6fde472d1018b777512b5997cc55651b2654011b6f33cfa2713e22cfa5705ae",
+    "same": true
+  },
+  {
+    "path": "application/views/pur-invoice-konsinyasi.php",
+    "deployed_sha256": "0a5b4d21f9bbd3e71f8c806a2ed72d02524d3849d8dc42039f56697b4dbfc483",
+    "local_sha256": "0a5b4d21f9bbd3e71f8c806a2ed72d02524d3849d8dc42039f56697b4dbfc483",
+    "same": true
+  }
+]

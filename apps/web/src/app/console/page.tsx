@@ -38,6 +38,7 @@ import { CONSOLE_ICONS } from '@/components/console/icons';
 import { KosipaFinanceCards, KosipaFinanceCardsLoading } from '@/components/console/KosipaFinanceCards';
 import { CONSOLE_MODULES, CONSOLE_NAVIGATION, deployedNavigation } from '@/features/console/navigation';
 import { publicSavingsConsoleEnabled } from '@/features/public-savings/flags';
+import { purchaseModuleEnabled } from '@/features/purchase/flags';
 import { kosipaWriteGrantsEnabled } from '@/infrastructure/console/kosipa-ownership';
 import { requireConsoleSession } from '@/infrastructure/auth/page-guard';
 import { consoleEnabled, landingPolicy } from '@/infrastructure/console/flags';
@@ -583,7 +584,7 @@ export default async function ConsoleDashboard({
     ? readKosipaFinanceKpis(financeServices.finance, capabilities, financePeriod).catch(() => null)
     : null;
 
-  const visible = visibleNavigation(deployedNavigation(publicSavingsConsoleEnabled(), kosipaWriteGrantsEnabled()), capabilities);
+  const visible = visibleNavigation(deployedNavigation(publicSavingsConsoleEnabled(), kosipaWriteGrantsEnabled(), purchaseModuleEnabled()), capabilities);
   const visibleHrefs = new Set(visible.flatMap((g) => g.items.map((i) => i.href)));
   // Top-level destinations only: nested entries (e.g. the individual reports) are reached through their parent.
   const linksFor = (section: string) =>

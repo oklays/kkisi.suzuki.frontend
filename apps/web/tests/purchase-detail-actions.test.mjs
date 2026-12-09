@@ -1,0 +1,74 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  eligiblePurchaseDetailActions,
+  previewPurchaseReturn,
+  readPurchaseDetailCommandReply,
+} from '../src/components/purchase/detail-action-model.ts';
+
+const permissions = { edit: true, pay: true, return: true, cancel: true };
+const purchase = {
+  kind: 'Reguler', status: 'Received', recordStatus: 1, date: '2026-12-09', lineCount: 2,
+  grandTotalSen: 100_000, paidSen: 0, discountSen: 0, chargesSen: 0, roundOffLegacySen: 0,
+};
+const detail = { purchase, version: 2, posting: 'posted', warnings: [] };
+const today = '2026-12-09';
+const eligibility = (patch, patchPurchase, grants = permissions) =>
+  eligiblePurchaseDetailActions({ ...detail, ...patch, purchase: { ...purchase, ...patchPurchase } }, grants, today);
+
+test('detail actions require a current regular staging document and individual permissions', () => {
+  assert.deepEqual(eligibility({}, {}), { edit: true, pay: true, return: true, cancel: true });
+  assert.deepEqual(eligibility({}, {}, { edit: false, pay: true, return: false, cancel: false }),
+    { edit: false, pay: true, return: false, cancel: false });
+  for (const value of [
+    eligibility({ version: null }),
+    eligibility({ posting: 'reversed' }),
+    eligibility({ warnings: ['LINE_STATUS_MISMATCH'] }),
+    eligibility({}, { kind: 'Konsinyasi' }),
+    eligibility({}, { date: '2024-12-31' }),
+  ]) {
+    assert.equal(value, null);
+  }
+});
+
+test('eligibility honors payment, return and posting dependencies', () => {
+  assert.deepEqual(eligibility({}, { paidSen: 30_000 }), { edit: false, pay: true, return: false, cancel: false });
+  assert.deepEqual(eligibility({}, { paidSen: 100_000 }), { edit: false, pay: false, return: false, cancel: false });
+  assert.deepEqual(eligibility({ warnings: ['LEGACY_RETURN_TOTAL'] }),
+    { edit: false, pay: true, return: true, cancel: false });
+  assert.deepEqual(eligibility({ posting: 'not-posted' }, { status: 'Pending' }),
+    { edit: true, pay: false, return: false, cancel: true });
+  assert.deepEqual(eligibility({}, { discountSen: 500 }), { edit: true, pay: true, return: false, cancel: false });
+});
+
+test('return preview computes exact values for remaining original-line quantities', () => {
+  const lines = [
+    { id: 10, remaining: 3, unitPriceSen: 500 },
+    { id: 12, remaining: 1, unitPriceSen: 700 },
+  ];
+  assert.deepEqual(previewPurchaseReturn(lines, { 10: '2', 12: '1' }, 2_000), {
+    lines: [{ lineId: 10, quantity: 2 }, { lineId: 12, quantity: 1 }],
+    baseQuantity: 3,
+    totalSen: 1_700,
+  });
+  for (const quantities of [{ 12: '2' }, { 12: '0.5' }, { 12: '1e0' }, { 10: '4' }]) {
+    assert.equal(previewPurchaseReturn(lines, quantities, 2_000), null);
+  }
+  assert.equal(previewPurchaseReturn(lines, { 10: '2', 12: '1' }, 1_600), null);
+  assert.deepEqual(previewPurchaseReturn(lines, {}, 2_000), { lines: [], baseQuantity: 0, totalSen: 0 });
+});
+
+test('command-result classification preserves uncertain outcomes and stale-request failures', () => {
+  const result = {
+    purchaseId: 7, code: 'EXAMPLE', version: 3, status: 'Received', posting: 'posted',
+    eventId: 1, totalSen: 100_000, replayed: true,
+  };
+  assert.deepEqual(readPurchaseDetailCommandReply(200, { result }, 7, 2, 'lookup'), { kind: 'committed', result });
+  assert.deepEqual(readPurchaseDetailCommandReply(200, { result: { ...result, purchaseId: 8 } }, 7, 2, 'lookup'), { kind: 'unknown' });
+  assert.deepEqual(readPurchaseDetailCommandReply(200, { result: { ...result, version: 2 } }, 7, 2, 'submit'), { kind: 'unknown' });
+  assert.deepEqual(readPurchaseDetailCommandReply(404, { error: 'NOT_FOUND' }, 7, 2, 'lookup'), { kind: 'unknown' });
+  assert.deepEqual(readPurchaseDetailCommandReply(503, { error: 'PURCHASE_UNAVAILABLE' }, 7, 2, 'submit'), { kind: 'unknown' });
+  assert.deepEqual(readPurchaseDetailCommandReply(429, { error: 'TOO_MANY_REQUESTS' }, 7, 2, 'submit'), { kind: 'unknown' });
+  assert.deepEqual(readPurchaseDetailCommandReply(409, { error: 'VERSION_CONFLICT' }, 7, 2, 'submit'),
+    { kind: 'rejected', code: 'VERSION_CONFLICT' });
+});
