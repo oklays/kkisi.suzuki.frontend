@@ -181,3 +181,105 @@ export function wajibLinkCsv(members: readonly ExportMember[], message: string):
   const valid = members.filter((m) => m.phone && /^628\d{8,11}$/.test(m.phone));
   return { body: csvDocument([['nama', 'nomor_whatsapp', 'pesan'], ...valid.map((m) => [m.name, m.phone, message])]), rows: valid.length, skipped: members.length - valid.length };
 }
+
+// ------------------------------------------------------------------------------------------------------ WhatsApp blast (API)
+/**
+ * Automatic sending through the api.co.id Chat Gateway (WhatsApp Cloud API reseller). Two modes, chosen on the server:
+ *   TEMPLATE: the configured template is APPROVED by Meta. Body {{1}} = member name, {{2}} = deadline label; the URL button carries the link.
+ *   MESSAGE:  the template is not approved yet. The admin's text goes as an interactive "cta_url" message; the button opens the link.
+ *             WhatsApp only delivers such free-form messages inside the 24-hour window after the member last wrote to the number.
+ */
+export type BlastMode = 'TEMPLATE' | 'MESSAGE';
+/** WhatsApp limits the cta_url button text to 20 characters. */
+export const BLAST_BUTTON_TEXT = 'Ajukan Kenaikan';
+export const BLAST_BATCH_MAX = 10;
+/** A member who got the link (SENT) this recently is skipped unless the admin explicitly asks to send again. */
+export const BLAST_RESEND_WINDOW_MS = 24 * 60 * 60 * 1000;
+export type BlastOutcome = 'SENT' | 'FAILED' | 'SKIPPED';
+export type BlastSkipReason = 'EMPTY' | 'INVALID' | 'RECENT' | 'NOT_TEST_RECIPIENT';
+export const BLAST_SKIP_REASON: Record<BlastSkipReason, string> = {
+  ...SKIP_REASON,
+  RECENT: 'Sudah dikirimi link dalam 24 jam terakhir',
+  NOT_TEST_RECIPIENT: 'Bukan nomor uji (mode uji aktif di server)',
+};
+
+/** Body of a MESSAGE-mode blast: the admin's text without the {link} placeholder (the button opens the link). */
+export function blastMessageBody(template: string): string {
+  const base = (typeof template === 'string' ? template : '').replace(/\r\n?/g, '\n').trim() || DEFAULT_WAJIB_MESSAGE;
+  const text = base.split(LINK_PLACEHOLDER).join('').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+  return text.slice(0, MESSAGE_MAX);
+}
+
+/** Template parameter text: WhatsApp refuses new lines, tabs and runs of spaces in a parameter. */
+export function templateParam(value: string, max = 60): string {
+  return value.replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
+}
+
+/** Distinct {{n}} placeholders of a template text, ascending. */
+export function templateVariables(text: string | null | undefined): number[] {
+  return [...new Set([...(text ?? '').matchAll(/\{\{\s*(\d+)\s*\}\}/g)].map((m) => Number(m[1])))].sort((a, b) => a - b);
+}
+
+/**
+ * The parameter of a dynamic URL button. Meta allows one placeholder at the END of the URL: `https://host/path/{{1}}` takes the suffix of
+ * the link; a URL that is only `{{n}}` takes the whole link. A static URL needs no parameter (null) but must BE the link. Anything else cannot carry it.
+ */
+export function urlButtonParameter(buttonUrl: string, link: string): { ok: true; parameter: string | null } | { ok: false } {
+  const vars = templateVariables(buttonUrl);
+  if (vars.length === 0) return buttonUrl.trim() === link ? { ok: true, parameter: null } : { ok: false };
+  const m = /^(.*?)\{\{\s*\d+\s*\}\}$/.exec(buttonUrl.trim());
+  if (vars.length !== 1 || !m) return { ok: false };
+  const prefix = m[1];
+  if (!link.startsWith(prefix) || link.length === prefix.length) return { ok: false };
+  return { ok: true, parameter: link.slice(prefix.length) };
+}
+
+const MONTHS_ID = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
+/** Today in WIB (UTC+7) as YYYY-MM-DD. */
+export const wibDate = (now: Date): string => new Date(now.getTime() + 7 * 3600_000).toISOString().slice(0, 10);
+/**
+ * "Batas pengajuan" chosen by the admin (YYYY-MM-DD, WIB) -> the template text "31 Desember 2026, 23.59", or null when it is not a real date,
+ * lies before today (WIB) or more than a year ahead.
+ */
+export function blastDeadlineLabel(raw: unknown, now: Date): string | null {
+  if (typeof raw !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(raw)) return null;
+  const [y, mo, d] = raw.split('-').map(Number);
+  const date = new Date(Date.UTC(y, mo - 1, d));
+  if (date.getUTCFullYear() !== y || date.getUTCMonth() !== mo - 1 || date.getUTCDate() !== d) return null;
+  const today = wibDate(now);
+  const limit = wibDate(new Date(now.getTime() + 366 * 86400_000));
+  if (raw < today || raw > limit) return null;
+  return `${d} ${MONTHS_ID[mo - 1]} ${y}, 23.59`;
+}
+
+// ------------------------------------------------------------------------------------- blast with a personal secure link
+/**
+ * Second link kind of the blast: instead of the shared S-MART link, every selected member gets their own secure link (no login, token,
+ * expiry, OTP before submitting; spec 22) issued by the secure link service and sent in the same run.
+ */
+export type BlastLinkKind = 'SHARED' | 'SECURE';
+/** Why the secure link service refused a member, in words for the admin (codes from the secure link service). */
+export const SECURE_REFUSAL: Record<string, string> = {
+  PENDING_CONFLICT: 'Masih ada pengajuan simpanan yang belum diputuskan',
+  ASSISTED_REQUIRED: 'Potongan Simpanan Wajib aktif tidak dapat dipastikan; perlu dibantu petugas',
+  MEMBER_INACTIVE: 'Status anggota tidak aktif',
+  MEMBER_UNAVAILABLE: 'Data anggota tidak ditemukan',
+  CONTACT_MISSING: 'Tidak ada email valid untuk kode verifikasi (OTP)',
+  CONTACT_PHONE_MISSING: 'Nomor WhatsApp belum tercatat',
+};
+const MONTHS = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
+/** Epoch ms -> "13 Desember 2026, 17.41" in WIB (UTC+7). */
+export function wibDateTimeLabel(ms: number): string {
+  const d = new Date(ms + 7 * 3600_000);
+  const hh = String(d.getUTCHours()).padStart(2, '0'), mm = String(d.getUTCMinutes()).padStart(2, '0');
+  return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}, ${hh}.${mm}`;
+}
+/** Free-form body (template not approved yet) of a personal secure link; the cta_url button opens the link. */
+export function secureMessageBody(name: string, expiresLabel: string): string {
+  return [
+    `Halo Bapak/Ibu ${templateParam(name) || 'Anggota'}.`, '',
+    'Pengajuan kenaikan Simpanan Wajib KKISI Anda sudah siap dicek. Silakan buka tautan pribadi Anda melalui tombol di bawah untuk melihat detail dan verifikasi.', '',
+    'Cukup buka hingga layar Verifikasi, lalu tekan Kirim kode verifikasi untuk menerima OTP di email Anda.',
+    `Tautan berlaku hingga ${expiresLabel} WIB. Jangan bagikan tautan ini kepada siapa pun.`,
+  ].join('\n');
+}
