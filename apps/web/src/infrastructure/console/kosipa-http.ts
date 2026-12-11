@@ -13,7 +13,8 @@ export type KosipaApiBase = Pick<IdentityPorts, 'links' | 'kosipa' | 'audit' | '
 export type KosipaApiDeps<P extends KosipaApiBase> = { enabled: boolean; permissions: PermissionSetSource; ports: P | null };
 export type KosipaActor = { userId: number; capabilities: CapabilitySet; requestId: string };
 
-const STATUS: Record<string, number> = { FORBIDDEN: 403, NOT_FOUND: 404, FORMAT_INVALID: 400, PERIOD_INVALID: 400, FILTER_INVALID: 400, CURSOR_INVALID: 400, DOC_NO_INVALID: 400, NIK_INVALID: 400, MEMBER_ID_INVALID: 400, EXPORT_RATE_LIMITED: 429, EXPORT_TOO_LARGE: 413, EXPORT_SOURCE_UNAVAILABLE: 503, AMOUNT_INVALID: 502 };
+const STATUS: Record<string, number> = { FORBIDDEN: 403, NOT_FOUND: 404, FORMAT_INVALID: 400, PERIOD_INVALID: 400, FILTER_INVALID: 400, CURSOR_INVALID: 400, DOC_NO_INVALID: 400, NIK_INVALID: 400, MEMBER_ID_INVALID: 400, EXPORT_RATE_LIMITED: 429, EXPORT_TOO_LARGE: 413, EXPORT_SOURCE_UNAVAILABLE: 503, AMOUNT_INVALID: 502,
+  BLAST_UNAVAILABLE: 503, BLAST_GATEWAY_UNAVAILABLE: 503, BLAST_RATE_LIMITED: 429, BLAST_MODE_CHANGED: 409, BLAST_TEMPLATE_UNSUPPORTED: 409, BLAST_DEADLINE_INVALID: 400, BLAST_SECURE_UNAVAILABLE: 503 };
 
 export async function kosipaActor<P extends KosipaApiBase>(services: AuthServices, request: Request, deps: KosipaApiDeps<P>): Promise<{ response: Response } | { actor: KosipaActor; ports: P }> {
   if (!deps.enabled) return { response: json(404, { error: 'NOT_FOUND' }) };
@@ -25,7 +26,7 @@ export async function kosipaActor<P extends KosipaApiBase>(services: AuthService
 }
 
 export function kosipaFailure(services: AuthServices, event: string, error: unknown): Response {
-  if (error instanceof KosipaError) return json(STATUS[error.code] ?? 400, { error: error.code }, error.code === 'EXPORT_RATE_LIMITED' ? { 'Retry-After': '60' } : {});
+  if (error instanceof KosipaError) return json(STATUS[error.code] ?? 400, { error: error.code }, error.code === 'EXPORT_RATE_LIMITED' || error.code === 'BLAST_RATE_LIMITED' ? { 'Retry-After': '60' } : {});
   if (error instanceof Error && error.name !== 'AuthError') { services.deps.log(event, {}); return json(503, { error: 'KOSIPA_UNAVAILABLE' }); }
   return errorResponse(services, error);
 }
