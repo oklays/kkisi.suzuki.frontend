@@ -67,3 +67,27 @@ export function createLegacyReader(db: PrismaClient): LegacyPort {
     },
   };
 }
+
+const DEMO_EMAIL = /^([1-9]\d{0,9}):([A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?\.[A-Za-z]{2,63})$/;
+
+/**
+ * Demo only: `PSS_DEMO_OTP_EMAIL=<memberId>:<email>` makes the secure link read that email for that one member, so the OTP of a demo
+ * link reaches the owner's mailbox while m_anggota stays untouched. The contact hash includes the email, so removing the variable
+ * revokes every link issued under it. Anything malformed is ignored (the real data is used).
+ */
+export function parseDemoEmail(raw: string | undefined): { memberId: number; email: string } | null {
+  const m = DEMO_EMAIL.exec((raw ?? '').trim());
+  return m && m[2].length <= 254 ? { memberId: Number(m[1]), email: m[2] } : null;
+}
+
+export function withDemoEmail(reader: LegacyPort, raw: string | undefined): LegacyPort {
+  const demo = parseDemoEmail(raw);
+  if (!demo) return reader;
+  console.warn(JSON.stringify({ at: new Date().toISOString(), app: 'web', feature: 'secure-link', event: 'demo_email_override', memberId: demo.memberId }));
+  const swap = (m: LegacyMember | null) => (m && m.id === demo.memberId ? { ...m, email: demo.email } : m);
+  return {
+    ...reader,
+    async member(id) { return swap(await reader.member(id)); },
+    async search(query) { return (await reader.search(query)).map((m) => swap(m)!); },
+  };
+}

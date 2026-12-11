@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { loadProductionConfig, productionSecureLinkEnabled, validateFeatureDatabaseUrl } from '../src/infrastructure/public-savings/production/config.ts';
+import { parseDemoEmail, withDemoEmail } from '../src/infrastructure/public-savings/production/legacy.ts';
 import { createWhatsAppSender, maskMobile, normalizeIndonesianMobile, templatePayload } from '../src/infrastructure/public-savings/production/whatsapp.ts';
 
 const KEY_A = 'ab'.repeat(32), KEY_B = 'cd'.repeat(32);
@@ -104,4 +105,21 @@ test('the operator policy written by enable-secure-link.sh is accepted from PSS_
   assert.equal(policy.branchesByCompanyId['1'], 'KKISI');
   assert.deepEqual(policy.capabilitiesByAction.ISSUE_LINK, ['kosipa.member.view', 'kosipa.savings.view']);
   await assert.rejects(loadPublicSavingsOperatorPolicy(undefined, '{"rolesByRoleId":{}}'), /OPERATOR_AUTHORIZATION_UNCONFIGURED/);
+});
+
+test('PSS_DEMO_OTP_EMAIL swaps the email of exactly one member and nothing else', async () => {
+  assert.deepEqual(parseDemoEmail(' 3129:demo@example.com '), { memberId: 3129, email: 'demo@example.com' });
+  for (const bad of [undefined, '', 'demo@example.com', '0:demo@example.com', 'abc:demo@example.com', '3129:not-an-email', '3129:a@b.c,x@y.z']) assert.equal(parseDemoEmail(bad), null, String(bad));
+  const member = (id, email) => ({ id, nik: 'N' + id, name: 'M' + id, section: null, location: null, phone: null, email, status: 'AKTIVE', exited: false });
+  const reader = { member: async (id) => member(id, null), search: async () => [member(1, 'a@x.id'), member(3129, null)], deductions: async () => [], openRequests: async () => 0, requestStatuses: async () => new Map() };
+  assert.equal(withDemoEmail(reader, undefined), reader, 'unset: the real reader as is');
+  assert.equal(withDemoEmail(reader, 'garbage'), reader, 'malformed: ignored');
+  const warn = console.warn; console.warn = () => {};
+  try {
+    const demo = withDemoEmail(reader, '3129:demo@example.com');
+    assert.equal((await demo.member(3129)).email, 'demo@example.com');
+    assert.equal((await demo.member(42)).email, null);
+    assert.deepEqual((await demo.search('m')).map((m) => m.email), ['a@x.id', 'demo@example.com']);
+    assert.equal(demo.deductions, reader.deductions);
+  } finally { console.warn = warn; }
 });
