@@ -400,6 +400,12 @@ export function createProductionSecureLinkService(deps: ProductionDeps) {
     return rows.length === 1 ? pdfBytes(rows[0]) : deny('SUBMISSION_NOT_FOUND');
   }
 
-  return { issueLink, revokeLink, validate, requestChallenge, verifyChallenge, submit, receipt, pdf, listMembers, listLinks, listApplications, operatorPdf, close: () => pool.end() };
+  /** Delivery of a link sent by another channel adapter (the console WhatsApp blast issues with COPY, then sends it itself). */
+  async function recordLinkDelivery(linkRef: string, status: 'SENT' | 'FAILED', providerRef: string | null, error: string | null) {
+    if (!/^[0-9a-f]{32}$/.test(linkRef)) deny('INVALID_INPUT');
+    await recordDelivery(linkRef, 'LINK', 'WHATSAPP', status, providerRef?.slice(0, 128) ?? null, error);
+  }
+
+  return { issueLink, revokeLink, recordLinkDelivery, validate, requestChallenge, verifyChallenge, submit, receipt, pdf, listMembers, listLinks, listApplications, operatorPdf, close: () => pool.end() };
 }
 export type ProductionSecureLinkService = ReturnType<typeof createProductionSecureLinkService>;

@@ -108,3 +108,28 @@ test('CSV for a broadcast list: only valid numbers, formula injection neutralise
   assert.match(lines[1], /^Budi,6281234567890,/);
   assert.doesNotMatch(lines[2], /^"?=/, 'no cell starts with =');
 });
+
+test('blast: MESSAGE body drops {link} (the button carries it); template variables; URL button parameter', () => {
+  assert.equal(w.blastMessageBody('Halo.\n\n{link}\n\nTerima kasih.'), 'Halo.\n\nTerima kasih.');
+  assert.equal(w.blastMessageBody('Halo {link} ya'), 'Halo  ya');
+  assert.ok(!w.blastMessageBody('').includes('{link}'), 'empty -> default text without the placeholder');
+  assert.ok(w.BLAST_BUTTON_TEXT.length <= 20, 'WhatsApp cta_url button text max 20');
+  assert.deepEqual(w.templateVariables('Halo {{1}}, berlaku {{2}} WIB {{1}}'), [1, 2]);
+  assert.deepEqual(w.templateVariables(null), []);
+  const link = 'https://app.kkisitb2.id/simpanan-wajib';
+  assert.deepEqual(w.urlButtonParameter('{{3}}', link), { ok: true, parameter: link }, 'whole-URL variable');
+  assert.deepEqual(w.urlButtonParameter('https://app.kkisitb2.id/{{1}}', link), { ok: true, parameter: 'simpanan-wajib' }, 'suffix variable');
+  assert.deepEqual(w.urlButtonParameter('https://app.kkisitb2.id/simpanan-wajib', link), { ok: true, parameter: null }, 'static URL equal to the link');
+  assert.deepEqual(w.urlButtonParameter('https://app.kkisitb2.id/beranda', link), { ok: false }, 'a static URL elsewhere would send members to the wrong page');
+  assert.deepEqual(w.urlButtonParameter('https://other.example/{{1}}', link), { ok: false }, 'another host cannot carry this link');
+  assert.deepEqual(w.urlButtonParameter('https://app.kkisitb2.id/{{1}}/x', link), { ok: false }, 'placeholder must be last');
+  assert.equal(w.templateParam('  Budi\n\tSantoso    Jr '), 'Budi Santoso Jr');
+});
+
+test('blast: deadline is a real WIB date from today up to a year ahead', () => {
+  const now = new Date('2026-12-11T18:30:00Z');   // 12 Dec 01:30 WIB
+  assert.equal(w.wibDate(now), '2026-12-12');
+  assert.equal(w.blastDeadlineLabel('2026-12-31', now), '31 Desember 2026, 23.59');
+  assert.equal(w.blastDeadlineLabel('2026-12-12', now), '12 Desember 2026, 23.59');
+  for (const bad of ['2026-12-11', '2026-02-30', '2028-01-01', '31-12-2026', '', null, 20261231]) assert.equal(w.blastDeadlineLabel(bad, now), null, String(bad));
+});

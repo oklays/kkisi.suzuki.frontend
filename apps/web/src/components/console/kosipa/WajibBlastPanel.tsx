@@ -1,0 +1,168 @@
+'use client';
+import { useEffect, useRef, useState } from 'react';
+import { LoaderCircle, Send, Square, X } from 'lucide-react';
+import { BLAST_BATCH_MAX, BLAST_SKIP_REASON, SECURE_REFUSAL, blastMessageBody, secureMessageBody, wibDate, type BlastLinkKind, type BlastSkipReason, type Selection } from '@koperasi/domain/kosipa/wajib-link';
+import type { BlastBatch, BlastResult, WajibBlastStatus } from '@koperasi/application/kosipa/wajib-link';
+
+const API = '/api/kosipa/wajib-link/blast';
+const UNAVAILABLE: Record<string, string> = {
+  UNCONFIGURED: 'Pengiriman otomatis belum diaktifkan di server (API WhatsApp belum dikonfigurasi).',
+  NOT_ALLOWED: 'Akun ini belum termasuk daftar petugas yang boleh mengirim otomatis.',
+  GATEWAY_UNAVAILABLE: 'Layanan WhatsApp API sedang tidak dapat dihubungi. Coba lagi beberapa saat lagi.',
+  TEMPLATE_UNSUPPORTED: 'Template WhatsApp sudah disetujui tetapi isinya tidak cocok dengan link ini (variabel atau tombol URL). Hubungi administrator sistem.',
+};
+const ERRORS: Record<string, string> = {
+  FORBIDDEN: 'Akun ini tidak memiliki izin untuk mengirim otomatis.',
+  CSRF: 'Sesi berubah. Muat ulang halaman lalu coba lagi.',
+  BLAST_RATE_LIMITED: 'Terlalu banyak pengiriman dalam 10 menit. Tunggu sebentar lalu lanjutkan.',
+  BLAST_MODE_CHANGED: 'Status template WhatsApp baru saja berubah. Periksa pratinjau terbaru lalu kirim lagi.',
+  BLAST_DEADLINE_INVALID: 'Isi batas pengajuan dengan tanggal hari ini atau sesudahnya.',
+  BLAST_TEMPLATE_UNSUPPORTED: UNAVAILABLE.TEMPLATE_UNSUPPORTED,
+  BLAST_GATEWAY_UNAVAILABLE: UNAVAILABLE.GATEWAY_UNAVAILABLE,
+  BLAST_UNAVAILABLE: UNAVAILABLE.UNCONFIGURED,
+  BLAST_SECURE_UNAVAILABLE: 'Link pribadi belum aktif di server atau akun ini tidak berwenang membuat link pribadi.',
+};
+const errorText = (code: string) => ERRORS[code] ?? 'Layanan belum dapat dihubungi. Coba lagi beberapa saat lagi.';
+const HALTED: Record<string, string> = {
+  TIMEOUT: 'WhatsApp API tidak menjawab tepat waktu', UNREACHABLE: 'WhatsApp API tidak dapat dihubungi', HTTP_401: 'API key ditolak', HTTP_403: 'API key tidak punya akses',
+  HTTP_429: 'batas kirim WhatsApp API tercapai', SENDER_NOT_CONNECTED: 'nomor pengirim tidak terhubung di api.co.id',
+  ACTIVATION_BLOCKED: 'pembuatan link pribadi sedang dinonaktifkan (intake OFF)', SECURE_LINK_UNAVAILABLE: 'layanan link pribadi tidak dapat dihubungi',
+};
+/** api.co.id answers NotFound ("Customer not found") when a free-form message goes to a number that never wrote to the sender. */
+const GATEWAY_REASON: Record<string, string> = { APICOID_NOTFOUND: 'Anggota belum pernah chat ke nomor koperasi, jadi pesan tanpa template tidak bisa dikirim (tunggu template disetujui)' };
+const reasonText = (r?: string) => (r && r in BLAST_SKIP_REASON ? BLAST_SKIP_REASON[r as BlastSkipReason] : r && r in SECURE_REFUSAL ? `Link pribadi tidak dibuat: ${SECURE_REFUSAL[r]}` : r ? GATEWAY_REASON[r] ?? `Ditolak WhatsApp API (${r})` : '');
+const SECURE_OFF: Record<string, string> = {
+  UNCONFIGURED: 'Link pribadi tanpa login belum aktif di server ini.',
+  NOT_ALLOWED: 'Akun ini belum diberi izin membuat link pribadi (kebijakan operator Link pengajuan simpanan).',
+  TEMPLATE_UNSUPPORTED: 'Template link pribadi sudah disetujui tetapi tombol URL-nya tidak cocok dengan link pribadi.',
+};
+/** Template text with {{1}} = name and {{2}} = deadline, for the preview only. */
+const fill = (text: string, deadline: string) => text.replace(/\{\{\s*1\s*\}\}/g, '[nama anggota]').replace(/\{\{\s*2\s*\}\}/g, deadline || '[batas pengajuan]');
+const deadlineLabel = (v: string) => (v ? `${new Intl.DateTimeFormat('id-ID', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(`${v}T00:00:00Z`))}, 23.59` : '');
+
+type Run = { total: number; position: number; sent: number; failed: number; skipped: number; issues: BlastResult[]; running: boolean; halted: string | null; done: boolean };
+
+export function WajibBlastPanel({ csrfToken, selection, count, template, templateError, onFinished }: {
+  csrfToken: string; selection: Selection; count: number; template: string; templateError: string | null; onFinished: () => void;
+}) {
+  const [status, setStatus] = useState<WajibBlastStatus | null>(null);
+  const [confirming, setConfirming] = useState(false);
+  const [deadline, setDeadline] = useState('');
+  const [resend, setResend] = useState(false);
+  const [kind, setKind] = useState<BlastLinkKind>('SHARED');
+  const [run, setRun] = useState<Run | null>(null);
+  const [error, setError] = useState('');
+  const stop = useRef(false);
+
+  useEffect(() => {
+    let current = true;
+    fetch(API, { cache: 'no-store', headers: { 'X-CSRF-Token': csrfToken } }).then((r) => (r.ok ? r.json() as Promise<WajibBlastStatus> : null)).then((s) => { if (current) setStatus(s); }).catch(() => { if (current) setStatus(null); });
+    return () => { current = false; };
+  }, [csrfToken]);
+
+  if (!status) return null;
+  if (!status.available) return <p className="wl-blast-off" data-testid="wl-blast-off">{UNAVAILABLE[status.reason]}</p>;
+
+  const today = wibDate(new Date());
+  const secure = kind === 'SECURE' && status.secure.available ? status.secure : null;
+  const mode = secure ? secure.mode : status.mode;
+  const deadlineMissing = !secure && status.needsDeadline && (!deadline || deadline < today);
+  const blocked = count === 0 || !!templateError || deadlineMissing || !!run?.running;
+
+  async function start() {
+    if (!status?.available || blocked) return;
+    setConfirming(false); setError(''); stop.current = false;
+    let state: Run = { total: count, position: 0, sent: 0, failed: 0, skipped: 0, issues: [], running: true, halted: null, done: false };
+    setRun(state);
+    let cursor = 0;
+    try {
+      while (!stop.current) {
+        const r = await fetch(API, { method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
+          body: JSON.stringify({ selection, cursor, limit: BLAST_BATCH_MAX, linkKind: secure ? 'SECURE' : 'SHARED', text: template, mode, deadline: !secure && status.needsDeadline ? deadline : undefined, resend }) });
+        if (!r.ok) throw new Error((await r.json().catch(() => ({})) as { error?: string }).error ?? 'UNAVAILABLE');
+        const batch = await r.json() as BlastBatch;
+        cursor = batch.cursor;
+        state = { ...state, position: state.position + batch.results.length,
+          sent: state.sent + batch.results.filter((x) => x.outcome === 'SENT').length,
+          failed: state.failed + batch.results.filter((x) => x.outcome === 'FAILED').length,
+          skipped: state.skipped + batch.results.filter((x) => x.outcome === 'SKIPPED').length,
+          issues: [...state.issues, ...batch.results.filter((x) => x.outcome !== 'SENT')].slice(-300), halted: batch.halted, done: batch.done };
+        setRun(state);
+        if (batch.done || batch.halted || batch.results.length === 0) break;
+      }
+    } catch (e) { setError(errorText((e as Error).message)); }
+    setRun({ ...state, running: false });
+    onFinished();
+  }
+
+  const preview = secure
+    ? (secure.mode === 'TEMPLATE' && secure.template
+      ? [secure.template.header, secure.template.body.replace(/\{\{\s*1\s*\}\}/g, '[nama anggota]').replace(/\{\{\s*2\s*\}\}/g, '[jam berakhir link]')].filter(Boolean).join('\n\n')
+      : secureMessageBody('[nama anggota]', '[jam berakhir link]'))
+    : status.mode === 'TEMPLATE' && status.template
+      ? [status.template.header, fill(status.template.body, deadlineLabel(deadline))].filter(Boolean).join('\n\n')
+      : blastMessageBody(template);
+  const buttonText = secure && secure.mode === 'TEMPLATE' ? secure.template?.buttonText ?? status.buttonText : status.buttonText;
+  const failedOrSkipped = run?.issues ?? [];
+  return (
+    <div className="wl-blast" role="region" aria-labelledby="wl-blast-title" data-testid="wl-blast">
+      <header>
+        <h3 id="wl-blast-title">Kirim otomatis lewat WhatsApp API</h3>
+        <span className="wl-mode" data-mode={mode}>{mode === 'TEMPLATE' ? 'Template disetujui' : secure ? 'Pesan bertombol (template belum disetujui)' : 'Pesan dari kolom teks'}</span>
+      </header>
+      <p className="wl-blast-note">
+        Dikirim dari nomor koperasi <strong>{status.sender}</strong> ke setiap anggota terpilih yang nomornya valid, satu per satu; tidak perlu membuka WhatsApp.
+        {!secure && status.mode === 'MESSAGE' && <> Template <code>{status.template?.name ?? '—'}</code> {status.template ? <>masih berstatus <strong>{status.template.status}</strong></> : 'belum ada'}, jadi yang dikirim adalah teks di kolom pesan dengan tombol “{status.buttonText}”. <strong>Aturan WhatsApp: pesan seperti ini hanya sampai ke anggota yang mengirim chat ke nomor koperasi dalam 24 jam terakhir.</strong> Untuk blast ke banyak anggota, tunggu template disetujui Meta.</>}
+      </p>
+      <fieldset className="wl-kind" disabled={!!run?.running}>
+        <legend>Jenis link</legend>
+        <label><input type="radio" name="wl-kind" checked={kind === 'SHARED'} onChange={() => setKind('SHARED')} />Link bersama (anggota masuk dengan akun S-MART)</label>
+        <label><input type="radio" name="wl-kind" checked={kind === 'SECURE'} onChange={() => setKind('SECURE')} disabled={!status.secure.available} data-testid="wl-kind-secure" />Link pribadi tanpa login (dibuat per anggota, berbatas waktu, verifikasi OTP email)</label>
+        {!status.secure.available && <small>{SECURE_OFF[status.secure.reason]}</small>}
+        {secure && <small>Setiap anggota terpilih dibuatkan link pribadi baru (link lama anggota itu dicabut). Anggota tanpa email valid, dengan pengajuan yang belum diputuskan, atau tanpa potongan Wajib aktif dilewati dengan alasannya. Link yang gagal terkirim langsung dicabut lagi.{secure.mode === 'MESSAGE' && <> Template link pribadi belum disetujui Meta, jadi pesan hanya sampai ke anggota yang chat ke nomor koperasi dalam 24 jam terakhir.</>}</small>}
+      </fieldset>
+      {status.testRecipients !== null && <p className="wl-blast-test">Mode uji: hanya {status.testRecipients} nomor uji yang menerima pesan; anggota lain dilewati.</p>}
+
+      <div className="wl-blast-form">
+        {!secure && status.needsDeadline && <label className="wl-field"><span>Batas pengajuan (WIB, untuk teks template)</span>
+          <input type="date" value={deadline} min={today} onChange={(e) => setDeadline(e.target.value)} aria-invalid={deadlineMissing} disabled={!!run?.running} /></label>}
+        <label className="wl-check"><input type="checkbox" checked={resend} onChange={(e) => setResend(e.target.checked)} disabled={!!run?.running} />Kirim ulang ke anggota yang sudah dikirimi dalam 24 jam terakhir</label>
+      </div>
+      <h4 className="wl-preview-title">Pratinjau pesan</h4>
+      <div className="wl-preview" data-testid="wl-blast-preview">{preview}<span className="wl-preview-btn">{buttonText}</span></div>
+
+      {!confirming && !run?.running && (
+        <div className="wl-actions">
+          <button type="button" className="wl-btn wl-btn-wa" disabled={blocked} onClick={() => setConfirming(true)} data-testid="wl-blast-start"><Send size={15} aria-hidden="true" />Kirim otomatis ke {count.toLocaleString('id-ID')} anggota</button>
+          {count === 0 && <small>Pilih anggota dulu di tabel di bawah.</small>}
+          {deadlineMissing && count > 0 && <small>Isi batas pengajuan dulu.</small>}
+        </div>
+      )}
+      {confirming && (
+        <div className="wl-confirm" role="alertdialog" aria-labelledby="wl-confirm-text">
+          <p id="wl-confirm-text">Kirim pesan WhatsApp ke <strong>{count.toLocaleString('id-ID')} anggota</strong> dari nomor {status.sender}? Pesan yang sudah terkirim tidak dapat ditarik kembali.</p>
+          <div className="wl-actions">
+            <button type="button" className="wl-btn wl-btn-wa" onClick={() => void start()} data-testid="wl-blast-confirm"><Send size={15} aria-hidden="true" />Ya, kirim sekarang</button>
+            <button type="button" className="wl-btn" onClick={() => setConfirming(false)}><X size={15} aria-hidden="true" />Batal</button>
+          </div>
+        </div>
+      )}
+
+      {run && (
+        <div className="wl-blast-run">
+          <p aria-live="polite" data-testid="wl-blast-progress">
+            {run.running && <LoaderCircle size={14} className="wl-spin" aria-hidden="true" />} {Math.min(run.position, run.total).toLocaleString('id-ID')}/{run.total.toLocaleString('id-ID')} diproses · {run.sent} terkirim · {run.failed} gagal · {run.skipped} dilewati
+          </p>
+          <div className="mform-progress-bar" aria-hidden="true"><span style={{ width: `${run.total ? Math.min(100, (run.position / run.total) * 100) : 100}%` }} /></div>
+          {run.running && <button type="button" className="wl-btn" onClick={() => { stop.current = true; }}><Square size={14} aria-hidden="true" />Hentikan setelah batch ini</button>}
+          {!run.running && run.halted && <p className="wl-error" role="alert">Pengiriman dihentikan: {HALTED[run.halted] ?? `ditolak WhatsApp API (${run.halted})`}. Anggota yang belum diproses tidak dikirimi.</p>}
+          {!run.running && !run.halted && <p className="mform-muted">{run.done ? 'Selesai.' : 'Dihentikan.'} “Terkirim” berarti diterima WhatsApp API; status sampai ke HP anggota dapat dicek di dasbor api.co.id.</p>}
+          {failedOrSkipped.length > 0 && <details className="wl-skipped"><summary>Gagal atau dilewati ({failedOrSkipped.length})</summary>
+            <ul>{failedOrSkipped.slice(-100).map((l) => <li key={l.id}>{l.name} <small>{l.masked}</small>: {l.outcome === 'FAILED' ? 'Gagal — ' : ''}{reasonText(l.reason)}</li>)}</ul></details>}
+          {!run.running && <button type="button" className="mform-link" onClick={() => setRun(null)}><X size={14} aria-hidden="true" />Tutup ringkasan</button>}
+        </div>
+      )}
+      {error && <p className="wl-error" role="alert">{error}</p>}
+    </div>
+  );
+}

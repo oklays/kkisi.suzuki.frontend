@@ -7,10 +7,12 @@ import {
   type QueueMember, type QueueState, type Selection, type WajibLinkFilter, type WhatsAppStatus,
 } from '@koperasi/domain/kosipa/wajib-link';
 import type { WajibLinkList } from '@koperasi/application/kosipa/wajib-link';
+import { WajibBlastPanel } from './WajibBlastPanel';
 
 const API = '/api/kosipa/wajib-link';
 const QUEUE_KEY = 'kkisi.wajibLinkQueue.v1';
 const WA_LABEL: Record<WhatsAppStatus, string> = { VALID: 'Valid', INVALID: 'Tidak valid', EMPTY: 'Kosong' };
+const SHARE_LABEL = { SENT: 'Dikirim', SKIPPED: 'Dilewati', FAILED: 'Gagal' } as const;
 const rupiah = (v: string | null) => (v === null ? '—' : `Rp${Number(v).toLocaleString('id-ID', { maximumFractionDigits: 0 })}`);
 const when = (iso: string) => new Intl.DateTimeFormat('id-ID', { timeZone: 'Asia/Jakarta', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }).format(new Date(iso));
 
@@ -84,10 +86,11 @@ function MemberPanel({ csrfToken, text, template, templateError, canExport, opti
   const [queueBusy, setQueueBusy] = useState(false);
   const [announce, setAnnounce] = useState('');
   const [exporting, setExporting] = useState(false);
+  const [reload, setReload] = useState(0);
   const header = useRef<HTMLInputElement>(null);
 
   const key = new URLSearchParams({ page: String(page), size: String(size), ...(filter.q ? { q: filter.q } : {}), ...(filter.section ? { section: filter.section } : {}),
-    ...(filter.location ? { location: filter.location } : {}), ...(filter.validOnly ? { validOnly: '1' } : {}) }).toString();
+    ...(filter.location ? { location: filter.location } : {}), ...(filter.validOnly ? { validOnly: '1' } : {}), ...(reload ? { r: String(reload) } : {}) }).toString();
   const loading = loadedKey !== key;
   useEffect(() => {
     let current = true;
@@ -200,6 +203,7 @@ function MemberPanel({ csrfToken, text, template, templateError, canExport, opti
           {count > 0 && canExport && <button type="button" className="wl-btn" disabled={!!templateError || exporting} onClick={() => void exportCsv()}><Download size={15} aria-hidden="true" />{exporting ? 'Menyiapkan…' : 'Ekspor CSV'}</button>}
         </div>
       </div>
+      <WajibBlastPanel csrfToken={csrfToken} selection={selection} count={count} template={template} templateError={templateError} onFinished={() => setReload((n) => n + 1)} />
       <p className="wl-live" aria-live="polite">{announce}</p>
       {error && <p className="wl-error" role="alert">{error}</p>}
 
@@ -242,7 +246,7 @@ function MemberPanel({ csrfToken, text, template, templateError, canExport, opti
                 <td data-label="Lokasi">{m.location ?? '—'}</td>
                 <td data-label="Simpanan Wajib" className="num">{rupiah(m.wajibAmount)}</td>
                 <td data-label="WhatsApp"><span className="wl-wa" data-state={m.whatsapp} title={m.whatsapp === 'VALID' ? undefined : SKIP_REASON[m.whatsapp]}>{WA_LABEL[m.whatsapp]}</span>{m.maskedPhone && <small>{m.maskedPhone}</small>}</td>
-                <td data-label="Status kirim">{m.lastShare ? <span className="wl-sent" data-state={m.lastShare.outcome}>{m.lastShare.outcome === 'SENT' ? 'Dikirim' : 'Dilewati'} · {when(m.lastShare.at)}</span> : <span className="mform-muted">Belum</span>}</td>
+                <td data-label="Status kirim">{m.lastShare ? <span className="wl-sent" data-state={m.lastShare.outcome}>{SHARE_LABEL[m.lastShare.outcome]} · {when(m.lastShare.at)}</span> : <span className="mform-muted">Belum</span>}</td>
                 <td data-label="Aksi">{m.whatsapp === 'VALID'
                   ? <button type="button" className="mform-link" disabled={!!templateError || queueBusy || (!!queue && !queue.done)} onClick={() => void begin({ mode: 'ids', ids: [m.id] }, 1)}><MessageCircle size={14} aria-hidden="true" />Kirim ke WhatsApp anggota</button>
                   : <small className="wl-reason">{SKIP_REASON[m.whatsapp]}</small>}</td>

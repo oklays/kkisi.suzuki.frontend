@@ -50,6 +50,27 @@
 .wl-sent { font-size: 12px; font-weight: 600; }
 .wl-sent[data-state="SENT"] { color: #0a5a37; }
 .wl-sent[data-state="SKIPPED"] { color: #7a4300; }
+.wl-sent[data-state="FAILED"] { color: #a02a22; }
+.wl-blast { margin-top: 12px; padding: 12px 14px; border: 1px solid #b9d7c6; border-radius: 12px; background: #f6fcf8; display: grid; gap: 8px; min-width: 0; }
+.wl-blast > header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 4px 12px; }
+.wl-blast h3 { margin: 0; font-size: 14px; }
+.wl-blast p { margin: 0; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+.wl-blast code { font-size: 12px; }
+.wl-mode { padding: 2px 9px; border-radius: 99px; font-size: 12px; font-weight: 700; background: #fff0cc; color: #7a4300; }
+.wl-mode[data-mode="TEMPLATE"] { background: #ddf3e7; color: #0a5a37; }
+.wl-blast-test { padding: 6px 10px; border-radius: 8px; background: #fff0cc; color: #6b3c00; font-weight: 600; }
+.wl-blast-form { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 16px; }
+.wl-blast-form .wl-field { width: 240px; max-width: 100%; }
+.wl-blast .wl-preview-title { margin: 4px 0 0; }
+.wl-preview-btn { display: block; margin-top: 10px; padding: 7px 10px; border-top: 1px solid #b9d7c6; color: #0b5cad; font-weight: 700; text-align: center; }
+.wl-confirm { padding: 10px 12px; border: 1px solid #f0c36d; border-radius: 10px; background: #fffaf0; }
+.wl-confirm .wl-actions { margin-top: 8px; }
+.wl-blast-run { display: grid; gap: 6px; }
+.wl-kind { display: grid; gap: 6px; margin: 0; padding: 8px 10px; border: 1px solid #cfe3d6; border-radius: 10px; background: #fff; min-width: 0; }
+.wl-kind legend { padding: 0 4px; font-size: 12.5px; font-weight: 700; color: #475467; }
+.wl-kind label { display: flex; align-items: flex-start; gap: 8px; font-size: 13px; line-height: 1.45; }
+.wl-kind input { margin-top: 3px; accent-color: var(--c-blue); }
+.wl-blast-off { margin: 10px 0 0; font-size: 12.5px; color: #5b6b82; }
 .wl-reason { max-width: 220px; }
 .wl-pager { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 10px; font-size: 13px; }
 .wl-size { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; }

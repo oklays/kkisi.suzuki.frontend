@@ -2,8 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { resolveConsoleAccess } from '@koperasi/application/console/capabilities';
 import {
-  exportWajibLinkCsv, listWajibLinkMembers, recordWajibLinkEvent, resolveWajibLinkBatch, wajibLinkOptions,
-  type WajibLinkActor, type WajibLinkPorts, type WajibLinkStatusReader,
+  exportWajibLinkCsv, listWajibLinkMembers, recordWajibLinkEvent, resolveWajibLinkBatch, sendWajibBlastBatch, wajibBlastStatus, wajibLinkOptions,
+  type ShareOutcome, type WajibLinkActor, type WajibLinkPorts, type WajibLinkStatusReader,
 } from '@koperasi/application/kosipa/wajib-link';
 import { parseMemberAppOrigin, wajibLink } from '@koperasi/domain/kosipa/wajib-link';
 import { guard, json, type AuthServices } from '../auth/http.ts';
@@ -11,6 +11,8 @@ import { getContainer } from '../auth/container.ts';
 import { prisma } from '../db/prisma.ts';
 import { consolePrisma } from '../db/prisma-console.ts';
 import { PrismaKosipaWajibLinkReader } from '../repositories/kosipa-wajib-link.repository.ts';
+import { wajibBlastPorts } from './apicoid-whatsapp.ts';
+import { secureBlastAccess } from './secure-link-blast.ts';
 import { consoleEnabled } from './flags.ts';
 import { kosipaFailure, queryParams } from './kosipa-http.ts';
 import { kosipaServices } from './services.ts';
@@ -24,18 +26,18 @@ export function memberAppLink(env: Record<string, string | undefined> = process.
   return origin ? wajibLink(origin) : null;
 }
 
-/** Permanent send status = the last sent/skipped event per member in the append-only console audit store (no extra table). */
+/** Permanent send status = the last sent/skipped/failed event per member in the append-only console audit store (no extra table). */
 export class PrismaWajibLinkStatusReader implements WajibLinkStatusReader {
   private readonly db: PrismaClient;
   constructor(db: PrismaClient) { this.db = db; }
   async lastOutcomes(memberIds: readonly number[]) {
-    const out = new Map<number, { outcome: 'SENT' | 'SKIPPED'; at: string }>();
+    const out = new Map<number, { outcome: ShareOutcome; at: string }>();
     if (!memberIds.length) return out;
     const rows = await this.db.$queryRaw<{ subject_id: string; action: string; at: Date }[]>(Prisma.sql`SELECT subject_id, action, MAX(occurred_at) AS at
-      FROM console_audit_event WHERE subject_type = 'member' AND action IN ('kosipa.wajib_link.sent', 'kosipa.wajib_link.skipped')
+      FROM console_audit_event WHERE subject_type = 'member' AND action IN ('kosipa.wajib_link.sent', 'kosipa.wajib_link.skipped', 'kosipa.wajib_link.failed')
       AND subject_id IN (${Prisma.join(memberIds.map((id) => `member:${id}`))}) GROUP BY subject_id, action`);
     for (const r of rows) {
-      const id = Number(r.subject_id.slice(7)), outcome = r.action.endsWith('.sent') ? 'SENT' as const : 'SKIPPED' as const, at = new Date(r.at).toISOString();
+      const id = Number(r.subject_id.slice(7)), outcome: ShareOutcome = r.action.endsWith('.sent') ? 'SENT' : r.action.endsWith('.failed') ? 'FAILED' : 'SKIPPED', at = new Date(r.at).toISOString();
       const prev = out.get(id);
       if (!prev || prev.at < at) out.set(id, { outcome, at });
     }
@@ -49,12 +51,13 @@ export function wajibLinkPorts(env: Record<string, string | undefined> = process
   if (!services) return null;
   let status: WajibLinkStatusReader | null = null;
   try { status = new PrismaWajibLinkStatusReader(consolePrisma()); } catch { status = null; }
-  return { reader: new PrismaKosipaWajibLinkReader(prisma), status, audit: services.audit, now: services.now };
+  return { reader: new PrismaKosipaWajibLinkReader(prisma), status, audit: services.audit, now: services.now, blast: wajibBlastPorts(env) };
 }
 
-type Op = 'members' | 'options' | 'batch' | 'event' | 'export';
+type Op = 'members' | 'options' | 'batch' | 'event' | 'export' | 'blast';
 /**
- * /api/kosipa/wajib-link/*: GET members|options (session); POST batch|event|export (session + same-origin JSON + CSRF token).
+ * /api/kosipa/wajib-link/*: GET members|options|blast (session); POST batch|event|export|blast (session + same-origin JSON + CSRF token).
+ * GET blast = whether the WhatsApp API blast is available and in which mode; POST blast = send the next batch (api.co.id, apicoid-whatsapp.ts).
  * Capabilities come from resolveConsoleAccess (KASIR/CASHIER roles never hold KOSIPA capabilities); each use case checks its own.
  */
 export async function handleWajibLink(services: AuthServices, request: Request, op: Op): Promise<Response> {
@@ -76,6 +79,11 @@ export async function handleWajibLink(services: AuthServices, request: Request, 
     if (op === 'event') return json(200, await recordWajibLinkEvent(ports, actor, body));
     const link = memberAppLink();
     if (!link) return json(503, { error: 'MEMBER_APP_ORIGIN_UNCONFIGURED' });
+    if (op === 'blast') {
+      // Personal secure links need the secure link operator grant (ISSUE_LINK), checked per request; only looked up when the blast itself is on.
+      const secure = ports.blast ? await secureBlastAccess(request) : undefined;
+      return json(200, write ? await sendWajibBlastBatch(ports, actor, body, link, secure) : await wajibBlastStatus(ports, actor, link, secure), { 'Cache-Control': 'no-store' });
+    }
     const file = await exportWajibLinkCsv(ports, actor, body, link);
     return new Response(file.body, { status: 200, headers: { 'Content-Type': file.contentType, 'Content-Disposition': `attachment; filename="${file.filename}"`,
       'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' } });
