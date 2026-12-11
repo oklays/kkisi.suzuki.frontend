@@ -81,7 +81,9 @@ export async function handleWajibLink(services: AuthServices, request: Request, 
     if (!link) return json(503, { error: 'MEMBER_APP_ORIGIN_UNCONFIGURED' });
     if (op === 'blast') {
       // Personal secure links need the secure link operator grant (ISSUE_LINK), checked per request; only looked up when the blast itself is on.
-      const secure = ports.blast ? await secureBlastAccess(request) : undefined;
+      // GET status is read-only: the operator policy is evaluated on the session validated above (browsers send no Origin on a GET).
+      const secure = !ports.blast ? undefined : write ? await secureBlastAccess(request)
+        : await secureBlastAccess(request, process.env, { ctx: { userId: g.ctx.userId, roleId: g.ctx.roleId, companyId: g.ctx.companyId, canSwitchBranch: g.ctx.canSwitchBranch }, capabilities: access.capabilities });
       return json(200, write ? await sendWajibBlastBatch(ports, actor, body, link, secure) : await wajibBlastStatus(ports, actor, link, secure), { 'Cache-Control': 'no-store' });
     }
     const file = await exportWajibLinkCsv(ports, actor, body, link);

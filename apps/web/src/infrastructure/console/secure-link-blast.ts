@@ -1,4 +1,5 @@
 import { SecureLinkRefused, type SecureAccess, type SecureLinkIssuer } from '@koperasi/application/kosipa/wajib-link';
+import type { CapabilitySet } from '@koperasi/domain/console/capabilities';
 import type { ProductionSecureLinkService } from '../public-savings/production/service.ts';
 
 /**
@@ -30,17 +31,36 @@ export function secureLinkIssuer(service: Pick<ProductionSecureLinkService, 'iss
   };
 }
 
-/** Secure link access for this console request (re-authorised on every request, so removing a grant takes effect at once). */
-export async function secureBlastAccess(request: Request, env: Env = process.env): Promise<SecureAccess> {
-  if (env.PSS_PRODUCTION !== '1' || env.PSS_OPERATOR_AUTH !== 'CONSOLE') return { unavailable: 'UNCONFIGURED' };
+/** A console session the route has already validated, with its server-derived capabilities (read-only status only). */
+export type ValidatedSession = { ctx: { userId: number; roleId: number; companyId: number; canSwitchBranch: boolean }; capabilities: CapabilitySet };
+
+/**
+ * The ISSUE_LINK operator decision (same policy, roles, capabilities and branch rules as the "Link pengajuan simpanan" screen).
+ * POST (sending): the full authorizer, which re-validates the session WITH CSRF. GET status (read-only, browsers send no Origin on a GET):
+ * the same decision on the session the route already validated, without the CSRF step, because nothing is issued or sent.
+ */
+export async function secureOperator(request: Request, env: Env = process.env, readOnly?: ValidatedSession): Promise<SecureOperator | 'UNCONFIGURED' | 'NOT_ALLOWED'> {
+  if (env.PSS_PRODUCTION !== '1' || env.PSS_OPERATOR_AUTH !== 'CONSOLE') return 'UNCONFIGURED';
   try {
-    const [{ authorizePublicSavingsOperator, loadPublicSavingsOperatorPolicy }, { productionSecureLinkService }, { loadProductionConfig }] = await Promise.all([
-      import('../public-savings/operator-authorization.ts'), import('../public-savings/production/runtime.ts'), import('../public-savings/production/config.ts'),
-    ]);
-    const policy = await loadPublicSavingsOperatorPolicy();
-    const auth = await authorizePublicSavingsOperator(request, 'ISSUE_LINK', {}, policy);
-    if ('response' in auth) return { unavailable: auth.response.status === 403 ? 'NOT_ALLOWED' : 'UNCONFIGURED' };
-    return { issuer: secureLinkIssuer(productionSecureLinkService(env), loadProductionConfig(env).publicOrigin, { actorRef: auth.actor.actorRef, branch: auth.actor.branch }) };
+    const { authorizePublicSavingsOperator, createPublicSavingsOperatorAuthorizer, loadPublicSavingsOperatorPolicy } = await import('../public-savings/operator-authorization.ts');
+    const policy = await loadPublicSavingsOperatorPolicy(env.PSS_OPERATOR_POLICY_FILE, env.PSS_OPERATOR_POLICY_JSON);
+    const auth = readOnly
+      ? await createPublicSavingsOperatorAuthorizer({ policy, guard: async () => ({ ok: true as const, ctx: readOnly.ctx }), capabilities: async () => readOnly.capabilities })(request, 'ISSUE_LINK')
+      : await authorizePublicSavingsOperator(request, 'ISSUE_LINK', {}, policy);
+    if ('response' in auth) return auth.response.status === 403 ? 'NOT_ALLOWED' : 'UNCONFIGURED';
+    return { actorRef: auth.actor.actorRef, branch: auth.actor.branch };
+  } catch {
+    return 'UNCONFIGURED';
+  }
+}
+
+/** Secure link access for this console request (re-authorised on every request, so removing a grant takes effect at once). */
+export async function secureBlastAccess(request: Request, env: Env = process.env, readOnly?: ValidatedSession): Promise<SecureAccess> {
+  const operator = await secureOperator(request, env, readOnly);
+  if (typeof operator === 'string') return { unavailable: operator };
+  try {
+    const [{ productionSecureLinkService }, { loadProductionConfig }] = await Promise.all([import('../public-savings/production/runtime.ts'), import('../public-savings/production/config.ts')]);
+    return { issuer: secureLinkIssuer(productionSecureLinkService(env), loadProductionConfig(env).publicOrigin, operator) };
   } catch {
     return { unavailable: 'UNCONFIGURED' };
   }

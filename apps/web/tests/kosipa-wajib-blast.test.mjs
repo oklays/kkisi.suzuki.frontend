@@ -125,3 +125,17 @@ test('secure link issuer: COPY channel with the console operator, absolute URL, 
   assert.deepEqual(await secureBlastAccess(new Request('https://x/'), { PSS_PRODUCTION: '0' }), { unavailable: 'UNCONFIGURED' });
   assert.deepEqual(await secureBlastAccess(new Request('https://x/'), { PSS_PRODUCTION: '1', PSS_OPERATOR_AUTH: 'LOCAL_SYNTHETIC' }), { unavailable: 'UNCONFIGURED' });
 });
+
+test('secure operator on GET status: same ISSUE_LINK policy on the validated session, no CSRF step (regression: role 2 shown as not allowed)', async () => {
+  const { secureOperator } = await import('../src/infrastructure/console/secure-link-blast.ts');
+  const policy = JSON.stringify({ branchesByCompanyId: { 1: 'KKISI' }, rolesByRoleId: { 1: ['STAFF_OPERATOR', 'KOSIPA_SUPERVISOR'], 2: ['STAFF_OPERATOR', 'KOSIPA_SUPERVISOR'] },
+    capabilitiesByAction: { ISSUE_LINK: ['kosipa.member.view', 'kosipa.savings.view'] } });
+  const env = { PSS_PRODUCTION: '1', PSS_OPERATOR_AUTH: 'CONSOLE', PSS_OPERATOR_POLICY_JSON: policy };
+  const get = new Request('https://smart.kkisitb2.id/api/kosipa/wajib-link/blast');   // a browser GET: no Origin, no JSON content type
+  const caps = new Set(['kosipa.member.view', 'kosipa.savings.view']);
+  const session = (roleId, capabilities = caps) => ({ ctx: { userId: 18, roleId, companyId: 1, canSwitchBranch: false }, capabilities });
+  assert.deepEqual(await secureOperator(get, env, session(2)), { actorRef: 'console:18', branch: 'KKISI' }, 'monitor_admin (role 2) may issue');
+  assert.equal(await secureOperator(get, env, session(5)), 'NOT_ALLOWED', 'a role outside the policy');
+  assert.equal(await secureOperator(get, env, session(2, new Set(['kosipa.member.view']))), 'NOT_ALLOWED', 'missing savings view');
+  assert.equal(await secureOperator(get, { ...env, PSS_OPERATOR_POLICY_JSON: '{}' }, session(2)), 'UNCONFIGURED');
+});
