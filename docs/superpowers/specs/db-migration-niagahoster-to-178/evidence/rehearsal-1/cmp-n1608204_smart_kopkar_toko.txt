@@ -1,0 +1,3 @@
+source n1608204_smart_kopkar_toko @ 2026-12-10 17:00:57.496685  rows=12144
+target n1608204_smart_kopkar_toko @ 2026-12-10 17:00:10.323993  rows=12144
+IDENTICAL

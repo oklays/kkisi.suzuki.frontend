@@ -1,0 +1,29 @@
+n1608204_kkisi_auth: tables=2 identical=1 live_writes=1 unexplained=0 differing_objects=[]
+   live: auth_session
+n1608204_kkisi_console: tables=3 identical=3 live_writes=0 unexplained=0 differing_objects=['triggers']
+   triggers: {'body_md5': (None, 'b981e5ac78b9343571c54d166398c919'), 'd': (None, 'n1608204_nxcddl@localhost')}
+   triggers: {'body_md5': (None, 'b981e5ac78b9343571c54d166398c919'), 'd': (None, 'n1608204_nxcddl@localhost')}
+   triggers: {'body_md5': (None, '0e55b3a13df9f407210b3c9c9e9c0c66'), 'd': (None, 'n1608204_nxcon@localhost')}
+   triggers: {'body_md5': (None, 'c55f94394f9abf7d4f41fba21e2001d1'), 'd': (None, 'n1608204_nxcon@localhost')}
+   triggers: {'body_md5': (None, '9474314cd269fb92b931425d6cb88fb4'), 'd': (None, 'n1608204_nxcddl@localhost')}
+   triggers: {'body_md5': (None, '6e7bfb31f2fa842c49b1fec275c6a478'), 'd': (None, 'n1608204_nxcddl@localhost')}
+n1608204_kkisi_member_auth: tables=5 identical=5 live_writes=0 unexplained=0 differing_objects=[]
+n1608204_kkisi_member_view: tables=0 identical=0 live_writes=0 unexplained=0 differing_objects=[]
+n1608204_kkisi_pss: tables=7 identical=7 live_writes=0 unexplained=0 differing_objects=[]
+n1608204_kosipa_ledger: tables=1 identical=1 live_writes=0 unexplained=0 differing_objects=[]
+n1608204_smart_kopkar: tables=283 identical=279 live_writes=4 unexplained=0 differing_objects=[]
+   live: db_items, db_sales, db_salesitems, db_salespayments
+n1608204_smart_kopkar_gudang: tables=48 identical=48 live_writes=0 unexplained=0 differing_objects=[]
+n1608204_smart_kopkar_toko: tables=155 identical=155 live_writes=0 unexplained=0 differing_objects=[]
+TOTAL {'tables': 504, 'identical': 499, 'live': 5, 'unexplained': 0}
+
+    346 Warning (Code 1265)
+     15 Warning (Code 1906)
+86b748e219b3d1f5cf3a98e3ed17f0dd5d2725362550d0ff52d34a83d910a3bc  n1608204_smart_kopkar_gudang.sql.gz
+5220f4e31ad372db54fb19fe4f49894d7fe20f9a59a6338dc39bd9e830e19e40  n1608204_smart_kopkar.sql.gz
+92975960dcd485450105f73f1aa8fc8ff451d9648fd2af384e081fdffb1a44bb  n1608204_smart_kopkar_toko.sql.gz
+ddd578d31f93fa3938ba4bccc289c6b2a11d1e9b6f29707bbd98ed74c0fc4b59  n1608204_kkisi_auth.sql.gz
+b2620b808e3c04295e8311762dadc7aa7d91c2a0df0b419ce4e8a0582b1147d1  n1608204_kkisi_console.sql.gz
+4ea5eb09a956db9446a85b62e037895ab32944cccd00343d770e89b99c50eb6c  n1608204_kkisi_member_auth.sql.gz
+5cd2e750cc9d9dce2d041e3977055205f188a7a203652c13e69dba7ff7235578  n1608204_kkisi_pss.sql.gz
+b3549dbd42ed7bc47d1cd7478aacae880133fc7c923ae003a13a3a0fd1f4f14b  n1608204_kosipa_ledger.sql.gz

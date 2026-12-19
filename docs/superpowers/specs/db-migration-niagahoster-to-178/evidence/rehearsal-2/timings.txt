@@ -1,0 +1,10 @@
+Rehearsal 2, 19 Dec 2026 (WIB). Source live (no freeze), target = the production container kkisi-mariadb on its own LV.
+C6 dumps, legacy (srv149, app users kkisi/Mugiwara)     17:42:58-17:43:30   32 s  (smart_kopkar 31 s, 97.7 MB gz)
+C6 dumps, Next.js (.178 via app tunnels, nx* users)     17:53                 9 s  (5 DBs; member_view from cPanel, views only)
+C7 transfer srv149 -> .178 direct (scp, agent-forwarded)                     12 s  (sha256 OK)
+C7 transfer srv149 -> Mac -> .178 relay                                      >15 min, aborted (Mac uplink ~120 KB/s)
+C8 restore (accounts, 9 DBs, routines, triggers, views) 17:57:12-17:58:38   86 s  (0 errors; warnings 346x1265 + 15x1906, as rehearsal 1)
+C9 snapshots: target 45 s, source legacy 37 s, source Next.js ~10 s
+Objects: procedures 10/10 (root@localhost, bodies present), triggers 6/6, views 73/73 execute (LIMIT 0), 0 errors
+Logins: 13/13 production DSNs authenticate on the target as user@10.250.10.% with their production passwords; nxread INSERT -> 1142
+Legacy KOSIPA docroot srv149 -> .178: rsync 143 s, 449 MB, 14,362 files, sha256 manifest identical

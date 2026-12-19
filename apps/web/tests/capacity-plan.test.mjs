@@ -17,7 +17,9 @@ test('the registry matches the documented production DSNs (connection_limit of e
 
 test('the startup guard counts only ENABLED writers (so the budget is a function of the activation plan), and the console pool only when configured', () => {
   for (const flag of ['POS_WRITES_ENABLED', 'INVENTORY_WRITES_ENABLED', 'PRODUCTS_WRITES_ENABLED', 'SALES_RETURN_WRITES_ENABLED']) assert.match(startup, new RegExp(`env\\.${flag} === '1'`), flag);
-  assert.match(startup, /assertConnectionBudget\(\[legacy, auth, \.\.\.writers\.map\(\(w\) => w\.dsn\), \.\.\.\(consoleDsn \? \[consoleDsn\] : \[\]\)\], env\)/);
+  assert.match(startup, /assertConnectionBudget\(\[legacy, auth, \.\.\.writers\.map\(\(w\) => w\.dsn\), \.\.\.\(consoleDsn \? \[consoleDsn\] : \[\]\), \.\.\.\(provider === 'self-managed' \? extra : \[\]\)\], env\)/);
+  // On shared hosting the KOSIPA/purchase pools stay outside the 12-connection budget (reported as uncounted_pool); on .178 they count.
+  assert.match(startup, /uncounted_pool=/);
 });
 
 test('scenarios used by the capacity analysis (numbers quoted in connection-capacity-analysis.md)', () => {

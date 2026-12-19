@@ -1,0 +1,8 @@
+source n1608204_smart_kopkar_gudang @ 2026-12-10 17:00:55.820141  rows=115844
+target n1608204_smart_kopkar_gudang @ 2026-12-10 17:00:08.615281  rows=115844
+MISMATCH (5):
+  - table db_customer_payments.auto_increment: source='60344' target='60329'
+  - table db_customer_payments.content_hash: source='29287132009926585015:807760473753399086' target='30371050349554133241:807548019533672379'
+  - table db_customer_payments.max_ai_col: source='60341' target='60325'
+  - table db_customers.content_hash: source='3199544019038157760:302601533130703648' target='2676022165813190872:1073498161650015754'
+  - table db_items_stock.content_hash: source='3962588063441761235872:1091638435847661053' target='3961586502659987427154:325954821644968097'

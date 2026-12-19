@@ -1,0 +1,12 @@
+n1608204_smart_kopkar exit=0 100s
+n1608204_smart_kopkar_gudang exit=0 3s
+n1608204_smart_kopkar_toko exit=0 1s
+n1608204_kkisi_console exit=0 1s
+n1608204_kkisi_member_auth exit=0 0s
+n1608204_kkisi_pss exit=0 0s
+n1608204_kosipa_ledger exit=0 0s
+n1608204_kkisi_member_view exit=0 0s
+--- warning summary (code, count)
+ 346 Warning (Code 1265)
+  15 Warning (Code 1906)
+ERROR lines: 0

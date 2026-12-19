@@ -1,0 +1,29 @@
+# Legacy PHP apps on .178 (db-migration-niagahoster-to-178). Project dir: /opt/apps/kkisi-legacy (sources copied from srv149 with a sha256 manifest).
+#   docker compose -f compose.yml up -d --build   (the copied docroot needs o+rx: cPanel keeps it 0750 with group nobody)
+# REHEARSAL: only on the internal network kkisi-db (no route out, no published port). For go-live add the egress network and the
+# loopback port the host nginx proxies to (see the runbook), never 0.0.0.0.
+name: kkisi-legacy
+
+services:
+  kosipa:
+    build: ./php56
+    image: kkisi-legacy-php56:20261219
+    container_name: legacy-kosipa
+    hostname: legacy-kosipa
+    restart: unless-stopped
+    volumes:
+      - ./kosipa/src:/var/www/html
+      - ./kosipa/htaccess.apache:/var/www/html/.htaccess:ro
+      - ./kosipa/config/database.php:/var/www/html/application/config/database.php:ro
+      - kosipa-sessions:/var/lib/php/sessions
+    networks: [kkisi-db]
+    mem_limit: 1g
+    cpus: 2
+
+networks:
+  kkisi-db:
+    external: true
+    name: kkisi-db
+
+volumes:
+  kosipa-sessions:

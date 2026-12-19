@@ -1,0 +1,10 @@
+# Mounted over /var/www/html/.htaccess in legacy-kosipa (the source copy stays byte-identical to srv149).
+# Same rewrite rules as srv149. Removed only what Apache refuses in .htaccess and LiteSpeed accepted:
+#   <FilesMatch ...> SetHandler application/x-lsphp56 </FilesMatch>  (mod_php would stop executing PHP)
+#   Timeout 300000                                                    (500 on every request; set in apache-kkisi.conf instead)
+RewriteOptions inherit
+RewriteEngine on
+RewriteCond $1 !^(index\.php|resources|robots\.txt)
+RewriteCond %{REQUEST_FILENAME} !-f
+RewriteCond %{REQUEST_FILENAME} !-d
+RewriteRule ^(.*)$ index.php/$1 [L,QSA]

@@ -1,0 +1,50 @@
+# /opt/apps/kkisi-db/compose.yml: draft. Pin the image digest at build time (docker buildx imagetools inspect mariadb:10.11).
+name: kkisi-db
+
+services:
+  mariadb:
+    image: mariadb:10.11@sha256:REPLACE_WITH_PINNED_DIGEST
+    container_name: kkisi-mariadb
+    # Fixed @@hostname: genesis-web pins LEGACY_DB_SERVER_HOSTNAME / AUTH_DB_ / CONSOLE_DB_ to it and refuses to start on a mismatch
+    # (DB_SERVER_IDENTITY_MISMATCH). Without this line @@hostname is the container id and changes on every recreate.
+    hostname: kkisi-mariadb
+    restart: unless-stopped
+    environment:
+      TZ: Asia/Jakarta
+      MARIADB_ROOT_PASSWORD_FILE: /run/secrets/root_password
+      MARIADB_ROOT_HOST: localhost        # no root@'%'; procedures need root@localhost as definer
+      MARIADB_AUTO_UPGRADE: "0"
+    secrets: [root_password]
+    volumes:
+      - /srv/kkisi-db/data:/var/lib/mysql
+      - /srv/kkisi-db/binlog:/var/lib/mysql-binlog
+      - /srv/kkisi-db/backup:/backup
+      - ./conf.d:/etc/mysql/conf.d:ro
+    # No published port: the only network is internal, so Docker would not publish anyway.
+    # Admin access: docker exec -it kkisi-mariadb mariadb -uroot -p   (over SSH :1980)
+    networks:
+      kkisi-db:
+        ipv4_address: 10.250.10.10
+    mem_limit: 6g
+    cpus: 4
+    ulimits:
+      nofile: { soft: 65535, hard: 65535 }
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    stop_grace_period: 120s
+
+networks:
+  kkisi-db:
+    name: kkisi-db
+    driver: bridge
+    internal: true
+    ipam:
+      config:
+        - subnet: 10.250.10.0/24
+
+secrets:
+  root_password:
+    file: /opt/apps/kkisi-db/secrets/root_password   # 0600 root, never in git

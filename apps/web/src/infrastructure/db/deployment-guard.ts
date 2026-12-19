@@ -24,6 +24,11 @@ const fail = (reason: string): never => { throw new DeploymentConfigError(reason
 export const MAX_POOL_PER_CLIENT = 4;
 /** Ceiling for LEGACY_DB_CONNECTION_BUDGET: leaves at least 8 of the 20 connections to the legacy PHP application. */
 export const MAX_CONNECTION_BUDGET = 12;
+/**
+ * Ceiling for LEGACY_DB_CONNECTION_BUDGET when LEGACY_DB_PROVIDER=self-managed: the MariaDB on .178 (db-migration-niagahoster-to-178) has
+ * max_connections=400 and no per-account limit, shared with the legacy PHP containers whose Apache workers are capped separately.
+ */
+export const SELF_MANAGED_MAX_CONNECTION_BUDGET = 40;
 /** Pooled connections must be dropped before the server's wait_timeout (20 s), otherwise Prisma reuses dead sockets (P1017). */
 export const MAX_IDLE_LIFETIME_SECONDS = 15;
 
@@ -127,6 +132,24 @@ export function assertProductionConsole(env: Env, others: { legacy: ProductionDs
   return consoleDsn;
 }
 
+export type DbProvider = 'niagahoster' | 'self-managed';
+/**
+ * LEGACY_DB_PROVIDER: unset or "niagahoster" keeps the shared-hosting limits (budget ceiling 12). "self-managed" is the MariaDB on .178:
+ * reached directly over the internal Docker network (never through a tunnel) and never a Niagahoster server, so the label cannot be used
+ * to lift the shared-hosting ceiling. Any other value fails closed.
+ */
+export function legacyDbProvider(env: Env = process.env): DbProvider {
+  const value = env.LEGACY_DB_PROVIDER;
+  if (value === undefined || value === '' || value === 'niagahoster') return 'niagahoster';
+  if (value !== 'self-managed') return fail('LEGACY_DB_PROVIDER');
+  const t = target('legacy', env);
+  if (t.transport !== 'direct' || /(^|\.)niagahoster\.com$/.test(t.serverHostname)) fail('LEGACY_DB_PROVIDER');
+  return 'self-managed';
+}
+export function connectionBudgetCeiling(env: Env = process.env): number {
+  return legacyDbProvider(env) === 'self-managed' ? SELF_MANAGED_MAX_CONNECTION_BUDGET : MAX_CONNECTION_BUDGET;
+}
+
 /**
  * Upper bound of connections this process can open to the legacy MariaDB server (identified by its pinned
  * <P>_SERVER_HOSTNAME:<P>_SERVER_PORT, so a tunnel and a direct path to the same server count together):
@@ -135,7 +158,7 @@ export function assertProductionConsole(env: Env, others: { legacy: ProductionDs
  */
 export function assertConnectionBudget(dsns: readonly ProductionDsn[], env: Env = process.env): { used: number; budget: number } {
   const budget = Number(env.LEGACY_DB_CONNECTION_BUDGET);
-  if (!Number.isInteger(budget) || budget < 1 || budget > MAX_CONNECTION_BUDGET) fail('LEGACY_DB_CONNECTION_BUDGET');
+  if (!Number.isInteger(budget) || budget < 1 || budget > connectionBudgetCeiling(env)) fail('LEGACY_DB_CONNECTION_BUDGET');
   const t = target('legacy', env);
   const legacyServer = `${t.serverHostname}:${t.serverPort}`;
   const used = dsns.filter((d) => d.server === legacyServer).reduce((n, d) => n + d.connectionLimit, 0);

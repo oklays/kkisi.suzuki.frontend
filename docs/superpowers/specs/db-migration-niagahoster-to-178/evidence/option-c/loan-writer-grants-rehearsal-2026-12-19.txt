@@ -1,0 +1,37 @@
+Option C proof: column-level KOSIPA loan writer on MariaDB 10.11.20 (kkisi-mariadb-rh on .178, production data as of 10 Dec 2026)
+Date: 2026-12-19 ~17:30 WIB. Grants: docs/migration/sql/kosipa-loan-writer-178.sql with the account renamed to the throwaway
+'nxkloan_rh'@'127.0.0.1' (random password, never printed). Every positive statement ran in a transaction that was rolled back.
+The account was dropped afterwards (mysql.user count = 0). No application was connected.
+
+SHOW GRANTS (password hash masked)
+GRANT USAGE ON *.* TO `nxkloan_rh`@`127.0.0.1` IDENTIFIED BY PASSWORD <masked> WITH MAX_USER_CONNECTIONS 2
+GRANT SELECT, INSERT ON `n1608204_kosipa_ledger`.* TO `nxkloan_rh`@`127.0.0.1`
+GRANT SELECT, UPDATE (`ud`, `approved_doc`, `rejected_doc`, `keterangan_riject`, `ud_usr`, `posting_doc_usr`, `doc_status`, `approved_doc_usr`, `rejected_doc_usr`, `posting_doc`) ON `n1608204_smart_kopkar`.`trans_pinjaman`
+GRANT SELECT (`id`, `nik_kar`, `status_anggota`) ON `n1608204_smart_kopkar`.`m_anggota`
+GRANT SELECT (`order_code`, `id`) ON `n1608204_smart_kopkar`.`orders`
+GRANT SELECT (`url`, `id`, `status`) ON `n1608204_smart_kopkar`.`ref_menu`
+GRANT SELECT (`nama_lengkap`, `id_ref_user`) ON `n1608204_smart_kopkar`.`ref_users`
+GRANT SELECT (`id`, `doc_no`, `keterangan_riject`, `doc_status`), UPDATE (`keterangan_riject`, `doc_status`) ON `n1608204_smart_kopkar`.`trans_pinjaman_pengajuan`
+
+Positive (the statements of kosipa-loan-decision.repository.ts)
+PASS  lock + read header: SELECT id ... ; SELECT <33 header columns incl. cd_usr, plan_pinjaman> ... FOR UPDATE
+PASS  decision UPDATE on all 10 allowed columns (doc_status, stamps, keterangan_riject, ud, ud_usr)
+PASS  mobile request lock + sync (trans_pinjaman_pengajuan SELECT ... FOR UPDATE, UPDATE doc_status/keterangan_riject)
+PASS  member / PPOB order / officer name / ref_menu fence reads
+PASS  ledger append (INSERT INTO kosipa_command_ledger)
+
+Negative (must be refused)
+PASS  1143  UPDATE trans_pinjaman.cd_usr (maker)
+PASS  1143  UPDATE trans_pinjaman.plan_pinjaman (principal)
+PASS  1143  UPDATE trans_pinjaman.status_pencairan (disbursement)
+PASS  1143  UPDATE trans_pinjaman.status_bayar (settlement)
+PASS  1142  INSERT trans_pinjaman
+PASS  1142  DELETE trans_pinjaman
+PASS  1143  SELECT m_anggota.nama (column outside the grant)
+PASS  1142  SELECT trans_simpanan (other table)
+PASS  1142  DELETE kosipa_command_ledger
+PASS  1142  UPDATE kosipa_command_ledger
+PASS  1142  ALTER TABLE trans_pinjaman
+PASS  1142  SELECT n1608204_smart_kopkar_gudang.db_items (other database)
+
+Result: 17/17. The privilege model Niagahoster could not provide (column-level UPDATE) works on the self-managed target.

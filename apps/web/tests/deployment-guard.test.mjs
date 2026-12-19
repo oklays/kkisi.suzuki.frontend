@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { randomBytes } from 'node:crypto';
-import { assertConnectionBudget, assertProductionDsn, assertProductionReadAndAuth, expectedServer, isProduction } from '../src/infrastructure/db/deployment-guard.ts';
+import { assertConnectionBudget, assertProductionDsn, assertProductionReadAndAuth, connectionBudgetCeiling, expectedServer, isProduction, legacyDbProvider, SELF_MANAGED_MAX_CONNECTION_BUDGET } from '../src/infrastructure/db/deployment-guard.ts';
+import { additionalLegacyPools } from '../src/infrastructure/db/startup-check.ts';
 import { loadAuthConfig, parseAppOrigin } from '../src/infrastructure/auth/config.ts';
 import { validatePosWriteConfig } from '../src/infrastructure/db/prisma-pos-write.ts';
 import { validateRegisterWriteConfig } from '../src/infrastructure/db/prisma-register-write.ts';
@@ -173,4 +174,33 @@ test('production writes through the tunnel keep every write gate', () => {
   assert.equal(validatePosWriteConfig({ ...TUNNEL, ...W }), new URL(W.DATABASE_URL_WRITE).href);
   for (const patch of [{ ALLOW_PRODUCTION_DB_WRITE: 'false' }, { POS_WRITES_ENABLED: '0' }, { LEGACY_DB_TRANSPORT: 'direct' }, { DATABASE_URL_WRITE: `mysql://n0000000_read:pw@127.0.0.1:3307/n0000000_shop${TQ}` }])
     assert.throws(() => validatePosWriteConfig({ ...TUNNEL, ...W, ...patch }), (e) => e.code === 'WRITE_NOT_CONFIGURED');
+});
+
+test('LEGACY_DB_PROVIDER: niagahoster keeps the 12 ceiling; self-managed (.178) lifts it only for a direct, non-Niagahoster server', () => {
+  assert.equal(legacyDbProvider(PROD), 'niagahoster');
+  assert.equal(legacyDbProvider({ ...PROD, LEGACY_DB_PROVIDER: 'niagahoster' }), 'niagahoster');
+  for (const v of ['self', 'Self-Managed', 'local']) assert.throws(() => legacyDbProvider({ ...PROD, LEGACY_DB_PROVIDER: v }), (e) => e.reason === 'LEGACY_DB_PROVIDER');
+  const SELF = { ...PROD, LEGACY_DB_PROVIDER: 'self-managed' };
+  assert.equal(legacyDbProvider(SELF), 'self-managed');
+  assert.equal(connectionBudgetCeiling(PROD), 12);
+  assert.equal(connectionBudgetCeiling(SELF), SELF_MANAGED_MAX_CONNECTION_BUDGET);
+  const tunnel = { ...SELF, LEGACY_DB_TRANSPORT: 'ssh-tunnel', LEGACY_DB_HOST: '127.0.0.1', LEGACY_DB_PORT: '3307' };
+  assert.throws(() => legacyDbProvider(tunnel), (e) => e.reason === 'LEGACY_DB_PROVIDER', 'a tunnel means the shared host');
+  assert.throws(() => legacyDbProvider({ ...SELF, LEGACY_DB_SERVER_HOSTNAME: 'srv149.niagahoster.com' }), (e) => e.reason === 'LEGACY_DB_PROVIDER');
+  const { legacy, auth } = assertProductionReadAndAuth(PROD);
+  assert.throws(() => assertConnectionBudget([legacy, auth], { ...PROD, LEGACY_DB_CONNECTION_BUDGET: '20' }), (e) => e.reason === 'LEGACY_DB_CONNECTION_BUDGET');
+  assert.deepEqual(assertConnectionBudget([legacy, auth], { ...SELF, LEGACY_DB_CONNECTION_BUDGET: '20' }), { used: 6, budget: 20 });
+  assert.throws(() => assertConnectionBudget([legacy], { ...SELF, LEGACY_DB_CONNECTION_BUDGET: String(SELF_MANAGED_MAX_CONNECTION_BUDGET + 1) }));
+});
+
+test('KOSIPA and purchase writer pools are found for the budget only when they would actually open', () => {
+  const W = '?connection_limit=2&max_idle_connection_lifetime=10';
+  const kosipa = (user) => `mysql://${user}:pw@db.prod.invalid:3306/n0000000_shop${W}`;
+  const env = { ...PROD, ALLOW_PRODUCTION_DB_WRITE: 'true', KOSIPA_LEDGER_DATABASE: 'n0000000_ledger',
+    KOSIPA_MASTER_WRITES_ENABLED: 'true', DATABASE_URL_KOSIPA_MASTER_WRITE: kosipa('n0000000_kmas'),
+    KOSIPA_LOAN_WRITES_ENABLED: 'true', DATABASE_URL_KOSIPA_LOAN_WRITE: kosipa('n0000000_kloan'),
+    KOSIPA_REQUEST_WRITES_ENABLED: 'false', DATABASE_URL_KOSIPA_REQUEST_WRITE: kosipa('n0000000_kreq') };
+  assert.deepEqual(additionalLegacyPools(env).map((d) => [d.user, d.connectionLimit]), [['n0000000_kmas', 2], ['n0000000_kloan', 2]]);
+  assert.deepEqual(additionalLegacyPools({ ...env, ALLOW_PRODUCTION_DB_WRITE: undefined }), [], 'no production acknowledgement: nothing opens');
+  assert.deepEqual(additionalLegacyPools(PROD), []);
 });

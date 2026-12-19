@@ -87,7 +87,15 @@ test('the console-store client is private to console/db infrastructure; KOSIPA c
   const src = walk(join(ROOT, 'src')).filter((p) => /\.(ts|tsx)$/.test(p));
   for (const file of src) {
     const rel = file.slice(ROOT.length);
-    const text = readFileSync(file, 'utf8');
+    let text = readFileSync(file, 'utf8');
+    // db-migration-niagahoster-to-178: the startup check counts the KOSIPA writer pools in the self-managed budget. It may import only the
+    // pure validate*WriteConfig functions (no client); those import lines are checked here and then left out of the rules below.
+    if (rel === 'src/infrastructure/db/startup-check.ts') {
+      const writerImports = text.match(/^import \{[^}]*\} from '\.\/prisma-kosipa-\w+-write\.ts';$/gm) ?? [];
+      assert.equal(writerImports.length, 5, 'startup-check imports the five KOSIPA writer config validators');
+      for (const line of writerImports) assert.match(line, /^import \{ validateKosipa\w+WriteConfig \} from/, `startup-check may import only a config validator: ${line}`);
+      text = text.replace(/^import \{[^}]*\} from '\.\/prisma-kosipa-\w+-write\.ts';$/gm, '');
+    }
     if (!rel.startsWith('src/infrastructure/console/') && !rel.startsWith('src/infrastructure/db/')) assert.doesNotMatch(text, /prisma-console/, `${rel} must not import the console-store client`);
     if (rel.startsWith('src/infrastructure/console/') || rel.includes('kosipa')) assert.doesNotMatch(text, /prisma-(pos|register|inventory|product|return)-write/, `${rel} must not reach a TOKO business writer`);
     // FA-01/FA-03B: only the two dedicated KOSIPA writer config files may name write DSNs (their own, and the others to refuse a shared account).

@@ -1,0 +1,24 @@
+KOSIPA legacy smoke, 19 Dec 2026 ~19:45 WIB. Same script, same user (okky, KOSIPA group 12), read-only GETs after login.
+live   = https://kosipa.kkisitb2.id (srv149, LiteSpeed lsphp56, production DB)
+target = http://legacy-kosipa on the internal network kkisi-db (.178, image kkisi-legacy-php56:20261219, DB kkisi-mariadb with the 17:43 WIB copy)
+The script never follows a redirect to the public host: each Location is reduced to its path and requested at the target again.
+
+request                          live                  target
+GET /                            200                   200
+POST /admin/login/validate       302 dashboard         302 dashboard
+dashboard_private_c              200 notices           200 notices
+GET /anggota/anggota_c           200 141748 B notices  200 141748 B notices
+GET /pinjaman/pinjaman_c         200 469 B fatal       200 263 B fatal        (same fatal "cekstatushakakses() on null"; only the file path text differs)
+GET /pinjaman/pinjaman_reguler_c 200 110988 B notices  200 110988 B notices
+GET /simpanan/simpanan_c         200 102960 B notices  200 102960 B notices
+GET /simpanan/pengajuan_mobile_c 302 adm_error_c       302 adm_error_c        (okky's group has no access to this menu on both)
+GET /payroll/matrix_c            200 79379 B notices   200 79379 B notices
+GET /laporan                     404                   404
+
+Notices (identical on both; index.php sets ENVIRONMENT=development, so CI prints E_ALL notices in the page):
+  Undefined index: id_menu / parent_id (views/footer.php 106/112), Trying to get property of non-object (helpers/view_helper.php 227),
+  Undefined property: User_m::$user_m (core/Model.php 51).
+Result: functional parity. The notices and the pinjaman_c fatal are existing production behaviour, not migration regressions.
+
+Fix applied on the copy: src/ is 0750 1008:65534 on cPanel (LiteSpeed group nobody); Apache in the container runs as www-data, so the
+copy's root got o+rx (/opt/apps/kkisi-legacy/kosipa/src only; every file below was already world-readable).

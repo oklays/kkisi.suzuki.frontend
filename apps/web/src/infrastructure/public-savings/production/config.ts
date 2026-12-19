@@ -1,11 +1,12 @@
 import type { SmtpDeliveryConfig } from '../smtp-provider.ts';
+import { legacyDbProvider } from '../../db/deployment-guard.ts';
 
 /**
  * Configuration of the production secure link (spec public-simpanan-sukarela/22). Everything comes from the environment; nothing here
  * has a default secret. The feature is off unless PSS_PRODUCTION=1, and the loader refuses anything incomplete (fail closed).
  */
 export type Env = Record<string, string | undefined>;
-/** otpTemplate null: WhatsApp sends links only (an Authentication template needs a verified Meta business); OTP then goes by email. */
+/** A missing OTP template blocks issuance and OTP delivery. Existing records and receipts remain readable. */
 export type WhatsAppConfig = { phoneNumberId: string; accessToken: string; linkTemplate: string; otpTemplate: string | null; language: string; apiVersion: string };
 export type ProductionConfig = {
   databaseUrl: string; production: boolean; publicOrigin: string;
@@ -20,14 +21,28 @@ export const productionSecureLinkEnabled = (env: Env = process.env): boolean => 
 const HEX64 = /^[0-9a-f]{64}$/;
 const PRODUCTION_DATABASE = 'n1608204_kkisi_pss';
 
-/** The feature database: the production tunnel (127.0.0.1:3307, n1608204_kkisi_pss) or, outside production, a loopback test database. */
-export function validateFeatureDatabaseUrl(raw: string | undefined, production: boolean): string {
+/**
+ * The self-managed MariaDB on .178 (db-migration-niagahoster-to-178): reached directly at exactly LEGACY_DB_HOST:LEGACY_DB_PORT, and only
+ * when LEGACY_DB_PROVIDER=self-managed passes the shared guard. Any other non-loopback host stays refused.
+ */
+function selfManagedTarget(url: URL, env: Env): boolean {
+  try { if (legacyDbProvider(env) !== 'self-managed') return false; } catch { return false; }
+  const host = (env.LEGACY_DB_HOST ?? '').trim().toLowerCase(), port = (env.LEGACY_DB_PORT ?? '').trim();
+  return host !== '' && url.hostname.toLowerCase() === host && (url.port || '3306') === port;
+}
+
+/**
+ * The feature database: in production the tunnel (127.0.0.1:3307) or the self-managed server, always n1608204_kkisi_pss; outside
+ * production a loopback test database.
+ */
+export function validateFeatureDatabaseUrl(raw: string | undefined, production: boolean, env: Env = {}): string {
   let url: URL;
   try { url = new URL(raw ?? ''); } catch { throw new PssConfigError('DATABASE_URL_PSS'); }
   const database = decodeURIComponent(url.pathname.replace(/^\//, ''));
   const limit = Number(url.searchParams.get('connection_limit') ?? '2');
   const user = decodeURIComponent(url.username);
   if (url.protocol !== 'mysql:' || !user || !url.password || ['root', 'admin', 'n1608204_kkisi'].includes(user) || !Number.isInteger(limit) || limit < 1 || limit > 2) throw new PssConfigError('DATABASE_URL_PSS');
+  if (production && database === PRODUCTION_DATABASE && selfManagedTarget(url, env)) return url.href;
   if (!['127.0.0.1', 'localhost'].includes(url.hostname)) throw new PssConfigError('DATABASE_URL_PSS');
   if (production ? database !== PRODUCTION_DATABASE || url.port !== '3307' : !/^kkisi_pss(_test)?$/.test(database)) throw new PssConfigError('DATABASE_URL_PSS');
   return url.href;
@@ -72,5 +87,5 @@ export function loadProductionConfig(env: Env = process.env): ProductionConfig {
   if (!HEX64.test(encryptionKeyHex) || encryptionKeyHex === hashKey) throw new PssConfigError('PSS_ENCRYPTION_KEY');
   const whatsapp = whatsappConfig(env), smtp = smtpConfig(env);
   if (!whatsapp && !smtp && production) throw new PssConfigError('PSS_DELIVERY');
-  return { databaseUrl: validateFeatureDatabaseUrl(env.DATABASE_URL_PSS, production), production, publicOrigin: origin.origin, hashKey, encryptionKeyHex, whatsapp, smtp };
+  return { databaseUrl: validateFeatureDatabaseUrl(env.DATABASE_URL_PSS, production, env), production, publicOrigin: origin.origin, hashKey, encryptionKeyHex, whatsapp, smtp };
 }

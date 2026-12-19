@@ -1,0 +1,18 @@
+# After the database cutover to the self-managed MariaDB on .178 (docs/superpowers/specs/db-migration-niagahoster-to-178, runbook C10).
+# Use on top of docker-compose.yml (and docker-compose.intake.yml when the intake is on):
+#   docker compose -f docker-compose.yml -f docker-compose.intake.yml -f docker-compose.selfdb.yml up -d
+# - netns joins the internal network kkisi-db, so the app reaches kkisi-mariadb:3306 (the DB has no published port);
+# - the SSH tunnel to Niagahoster no longer starts (profile) and the app no longer waits for it.
+# Rollback to the tunnel: drop this file from the command line and restore the previous .env.production.
+services:
+  netns:
+    networks: [kkisi-db]
+  db-tunnel:
+    profiles: [niagahoster-tunnel]
+  web:
+    depends_on: !reset {}
+
+networks:
+  kkisi-db:
+    external: true
+    name: kkisi-db

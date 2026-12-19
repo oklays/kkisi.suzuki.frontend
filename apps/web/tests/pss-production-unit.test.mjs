@@ -17,7 +17,7 @@ test('the feature is off unless PSS_PRODUCTION=1, and production refuses anythin
   assert.equal(config.production, true); assert.equal(config.publicOrigin, 'https://smart.kkisitb2.id'); assert.equal(config.whatsapp.linkTemplate, 'kkisi_link_simpanan_wajib');
   assert.throws(() => loadProductionConfig({ ...base, PSS_ENCRYPTION_KEY: KEY_A }), /PSS_ENCRYPTION_KEY/, 'two distinct keys');
   assert.throws(() => loadProductionConfig({ ...base, APP_ORIGIN: 'http://smart.kkisitb2.id' }), /APP_ORIGIN/);
-  assert.equal(loadProductionConfig({ ...base, PSS_WA_TEMPLATE_OTP: '' }).whatsapp.otpTemplate, null, 'WhatsApp may carry links only (OTP by email)');
+  assert.equal(loadProductionConfig({ ...base, PSS_WA_TEMPLATE_OTP: '' }).whatsapp.otpTemplate, null, 'existing records stay readable without OTP delivery');
   assert.throws(() => loadProductionConfig({ ...base, PSS_WA_TEMPLATE_LINK: '' }), /PSS_WA_TEMPLATE_LINK/, 'number, token and link template are all or nothing');
   const noWa = Object.fromEntries(Object.entries(base).filter(([k]) => !k.startsWith('PSS_WA_')));
   assert.throws(() => loadProductionConfig(noWa), /PSS_DELIVERY/, 'production needs WhatsApp or SMTP');
@@ -122,4 +122,24 @@ test('PSS_DEMO_OTP_EMAIL swaps the email of exactly one member and nothing else'
     assert.deepEqual((await demo.search('m')).map((m) => m.email), ['a@x.id', 'demo@example.com']);
     assert.equal(demo.deductions, reader.deductions);
   } finally { console.warn = warn; }
+});
+
+test('after the .178 cutover the feature database is also accepted on the self-managed server, and only there', () => {
+  const selfManaged = { APP_ENV: 'production', LEGACY_DB_PROVIDER: 'self-managed', LEGACY_DB_TRANSPORT: 'direct', LEGACY_DB_HOST: 'kkisi-mariadb', LEGACY_DB_PORT: '3306',
+    LEGACY_DB_NAME: 'n1608204_smart_kopkar', LEGACY_DB_TLS: 'disabled-acknowledged', ALLOW_REMOTE_LEGACY_DB: 'true', LEGACY_DB_SERVER_HOSTNAME: 'kkisi-mariadb', LEGACY_DB_SERVER_PORT: '3306' };
+  const url = 'mysql://n1608204_nxpss:p@kkisi-mariadb:3306/n1608204_kkisi_pss?connection_limit=2';
+  assert.match(validateFeatureDatabaseUrl(url, true, selfManaged), /kkisi-mariadb/);
+  assert.equal(loadProductionConfig({ ...base, ...selfManaged, DATABASE_URL_PSS: url }).databaseUrl, url);
+  assert.match(validateFeatureDatabaseUrl(base.DATABASE_URL_PSS, true, selfManaged), /127\.0\.0\.1:3307/, 'the tunnel still works during the transition');
+  for (const [bad, env] of [
+    [url, { ...selfManaged, LEGACY_DB_PROVIDER: '' }],                                                        // shared hosting: no remote host
+    [url, { ...selfManaged, LEGACY_DB_SERVER_HOSTNAME: 'srv149.niagahoster.com' }],                           // label cannot point at Niagahoster
+    [url, { ...selfManaged, LEGACY_DB_TRANSPORT: 'ssh-tunnel', LEGACY_DB_HOST: '127.0.0.1', LEGACY_DB_PORT: '3307' }],
+    ['mysql://n1608204_nxpss:p@other-db:3306/n1608204_kkisi_pss', selfManaged],                               // only LEGACY_DB_HOST
+    ['mysql://n1608204_nxpss:p@kkisi-mariadb:3307/n1608204_kkisi_pss', selfManaged],                          // only LEGACY_DB_PORT
+    ['mysql://n1608204_nxpss:p@kkisi-mariadb:3306/n1608204_smart_kopkar', selfManaged],                       // only the PSS database
+    ['mysql://n1608204_kkisi:p@kkisi-mariadb:3306/n1608204_kkisi_pss', selfManaged],                          // never the legacy account
+    ['mysql://n1608204_nxpss:p@kkisi-mariadb:3306/n1608204_kkisi_pss?connection_limit=5', selfManaged],
+  ]) assert.throws(() => validateFeatureDatabaseUrl(bad, true, env), /DATABASE_URL_PSS/, `${bad} ${JSON.stringify(env.LEGACY_DB_PROVIDER)}`);
+  assert.throws(() => validateFeatureDatabaseUrl(url, false, selfManaged), /DATABASE_URL_PSS/, 'outside production only loopback test databases');
 });

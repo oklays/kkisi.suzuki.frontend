@@ -1,7 +1,13 @@
 import type { PrismaClient } from '@prisma/client';
 import { loadAuthConfig } from '../auth/config.ts';
 import { authStoreStatus, pingAuthStore } from '../auth/store-health.ts';
-import { assertConnectionBudget, assertProductionConsole, assertProductionDsn, assertProductionReadAndAuth, DeploymentConfigError, expectedServer, isProduction, productionWritesAllowed, type ProductionDsn } from './deployment-guard.ts';
+import { assertConnectionBudget, assertProductionConsole, assertProductionDsn, assertProductionReadAndAuth, DeploymentConfigError, expectedServer, isProduction, legacyDbProvider, productionWritesAllowed, type ProductionDsn } from './deployment-guard.ts';
+import { validateKosipaLoanWriteConfig } from './prisma-kosipa-loan-write.ts';
+import { validateKosipaMasterWriteConfig } from './prisma-kosipa-master-write.ts';
+import { validateKosipaMemberWriteConfig } from './prisma-kosipa-member-write.ts';
+import { validateKosipaRequestWriteConfig } from './prisma-kosipa-request-write.ts';
+import { validateKosipaSavingsWriteConfig } from './prisma-kosipa-savings-write.ts';
+import { validatePurchaseWriteConfig } from './prisma-purchase-write.ts';
 import { consolePrisma } from './prisma-console.ts';
 import { prisma } from './prisma.ts';
 import { posWritePrisma, validatePosWriteConfig } from './prisma-pos-write.ts';
@@ -61,6 +67,23 @@ function enabledWriters(env: Env): Writer[] {
 }
 
 /**
+ * Pools that the writers above do not cover: the KOSIPA writers and the purchase writer validate their own configuration when first
+ * used, and a misconfigured one simply stays off. Only the ones that would open a pool are returned, so counting them never makes a
+ * feature fail closed at startup that did not before.
+ */
+export function additionalLegacyPools(env: Env): ProductionDsn[] {
+  const validators = [validateKosipaMasterWriteConfig, validateKosipaMemberWriteConfig, validateKosipaSavingsWriteConfig, validateKosipaLoanWriteConfig,
+    validateKosipaRequestWriteConfig, validatePurchaseWriteConfig];
+  const pools: ProductionDsn[] = [];
+  for (const validate of validators) {
+    let url: string;
+    try { url = validate(env); } catch { continue; }
+    pools.push(assertProductionDsn('legacy', url, env));
+  }
+  return pools;
+}
+
+/**
  * Production fail-fast sequence: APP_ENV -> origin/secrets/read+auth targets -> writers -> pool budget -> connect and
  * verify the selected databases -> legacy reader is SELECT-only and no account can run DDL -> auth tables present.
  * Every statement is a read (SELECT / SHOW GRANTS). Returns a log line without secrets.
@@ -71,7 +94,12 @@ export async function verifyProductionStartup(env: Env = process.env): Promise<s
   loadAuthConfig(env);
   const writers = enabledWriters(env);
   const consoleDsn = assertProductionConsole(env, { legacy, auth });   // optional third store; counted in the same budget
-  const { used, budget } = assertConnectionBudget([legacy, auth, ...writers.map((w) => w.dsn), ...(consoleDsn ? [consoleDsn] : [])], env);
+  // niagahoster: the KOSIPA and purchase pools were never part of the 12-connection budget; they are reported, not enforced, so an
+  // unchanged shared-hosting deployment starts exactly as before. self-managed (.178): every pool counts.
+  const provider = legacyDbProvider(env);
+  const extra = additionalLegacyPools(env);
+  const { used, budget } = assertConnectionBudget([legacy, auth, ...writers.map((w) => w.dsn), ...(consoleDsn ? [consoleDsn] : []), ...(provider === 'self-managed' ? extra : [])], env);
+  const uncounted = provider === 'self-managed' ? 0 : extra.reduce((n, d) => n + d.connectionLimit, 0);
 
   const legacyServer = expectedServer('legacy', env);
   const authServer = expectedServer('auth', env);
@@ -105,7 +133,8 @@ export async function verifyProductionStartup(env: Env = process.env): Promise<s
 
   return `[startup] production database configuration verified: legacy_db=${legacy.database} auth_db=${auth.database} `
     + `server=${legacyServer.hostname}:${legacyServer.port} (${version}) transport=${legacyServer.transport} `
-    + `writes=${writers.map((w) => w.name).join(',') || 'none'} console_db=${consoleDsn?.database ?? 'none'} legacy_pool=${used}/${budget}`;
+    + `writes=${writers.map((w) => w.name).join(',') || 'none'} console_db=${consoleDsn?.database ?? 'none'} legacy_pool=${used}/${budget} provider=${provider}`
+    + (uncounted ? ` uncounted_pool=${uncounted}` : '');
 }
 
 /** consoleDb: null when not configured. It never affects `ready`: TOKO does not depend on the console store. */
