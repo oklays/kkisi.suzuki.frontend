@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { evaluateDuplicateConflict, nextSubmissionState, isStaleSubmission } from '../src/kosipa/savings-lifecycle.ts';
 import { evaluateLinkState, evaluateOtpResend, evaluateOtpAttempt, carryFailedAttempts, evaluateVerificationProof } from '../src/kosipa/savings-link.ts';
-import { PSS_POLICY_V1 } from '../src/kosipa/savings-policy.ts';
+import { PSS_POLICY_V1, PSS_WAJIB_POLICY_V1 } from '../src/kosipa/savings-policy.ts';
 
 const P = PSS_POLICY_V1; const MIN = 60000; const H = 3600000; const DAY = 24 * H; const NOW = Date.UTC(2026, 9, 24, 3);
 const err = (r, code, field) => { assert.equal(r.ok, false, JSON.stringify(r)); assert.equal(r.error.code, code); if (field) assert.equal(r.error.field, field); };
@@ -41,7 +41,18 @@ test('§16: unresolved for more than 30 calendar days -> staff review, never aut
 const link = (o = {}) => ({ memberRef: 'm1', purpose: 'PUBLIC_SAVINGS_DEDUCTION_CHANGE', issuedAtEpochMs: NOW - H, expiresAtEpochMs: NOW - H + 48 * H, consumedAtEpochMs: null, revokedAtEpochMs: null, ...o });
 const expect = { memberRef: 'm1', purpose: 'PUBLIC_SAVINGS_DEDUCTION_CHANGE' };
 
-test('B-07 link: 48 h validity, no extension, single use, binding; consumed > revoked > expired precedence', () => {
+test('Wajib links last exactly seven days, existing two-day links keep their original deadline', () => {
+  const week = link({ issuedAtEpochMs: NOW, expiresAtEpochMs: NOW + 7 * DAY });
+  const check = (l, time) => evaluateLinkState(l, expect, time, PSS_WAJIB_POLICY_V1);
+  assert.equal(check(week, week.expiresAtEpochMs - 1).value, 'ACTIVE');
+  err(check(week, week.expiresAtEpochMs), 'LINK_EXPIRED');
+  for (const delta of [-1, 1]) err(check({ ...week, expiresAtEpochMs: week.expiresAtEpochMs + delta }, NOW), 'LINK_INVALID', 'expiresAt');
+  err(evaluateLinkState(week, expect, NOW, P), 'LINK_INVALID', 'expiresAt');
+  assert.equal(check(link(), NOW).value, 'ACTIVE');
+  err(check(link(), link().expiresAtEpochMs), 'LINK_EXPIRED');
+});
+
+test('B-07 Sukarela link: 48 h validity, no extension, single use, binding; consumed > revoked > expired precedence', () => {
   assert.equal(evaluateLinkState(link(), expect, NOW, P).value, 'ACTIVE');
   err(evaluateLinkState(link({ issuedAtEpochMs: NOW - 48 * H, expiresAtEpochMs: NOW }), expect, NOW, P), 'LINK_EXPIRED');
   err(evaluateLinkState(link({ expiresAtEpochMs: NOW - H + 49 * H }), expect, NOW, P), 'LINK_INVALID', 'expiresAt');   // extension not allowed

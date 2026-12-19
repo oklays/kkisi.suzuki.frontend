@@ -15,9 +15,49 @@ test('config fails closed: flag, key, sender, https base URL', () => {
   assert.equal(apiCoIdConfig({ ...ENV, APICOID_BASE_URL: 'http://chat.api.co.id' }), null);
 });
 
-test('policy: test recipients are mandatory outside production; a malformed list refuses everybody', () => {
+test('production uses selected members even with an old test list, while operator permissions still apply', () => {
+  const env = { ...ENV, KOSIPA_WA_BLAST_TEST_RECIPIENTS: '6281234567890', KOSIPA_WA_BLAST_USER_IDS: '7' };
+  const ports = wajibBlastPorts(env);
+  assert.equal(ports.testRecipients, null);
+  assert.equal(ports.mayBlast(7), true);
+  assert.equal(ports.mayBlast(8), false);
+  assert.equal(wajibBlastPorts({ ...env, KOSIPA_WA_BLAST_USER_IDS: '7,x' }), null);
+});
+
+test('Meta bot resolves the registered phone from the selected member and keeps non-production restricted', async () => {
+  const { wajibBlastStatus, sendWajibBlastBatch } = await import('@koperasi/application/kosipa/wajib-link');
+  const env = { KOSIPA_WA_BLAST_ENABLED: 'true', KOSIPA_WA_BLAST_PROVIDER: 'meta', META_WA_ACCESS_TOKEN: 'x'.repeat(40),
+    META_WA_PHONE_NUMBER_ID: '123456789', META_WA_WABA_ID: '987654321', KOSIPA_WA_BLAST_TEST_RECIPIENTS: '628111111111' };
+  const actor = { userId: 7, capabilities: new Set(['kosipa.savings.view', 'kosipa.member.view']), requestId: 'test' };
+  const link = 'https://example.test/simpanan-wajib';
+  const selection = { mode: 'ids', ids: [12] };
+  for (const APP_ENV of ['production', 'staging']) {
+    const recipients = [];
+    const gateway = {
+      describe: async () => ({ sender: 'Simulasi', template: null }),
+      send: async ({ to }) => { recipients.push(to); return { messageId: 'fake' }; },
+    };
+    const ports = {
+      blast: { ...wajibBlastPorts({ ...env, APP_ENV }), gateway },
+      reader: { batch: async (selected) => {
+        assert.deepEqual(selected, selection);
+        return [{ id: 12, name: 'Simulasi', nik: 'SYN12', phone: '0812-3456-7890' }];
+      } },
+      audit: { append: async () => {} }, now: () => new Date(),
+    };
+    const status = await wajibBlastStatus(ports, actor, link);
+    assert.equal(status.testRecipients, APP_ENV === 'production' ? null : 1);
+    const result = await sendWajibBlastBatch(ports, actor, { selection, mode: status.mode, text: 'Silakan buka {link}' }, link);
+    assert.deepEqual(recipients, APP_ENV === 'production' ? ['6281234567890'] : []);
+    assert.equal(result.results[0].outcome, APP_ENV === 'production' ? 'SENT' : 'SKIPPED');
+  }
+});
+
+test('policy: outside production test recipients are mandatory and a malformed list refuses everybody', () => {
   assert.deepEqual(blastPolicy(ENV), { allowedUserIds: null, testRecipients: null });
   assert.equal(blastPolicy({ ...ENV, APP_ENV: 'development' }), null, 'local copy of member data must never reach real members');
+  assert.equal(blastPolicy({ ...ENV, APP_ENV: undefined }), null);
+  assert.equal(blastPolicy({ ...ENV, APP_ENV: 'staging', KOSIPA_WA_BLAST_TEST_RECIPIENTS: 'invalid' }), null);
   assert.deepEqual([...blastPolicy({ ...ENV, APP_ENV: 'development', KOSIPA_WA_BLAST_TEST_RECIPIENTS: '+6281234567890' }).testRecipients], ['6281234567890']);
   assert.equal(blastPolicy({ ...ENV, KOSIPA_WA_BLAST_USER_IDS: '1,abc' }), null);
   const ports = wajibBlastPorts({ ...ENV, KOSIPA_WA_BLAST_USER_IDS: '7' });
@@ -103,6 +143,27 @@ test('provider meta: config, Cloud API payloads, template mapping, error codes',
   await assert.rejects(gw.send(m), (e) => e.code === 'META_131026' && !e.fatal);
   reply = { ok: false, status: 401, data: { error: { code: 190 } } };
   await assert.rejects(gw.send(m), (e) => e.code === 'META_190' && e.fatal);
+});
+
+test('Meta 132001 stops the blast, clears stale template metadata and never retries the send', async () => {
+  const { createMetaBlastGateway } = await import('../src/infrastructure/console/meta-whatsapp-blast.ts');
+  const cfg = { phoneNumberId: '12345678', wabaId: '34567890', accessToken: 'dummy', templateLanguage: 'id', apiVersion: 'v27.0',
+    templateName: 'shared', secureTemplateName: 'share_link_limit_simpanan_wajib_v2' };
+  let gets = 0, posts = 0;
+  const gateway = createMetaBlastGateway(cfg, async (url, init) => {
+    if (init.method === 'GET') {
+      if (url.includes('message_templates')) gets++;
+      return Response.json({ data: [{ name: cfg.secureTemplateName, status: 'APPROVED', language: 'id' }] });
+    }
+    posts++;
+    return Response.json({ error: { code: 132001, message: 'private provider text' } }, { status: 404 });
+  });
+  await gateway.describe();
+  await assert.rejects(gateway.send({ to: '6281234567890', kind: 'TEMPLATE', name: cfg.secureTemplateName, language: 'id',
+    bodyParams: ['Budi', '19 Desember', 'https://example.invalid/demo'], buttonParam: null }), { code: 'META_132001', fatal: true });
+  await gateway.describe();
+  assert.equal(gets, 2);
+  assert.equal(posts, 1);
 });
 
 test('secure link issuer: COPY channel with the console operator, absolute URL, member refusals vs outages', async () => {

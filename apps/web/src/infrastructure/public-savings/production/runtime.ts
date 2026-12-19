@@ -4,7 +4,7 @@ import { kosipaWriteOwnership } from '../../console/kosipa-ownership.ts';
 import { memberRequestRepository } from '../../console/services.ts';
 import { createSmtpDeliveryProvider } from '../smtp-provider.ts';
 import { loadProductionConfig, type Env } from './config.ts';
-import { createLegacyReader, withDemoEmail } from './legacy.ts';
+import { createLegacyReader } from './legacy.ts';
 import { createProductionSecureLinkService, type IntakePort, type ProductionSecureLinkService } from './service.ts';
 import { createWhatsAppSender } from './whatsapp.ts';
 
@@ -36,10 +36,10 @@ export function productionSecureLinkService(env: Env = process.env): ProductionS
   if (holder.kkisiSecureLink) return holder.kkisiSecureLink;
   const config = loadProductionConfig(env);
   holder.kkisiSecureLink = createProductionSecureLinkService({
-    config, legacy: withDemoEmail(createLegacyReader(prisma), env.PSS_DEMO_OTP_EMAIL), intake: intakeBridge(env),
+    // Demo email override disabled: withDemoEmail(createLegacyReader(prisma), env.PSS_DEMO_OTP_EMAIL)
+    config, legacy: createLegacyReader(prisma), intake: intakeBridge(env),
     whatsapp: config.whatsapp ? createWhatsAppSender(config.whatsapp) : null,
     email: config.smtp ? createSmtpDeliveryProvider(config.smtp) : null,
-    whatsappOtp: !!config.whatsapp?.otpTemplate,
     intakeEnabled: () => env.PSS_INTAKE_ENABLED !== '0',
   });
   return holder.kkisiSecureLink;

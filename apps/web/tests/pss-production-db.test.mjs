@@ -34,11 +34,12 @@ function world({ whatsappOtp = true } = {}) {
   } };
   const whatsapp = { async send(message) { if (state.waFail) throw new Error('META_131026'); state.wa.push(message); return `wamid.${state.wa.length}`; } };
   const email = { async deliver(message) { state.emails.push(message); } };
+  const waConfig = { otpTemplate: whatsappOtp ? 'kkisi_otp' : null };
   const service = createProductionSecureLinkService({
-    config: { databaseUrl: process.env.PSS_PROD_TEST_URL, production: false, publicOrigin: 'https://smart.kkisitb2.id', hashKey: '11'.repeat(32), encryptionKeyHex: '22'.repeat(32), whatsapp: null, smtp: null },
-    legacy, intake, whatsapp, email, whatsappOtp, clock: () => clock,
+    config: { databaseUrl: process.env.PSS_PROD_TEST_URL, production: false, publicOrigin: 'https://smart.kkisitb2.id', hashKey: '11'.repeat(32), encryptionKeyHex: '22'.repeat(32), whatsapp: waConfig, smtp: null },
+    legacy, intake, whatsapp, email, clock: () => clock,
   });
-  return { memberId, state, service };
+  return { memberId, state, service, waConfig };
 }
 const tokenOf = (url) => new URL(url, 'https://x').searchParams.get('k');
 async function signature() {
@@ -47,7 +48,7 @@ async function signature() {
 }
 async function verified(w, token) {
   const challenge = await w.service.requestChallenge(token);
-  const code = w.state.wa.at(-1)?.code ?? w.state.emails.at(-1)?.code;
+  const code = w.state.wa.at(-1).code;
   return (await w.service.verifyChallenge(token, challenge.challengeRef, code)).proof;
 }
 async function submission(w, token, proof, amount = '200000') {
@@ -72,6 +73,8 @@ test('issue -> WhatsApp link -> OTP -> current Wajib first -> submit through KOS
     const issued = await w.service.issueLink(String(w.memberId), { actorRef: 'console:7', branch: '1' }, 'WHATSAPP');
     assert.equal(issued.delivery.status, 'SENT');
     assert.equal(issued.delivery.destination, '+62 812-****-7890');
+    assert.equal(issued.expiresAt, clock + 7 * 86_400_000);
+    assert.match(w.state.wa[0].expiresLabel, /8 Desember 2026.*10[.:]00 WIB/);
     const token = tokenOf(issued.url);
     assert.match(token, /^[A-Za-z0-9_-]{43}$/);
     assert.equal(w.state.wa[0].kind, 'LINK'); assert.equal(w.state.wa[0].to, '6281234567890'); assert.equal(w.state.wa[0].token, token);
@@ -111,6 +114,7 @@ test('issue -> WhatsApp link -> OTP -> current Wajib first -> submit through KOS
     const body = await submission(w, token, proof);
     await assert.rejects(w.service.submit(token, proof, { ...body, amountRupiah: '150000' }), { code: 'AMOUNT_OUT_OF_RANGE' });
     const receipt = await w.service.submit(token, proof, body);
+    assert.deepEqual(w.state.emails.map(m => m.kind), ['SUBMISSION_CONFIRMATION']);
     assert.equal(w.state.intakeCalls.length, 1);
     assert.deepEqual(w.state.intakeCalls[0], { memberId: w.memberId, nik: `K${w.memberId}`, savingsType: 'SIMPANAN WAJIB', requestedRp: 200000, clientKey: `pss-${issued.linkRef}` });
     assert.equal(receipt.artifactState, 'READY');
@@ -130,19 +134,32 @@ test('issue -> WhatsApp link -> OTP -> current Wajib first -> submit through KOS
     assert.equal(apps.applications[0].amount, '200000');
     const links = await w.service.listLinks(undefined, { q: String(w.memberId) });
     assert.equal(links.links[0].state, 'CONSUMED');
+    advance(issued.expiresAt - clock);
+    assert.equal((await w.service.validate(token)).state, 'EXPIRED', 'do not offer receipt verification after expiry');
+    await assert.rejects(w.service.receipt(token, proof), { code: 'LINK_EXPIRED' });
+    assert.equal((await w.service.listLinks(undefined, { q: issued.linkRef })).links[0].state, 'CONSUMED');
   } finally { await w.service.close(); }
 });
 
-test('OTP falls back to email when WhatsApp fails; a link to a member with an open request is refused', { skip: !enabled }, async () => {
+test('failed WhatsApp OTP is invalidated without sending email, retry stays on WhatsApp', { skip: !enabled }, async () => {
   const w = world();
   try {
     const issued = await w.service.issueLink(String(w.memberId), { actorRef: 'console:7', branch: '1' }, 'COPY');
     assert.equal(issued.delivery.status, 'NOT_SENT');
     w.state.waFail = true;
     advance(61_000);
-    const challenge = await w.service.requestChallenge(tokenOf(issued.url));
-    assert.equal(challenge.channel, 'EMAIL');
-    assert.equal(w.state.emails.at(-1).kind, 'OTP');
+    const token = tokenOf(issued.url);
+    await assert.rejects(w.service.requestChallenge(token), { code: 'DELIVERY_UNAVAILABLE' });
+    assert.deepEqual(w.state.emails, []);
+    const mysql = (await import('mysql2/promise')).default;
+    const db = await mysql.createConnection({ uri: process.env.PSS_PROD_TEST_URL });
+    try {
+      const [[row]] = await db.execute('SELECT state,code_hash,channel FROM pss_challenge WHERE link_id=?', [issued.linkRef]);
+      assert.deepEqual(row, { state: 2, code_hash: null, channel: 'WHATSAPP' });
+    } finally { await db.end(); }
+    w.state.waFail = false;
+    advance(61_000);
+    assert.equal((await w.service.requestChallenge(token)).channel, 'WHATSAPP');
     w.state.open = 1;
     await assert.rejects(w.service.issueLink(String(w.memberId), { actorRef: 'console:7', branch: '1' }, 'COPY'), { code: 'PENDING_CONFLICT' });
   } finally { await w.service.close(); }
@@ -183,10 +200,30 @@ test('reissue revokes the previous link; revoke and contact change close a link;
     const fourth = await w.service.issueLink(String(w.memberId), actor, 'COPY');
     await w.service.revokeLink(fourth.linkRef, 'salah kirim', actor);
     assert.equal((await w.service.validate(tokenOf(fourth.url))).state, 'REVOKED');
-    advance(49 * 3_600_000);
-    const fifth = await w.service.issueLink(String(w.memberId), actor, 'COPY');
-    advance(48 * 3_600_000 + 1);
-    assert.deepEqual(await w.service.validate(tokenOf(fifth.url)), { state: 'EXPIRED', savingsType: 'SIMPANAN WAJIB' });
+  } finally { await w.service.close(); }
+});
+
+test('broadcast link works past 48 h and expires exactly at day seven even with fresh proof', { skip: !enabled }, async () => {
+  const { secureLinkIssuer } = await import('../src/infrastructure/console/secure-link-blast.ts');
+  const w = world();
+  try {
+    const issuer = secureLinkIssuer(w.service, 'https://smart.kkisitb2.id', { actorRef: 'console:7', branch: '1' });
+    const issued = await issuer.issue(w.memberId);
+    const token = tokenOf(issued.url);
+    const list = async () => (await w.service.listLinks(undefined, { q: issued.linkRef })).links[0];
+    assert.equal(issued.expiresAt, clock + 7 * 86_400_000);
+    assert.equal((await list()).expiresAt, issued.expiresAt);
+    advance(7 * 86_400_000 - 1);
+    assert.equal((await list()).state, 'ACTIVE');
+    const proof = await verified(w, token);
+    assert.equal((await w.service.validate(token, proof)).state, 'READY');
+    const body = await submission(w, token, proof);
+    advance(1);
+    assert.equal((await list()).state, 'EXPIRED');
+    assert.equal((await w.service.validate(token, proof)).state, 'EXPIRED');
+    await assert.rejects(w.service.requestChallenge(token), { code: 'LINK_EXPIRED' });
+    await assert.rejects(w.service.submit(token, proof, body), { code: 'LINK_EXPIRED' });
+    assert.equal(w.state.intakeCalls.length, 0);
   } finally { await w.service.close(); }
 });
 
@@ -199,21 +236,73 @@ test('the feature account cannot delete or change the schema', { skip: !enabled 
   } finally { await c.end(); }
 });
 
-test('without a WhatsApp OTP template: link by WhatsApp, OTP by email; members without email are refused', { skip: !enabled }, async () => {
+test('a missing WhatsApp OTP template blocks issuance even with SMTP and a valid email', { skip: !enabled }, async () => {
   const w = world({ whatsappOtp: false });
   try {
-    const actor = { actorRef: 'console:7', branch: '1' };
-    const issued = await w.service.issueLink(String(w.memberId), actor, 'WHATSAPP');
-    assert.equal(issued.delivery.status, 'SENT'); assert.equal(w.state.wa.at(-1).kind, 'LINK');
-    const token = tokenOf(issued.url);
-    assert.deepEqual((await w.service.validate(token)).contact, { channel: 'EMAIL', destination: 'bu***@example.co.id' });
+    for (const channel of ['COPY', 'WHATSAPP', 'EMAIL']) {
+      await assert.rejects(w.service.issueLink(String(w.memberId), undefined, channel), { code: 'DELIVERY_UNCONFIGURED' });
+    }
+    assert.deepEqual(w.state.wa, []);
+    assert.deepEqual(w.state.emails, []);
+  } finally { await w.service.close(); }
+});
+
+test('email alone cannot authorize a secure link', { skip: !enabled }, async () => {
+  const w = world();
+  try {
+    for (const phone of [null, '021 1234567']) {
+      w.state.members.get(w.memberId).phone = phone;
+      await assert.rejects(w.service.issueLink(String(w.memberId), undefined, 'COPY'), { code: 'CONTACT_PHONE_MISSING' });
+    }
+    assert.deepEqual(w.state.emails, []);
+  } finally { await w.service.close(); }
+});
+
+test('personal broadcast without email sends and resends only to the bound WhatsApp number', { skip: !enabled }, async () => {
+  const w = world();
+  try {
+    const { secureLinkIssuer } = await import('../src/infrastructure/console/secure-link-blast.ts');
+    const issuer = secureLinkIssuer(w.service, 'https://smart.kkisitb2.id', { actorRef: 'console:7', branch: 'KKISI' });
+    const member = w.state.members.get(w.memberId);
+    member.email = null;
+    const token = tokenOf((await issuer.issue(w.memberId)).url);
+    const contact = { channel: 'WHATSAPP', destination: '+62 812-****-7890' };
+    assert.deepEqual((await w.service.validate(token)).contact, contact);
+    assert.deepEqual(w.state.wa, [], 'opening the link alone does not request an OTP');
+    const first = await w.service.requestChallenge(token);
+    await assert.rejects(w.service.requestChallenge(token), { code: 'RESEND_TOO_SOON' });
     advance(61_000);
-    const challenge = await w.service.requestChallenge(token);
-    assert.equal(challenge.channel, 'EMAIL');
-    assert.equal(w.state.wa.filter((m) => m.kind === 'OTP').length, 0, 'no WhatsApp OTP attempt');
-    const { proof } = await w.service.verifyChallenge(token, challenge.challengeRef, w.state.emails.at(-1).code);
+    const second = await w.service.requestChallenge(token);
+    for (const [index, challenge] of [first, second].entries()) {
+      assert.deepEqual(challenge, { ...contact, challengeRef: challenge.challengeRef, retryAfterSeconds: 60 });
+      assert.equal(w.state.wa[index].kind, 'OTP');
+      assert.equal(w.state.wa[index].to, '6281234567890');
+      assert.match(w.state.wa[index].code, /^\d{6}$/);
+    }
+    await assert.rejects(w.service.verifyChallenge(token, first.challengeRef, w.state.wa[0].code), { code: 'CHALLENGE_SUPERSEDED' });
+    const { proof } = await w.service.verifyChallenge(token, second.challengeRef, w.state.wa[1].code);
     assert.equal((await w.service.validate(token, proof)).state, 'READY');
-    w.state.members.get(w.memberId).email = null;
-    await assert.rejects(w.service.issueLink(String(w.memberId), actor, 'WHATSAPP'), { code: 'CONTACT_MISSING' });
+    member.phone = '0813 0000 1111';
+    advance(61_000);
+    await assert.rejects(w.service.requestChallenge(token), { code: 'LINK_REVOKED' });
+    assert.equal(w.state.wa.length, 2);
+    assert.deepEqual(w.state.emails, []);
+  } finally { await w.service.close(); }
+});
+
+test('a previously issued link cannot send OTP by email when the WhatsApp template is removed', { skip: !enabled }, async () => {
+  const w = world();
+  try {
+    const issued = await w.service.issueLink(String(w.memberId), undefined, 'EMAIL');
+    assert.equal(issued.expiresAt, clock + 7 * 86_400_000);
+    assert.equal(w.state.emails[0].expiresAt, issued.expiresAt);
+    assert.equal(issued.delivery.status, 'SENT');
+    const token = tokenOf(issued.url);
+    assert.equal((await w.service.validate(token)).contact.channel, 'WHATSAPP');
+    w.waConfig.otpTemplate = null;
+    assert.equal((await w.service.validate(token)).contact, null);
+    await assert.rejects(w.service.requestChallenge(token), { code: 'DELIVERY_UNAVAILABLE' });
+    assert.deepEqual(w.state.emails.map(m => m.kind), ['LINK']);
+    assert.deepEqual(w.state.wa, []);
   } finally { await w.service.close(); }
 });

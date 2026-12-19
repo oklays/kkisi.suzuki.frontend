@@ -520,6 +520,17 @@ test('operator lists are paginated server-side with search, status filter and br
  assert.ok(apps.counts.OPEN>=1);await assert.rejects(()=>f.service.listApplications(actor,{status:'ASSISTED_REQUIRED'}),codeMatches(/INVALID_INPUT/));
 });
 
+test('local issuer uses the policy for each savings type and stores the exact deadline', { skip: !enabled }, async (t) => {
+  const start = Date.now();
+  const f = await fixture(t, { clock: () => start });
+  for (const [type, hours] of [['SIMPANAN SUKARELA', 48], ['SIMPANAN WAJIB', 168]]) {
+    const issued = await f.service.issueLink(String(f.id), undefined, type);
+    assert.equal(issued.expiresAt, start + hours * 3_600_000, type);
+    const [[row]] = await f.admin.execute('SELECT created_ms,expires_ms FROM pss_link WHERE id=?', [issued.linkRef]);
+    assert.equal(Number(row.expires_ms) - Number(row.created_ms), hours * 3_600_000);
+  }
+});
+
 test('Wajib link binds its type and policy, submits one Wajib header and never mutates Sukarela', { skip: !enabled }, async (t) => {
   const f = await fixture(t);
   const issued = await f.service.issueLink(String(f.id), undefined, 'SIMPANAN WAJIB');

@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import { LoaderCircle, Send, Square, X } from 'lucide-react';
+import { WAJIB_LINK_DAYS } from '@koperasi/domain/kosipa/savings-policy';
 import { BLAST_BATCH_MAX, BLAST_SKIP_REASON, SECURE_REFUSAL, blastMessageBody, secureMessageBody, wibDate, type BlastLinkKind, type BlastSkipReason, type Selection } from '@koperasi/domain/kosipa/wajib-link';
 import type { BlastBatch, BlastResult, WajibBlastStatus } from '@koperasi/application/kosipa/wajib-link';
 
@@ -26,15 +27,16 @@ const errorText = (code: string) => ERRORS[code] ?? 'Layanan belum dapat dihubun
 const HALTED: Record<string, string> = {
   TIMEOUT: 'WhatsApp API tidak menjawab tepat waktu', UNREACHABLE: 'WhatsApp API tidak dapat dihubungi', HTTP_401: 'API key ditolak', HTTP_403: 'API key tidak punya akses',
   HTTP_429: 'batas kirim WhatsApp API tercapai', SENDER_NOT_CONNECTED: 'nomor pengirim tidak terhubung di api.co.id',
+  META_132001: 'Meta tidak menemukan template untuk bahasa yang dipilih (132001). Periksa akun pengirim, nama template, dan bahasa sebelum mencoba lagi',
   ACTIVATION_BLOCKED: 'pembuatan link pribadi sedang dinonaktifkan (intake OFF)', SECURE_LINK_UNAVAILABLE: 'layanan link pribadi tidak dapat dihubungi',
 };
 /** api.co.id answers NotFound ("Customer not found") when a free-form message goes to a number that never wrote to the sender. */
 const GATEWAY_REASON: Record<string, string> = { APICOID_NOTFOUND: 'Anggota belum pernah chat ke nomor koperasi, jadi pesan tanpa template tidak bisa dikirim (tunggu template disetujui)' };
 const reasonText = (r?: string) => (r && r in BLAST_SKIP_REASON ? BLAST_SKIP_REASON[r as BlastSkipReason] : r && r in SECURE_REFUSAL ? `Link pribadi tidak dibuat: ${SECURE_REFUSAL[r]}` : r ? GATEWAY_REASON[r] ?? `Ditolak WhatsApp API (${r})` : '');
 const SECURE_OFF: Record<string, string> = {
-  UNCONFIGURED: 'Link pribadi tanpa login belum aktif di server ini.',
+  UNCONFIGURED: 'Link pribadi atau pengiriman OTP WhatsApp belum dikonfigurasi di server.',
   NOT_ALLOWED: 'Akun ini belum diberi izin membuat link pribadi (kebijakan operator Link pengajuan simpanan).',
-  TEMPLATE_UNSUPPORTED: 'Template link pribadi sudah disetujui tetapi tombol URL-nya tidak cocok dengan link pribadi.',
+  TEMPLATE_UNSUPPORTED: 'Variabel atau tombol template tidak sesuai dengan format link pribadi.',
 };
 /** Template text with {{1}} = name and {{2}} = deadline, for the preview only. */
 const fill = (text: string, deadline: string) => text.replace(/\{\{\s*1\s*\}\}/g, '[nama anggota]').replace(/\{\{\s*2\s*\}\}/g, deadline || '[batas pengajuan]');
@@ -97,12 +99,12 @@ export function WajibBlastPanel({ csrfToken, selection, count, template, templat
 
   const preview = secure
     ? (secure.mode === 'TEMPLATE' && secure.template
-      ? [secure.template.header, secure.template.body.replace(/\{\{\s*1\s*\}\}/g, '[nama anggota]').replace(/\{\{\s*2\s*\}\}/g, '[jam berakhir link]')].filter(Boolean).join('\n\n')
-      : secureMessageBody('[nama anggota]', '[jam berakhir link]'))
+      ? [secure.template.header, secure.template.body.replace(/\{\{\s*1\s*\}\}/g, '[nama anggota]').replace(/\{\{\s*2\s*\}\}/g, '[tanggal dan jam berakhir]').replace(/\{\{\s*3\s*\}\}/g, '[link pribadi anggota]')].filter(Boolean).join('\n\n')
+      : secureMessageBody('[nama anggota]', '[tanggal dan jam berakhir]'))
     : status.mode === 'TEMPLATE' && status.template
       ? [status.template.header, fill(status.template.body, deadlineLabel(deadline))].filter(Boolean).join('\n\n')
       : blastMessageBody(template);
-  const buttonText = secure && secure.mode === 'TEMPLATE' ? secure.template?.buttonText ?? status.buttonText : status.buttonText;
+  const buttonText = secure && secure.mode === 'TEMPLATE' ? secure.template?.buttonText : status.buttonText;
   const failedOrSkipped = run?.issues ?? [];
   return (
     <div className="wl-blast" role="region" aria-labelledby="wl-blast-title" data-testid="wl-blast">
@@ -117,11 +119,11 @@ export function WajibBlastPanel({ csrfToken, selection, count, template, templat
       <fieldset className="wl-kind" disabled={!!run?.running}>
         <legend>Jenis link</legend>
         <label><input type="radio" name="wl-kind" checked={kind === 'SHARED'} onChange={() => setKind('SHARED')} />Link bersama (anggota masuk dengan akun S-MART)</label>
-        <label><input type="radio" name="wl-kind" checked={kind === 'SECURE'} onChange={() => setKind('SECURE')} disabled={!status.secure.available} data-testid="wl-kind-secure" />Link pribadi tanpa login (dibuat per anggota, berbatas waktu, verifikasi OTP email)</label>
+        <label><input type="radio" name="wl-kind" checked={kind === 'SECURE'} onChange={() => setKind('SECURE')} disabled={!status.secure.available} data-testid="wl-kind-secure" />Link pribadi tanpa login (berlaku {WAJIB_LINK_DAYS} hari sejak diterbitkan, OTP lewat WhatsApp)</label>
         {!status.secure.available && <small>{SECURE_OFF[status.secure.reason]}</small>}
-        {secure && <small>Setiap anggota terpilih dibuatkan link pribadi baru (link lama anggota itu dicabut). Anggota tanpa email valid, dengan pengajuan yang belum diputuskan, atau tanpa potongan Wajib aktif dilewati dengan alasannya. Link yang gagal terkirim langsung dicabut lagi.{secure.mode === 'MESSAGE' && <> Template link pribadi belum disetujui Meta, jadi pesan hanya sampai ke anggota yang chat ke nomor koperasi dalam 24 jam terakhir.</>}</small>}
+        {secure && <small>Setiap anggota terpilih dibuatkan link pribadi baru (link lama anggota itu dicabut). OTP dikirim ke nomor WhatsApp yang terdaftar di data anggota. Sistem melewati anggota yang nomornya tidak valid, masih memiliki pengajuan terbuka, atau tidak memiliki potongan Wajib aktif. Link yang gagal terkirim langsung dicabut lagi.{secure.mode === 'MESSAGE' && <> Template link pribadi belum disetujui Meta, jadi pesan hanya sampai ke anggota yang chat ke nomor koperasi dalam 24 jam terakhir.</>}</small>}
       </fieldset>
-      {status.testRecipients !== null && <p className="wl-blast-test">Mode uji: hanya {status.testRecipients} nomor uji yang menerima pesan; anggota lain dilewati.</p>}
+      {status.testRecipients != null && <p className="wl-blast-test">Lingkungan uji. Pengiriman terbatas pada {status.testRecipients} nomor uji.</p>}
 
       <div className="wl-blast-form">
         {!secure && status.needsDeadline && <label className="wl-field"><span>Batas pengajuan (WIB, untuk teks template)</span>
@@ -129,7 +131,10 @@ export function WajibBlastPanel({ csrfToken, selection, count, template, templat
         <label className="wl-check"><input type="checkbox" checked={resend} onChange={(e) => setResend(e.target.checked)} disabled={!!run?.running} />Kirim ulang ke anggota yang sudah dikirimi dalam 24 jam terakhir</label>
       </div>
       <h4 className="wl-preview-title">Pratinjau pesan</h4>
-      <div className="wl-preview" data-testid="wl-blast-preview">{preview}<span className="wl-preview-btn">{buttonText}</span></div>
+      {secure?.mode === 'TEMPLATE' && /\be-?mail\b/i.test(preview) && (
+        <p className="wl-error" role="alert">Template ini masih menyebut email. OTP dikirim lewat WhatsApp. Perbarui template di penyedia WhatsApp sebelum mengirim link.</p>
+      )}
+      <div className="wl-preview" data-testid="wl-blast-preview">{preview}{buttonText && <span className="wl-preview-btn">{buttonText}</span>}</div>
 
       {!confirming && !run?.running && (
         <div className="wl-actions">

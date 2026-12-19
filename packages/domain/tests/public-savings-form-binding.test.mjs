@@ -56,9 +56,12 @@ test('Wajib form facts require the independently registered Wajib policy', async
   assert.equal(policyForSavingsType('UNKNOWN'), undefined);
   assert.equal(isPublicSavingsType('SIMPANAN WAJIB'), true);
   assert.equal(isPublicSavingsType('simpanan wajib'), false);
-  assert.deepEqual(PSS_WAJIB_POLICY_V1.rules, PSS_POLICY_V1.rules);
-  assert.notEqual(PSS_WAJIB_POLICY_V1.policyVersion, PSS_POLICY_V1.policyVersion);
-  assert.equal(PSS_WAJIB_POLICY_V1.approval.approvedAt, '2026-11-07');
+  assert.equal(PSS_POLICY_V1.rules.token.ttlHours, 48);
+  assert.deepEqual(PSS_WAJIB_POLICY_V1.rules, {
+    ...PSS_POLICY_V1.rules, token: { ...PSS_POLICY_V1.rules.token, ttlHours: 168 },
+  });
+  assert.equal(PSS_WAJIB_POLICY_V1.policyVersion, 'KKISI-PSW-2026-V1@1.1.0');
+  assert.equal(PSS_WAJIB_POLICY_V1.approval.approvedAt, '2026-12-17');
   assert.equal(resolveApprovedPolicy(structuredClone(PSS_WAJIB_POLICY_V1)).ok, true);
   assert.equal(resolveApprovedPolicy({ ...PSS_WAJIB_POLICY_V1, approval: { ...PSS_WAJIB_POLICY_V1.approval, evidenceRef: 'forged' } }).ok, false);
   assert.ok(Object.isFrozen(PSS_WAJIB_POLICY_V1.rules.monetary));

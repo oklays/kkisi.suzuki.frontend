@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Switch ON the production secure link (spec docs/superpowers/specs/public-simpanan-sukarela/22) on .178, AFTER
 # provision-secure-link-db.sh and after deploying an image that contains the feature. Run ON .178 as root:
-#   /opt/apps/genesis.web/enable-secure-link.sh --roles 1,2 [--wa-phone-number-id ID --wa-link-template NAME --wa-otp-template NAME] [--smtp-host H --smtp-user U --smtp-from F [--smtp-tls TLS|STARTTLS] [--smtp-port P]]
+#   /opt/apps/genesis.web/enable-secure-link.sh --roles 1,2 --wa-phone-number-id ID --wa-link-template NAME --wa-otp-template NAME [--smtp-host H --smtp-user U --smtp-from F [--smtp-tls TLS|STARTTLS] [--smtp-port P]]
 # Secrets are asked with hidden prompts (WhatsApp access token, SMTP password) or read from root-only files
-# (--wa-token-file / --smtp-pass-file, mode 600). At least one delivery channel is required.
+# (--wa-token-file / --smtp-pass-file, mode 600). WhatsApp is required for OTP. SMTP is optional for links and confirmations.
 # --roles: console role ids allowed to create/send/revoke links (they also need KOSIPA member + savings view).
 # Changes (backed up; any failure restores everything): genesis .env.production (PSS_* only), nginx location without access log
 # for /simpanan-sukarela, recreates genesis-web. Rollback later: set PSS_PRODUCTION=0 (or remove it) and recreate genesis-web.
@@ -22,16 +22,12 @@ while [[ $# -gt 0 ]]; do case "$1" in
   --smtp-tls) SMTP_TLS="$2"; shift 2;; --smtp-port) SMTP_PORT="$2"; shift 2;; --smtp-pass-file) SMTP_PASS_FILE="$2"; shift 2;;
   *) die "unknown option $1";; esac; done
 [[ "$ROLES" =~ ^[1-9][0-9]{0,3}(,[1-9][0-9]{0,3})*$ ]] || die "--roles must be console role ids, e.g. 1,2"
-[[ -n "$WA_ID" || -n "$SMTP_HOST" ]] || die "configure WhatsApp (--wa-*) and/or SMTP (--smtp-*)"
+[[ "$WA_ID" =~ ^[0-9]{5,20}$ && "$WA_LINK" =~ ^[a-z0-9_]{1,512}$ && "$WA_OTP" =~ ^[a-z0-9_]{1,512}$ ]] || die "WhatsApp OTP requires --wa-phone-number-id, --wa-link-template and --wa-otp-template"
 secret() { # secret <file-or-empty> <prompt>
   if [[ -n "$1" ]]; then [[ $(stat -c %a "$1") == 600 ]] || die "$1 must be mode 600"; tr -d '\r\n' < "$1"; else local v; read -rsp "$2: " v; echo >&2; printf '%s' "$v"; fi
 }
-WA_TOKEN=""; SMTP_PASS=""
-if [[ -n "$WA_ID" ]]; then
-  [[ "$WA_ID" =~ ^[0-9]{5,20}$ && "$WA_LINK" =~ ^[a-z0-9_]{1,512}$ && ( -z "$WA_OTP" || "$WA_OTP" =~ ^[a-z0-9_]{1,512}$ ) ]] || die "WhatsApp needs --wa-phone-number-id and --wa-link-template (--wa-otp-template optional: without it OTP goes by email)"
-  [[ -n "$WA_OTP" || -n "$SMTP_HOST" ]] || die "without --wa-otp-template the OTP needs SMTP (--smtp-*)"
-  WA_TOKEN=$(secret "$WA_TOKEN_FILE" "WhatsApp Cloud API access token"); [[ "$WA_TOKEN" =~ ^[A-Za-z0-9_-]{20,1024}$ ]] || die "access token looks invalid"
-fi
+SMTP_PASS=""
+WA_TOKEN=$(secret "$WA_TOKEN_FILE" "WhatsApp Cloud API access token"); [[ "$WA_TOKEN" =~ ^[A-Za-z0-9_-]{20,1024}$ ]] || die "access token looks invalid"
 if [[ -n "$SMTP_HOST" ]]; then
   [[ -n "$SMTP_USER" && -n "$SMTP_FROM" && "$SMTP_TLS" =~ ^(TLS|STARTTLS)$ ]] || die "SMTP needs --smtp-user, --smtp-from and --smtp-tls TLS|STARTTLS"
   SMTP_PASS=$(secret "$SMTP_PASS_FILE" "SMTP password for $SMTP_USER"); [[ -n "$SMTP_PASS" && "$SMTP_PASS" != *$'\n'* ]] || die "empty SMTP password"
@@ -56,7 +52,7 @@ policy = {
 }
 print(json.dumps(policy, separators=(",", ":")))')
 SET=(PSS_PRODUCTION=1 PSS_INTAKE_ENABLED=1 PSS_OPERATOR_AUTH=CONSOLE "PSS_OPERATOR_POLICY_JSON=$POLICY")
-[[ -n "$WA_ID" ]] && SET+=("PSS_WA_PHONE_NUMBER_ID=$WA_ID" "PSS_WA_ACCESS_TOKEN=$WA_TOKEN" "PSS_WA_TEMPLATE_LINK=$WA_LINK" "PSS_WA_TEMPLATE_OTP=$WA_OTP")
+SET+=("PSS_WA_PHONE_NUMBER_ID=$WA_ID" "PSS_WA_ACCESS_TOKEN=$WA_TOKEN" "PSS_WA_TEMPLATE_LINK=$WA_LINK" "PSS_WA_TEMPLATE_OTP=$WA_OTP")
 [[ -n "$SMTP_HOST" ]] && SET+=("PSS_SMTP_HOST=$SMTP_HOST" "PSS_SMTP_USER=$SMTP_USER" "PSS_SMTP_PASS=$SMTP_PASS" "PSS_SMTP_FROM=$SMTP_FROM" "PSS_SMTP_TLS=$SMTP_TLS" ${SMTP_PORT:+"PSS_SMTP_PORT=$SMTP_PORT"})
 printf '%s\0' "${SET[@]}" | GENV="$GENV" python3 -c '
 import os, sys

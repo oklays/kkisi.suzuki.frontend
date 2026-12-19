@@ -4,6 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type { CSSProperties, FormEvent, ReactNode } from 'react';
 import { Ban, Check, ChevronLeft, ChevronRight, CircleAlert, Clock, Copy, FileDown, Hourglass, Inbox, Link2, LoaderCircle, Plus, RefreshCw, Search, ShieldCheck, UserRound, X } from 'lucide-react';
 import { downloadPdf, requestJson, rupiah, SavingsApiError } from './client';
+import { WAJIB_LINK_DAYS } from '@koperasi/domain/kosipa/savings-policy';
 
 type Period = { year: number; month: number } | string;
 interface Application { savingsType: string; reference: string; name: string; maskedIdentifier?: string; amount: string; originalAmount?: string | null; requestedPeriod: Period; status: string; artifactState: string; integrityState?: 'VALID' | 'INVALID'; createdAt?: number }
@@ -33,7 +34,7 @@ function remaining(ms: number, now: number) {
   if (left <= 0) return 'berakhir';
   const d = Math.floor(left / 86400000), h = Math.floor((left % 86400000) / 3600000), m = Math.floor((left % 3600000) / 60000);
   if (d > 30) return 'sisa > 30 hari';
-  return d >= 1 ? `sisa ${d} hr ${h} j` : h >= 1 ? `sisa ${h} j ${m} m` : `sisa ${m} m`;
+  return d >= 1 ? `sisa ${d} hari ${h} jam` : h >= 1 ? `sisa ${h} j ${m} m` : `sisa ${m} m`;
 }
 // Staff-facing wording; the public page keeps its own member-facing messages.
 function staffMessage(error: unknown): string {
@@ -42,6 +43,7 @@ function staffMessage(error: unknown): string {
   if (/FORBIDDEN|LEGACY_CI2_ONLY/.test(error.code) || error.status === 403) return 'Akun ini tidak berwenang untuk tindakan tersebut di cabang aktif.';
   if (/OPERATOR_AUTHORIZATION/.test(error.code)) return 'Konfigurasi akses operator belum tersedia. Hubungi administrator sistem.';
   if (/ACTIVATION_BLOCKED/.test(error.code)) return 'Penerbitan tautan sedang dinonaktifkan.';
+  if (error.code === 'DELIVERY_UNCONFIGURED') return 'Periksa konfigurasi pengiriman tautan dan OTP WhatsApp di server.';
   if (/PENDING_CONFLICT|CONFLICTING|ACTIVE_APPLICATION/.test(error.code)) return 'Anggota masih memiliki pengajuan aktif. Selesaikan di KOSIPA CI2 terlebih dahulu.';
   if (/ASSISTED_REQUIRED|INELIGIBLE|MEMBER_|CONTACT|ROSTER|GROUP|BRANCH/.test(error.code)) return 'Anggota belum memenuhi syarat tautan mandiri. Proses melalui petugas.';
   if (/INVALID_INPUT/.test(error.code)) return 'Isian tidak valid. Periksa kembali lalu coba lagi.';
@@ -222,8 +224,9 @@ export default function ConsoleWorkbench({ csrfToken, mode='LOCAL_SYNTHETIC' }: 
         <div className="pssc-issue-inner">
           <div className="pssc-issue-body">
             <form className="pssc-issue-search" onSubmit={searchMembers} role="search">
-              <label htmlFor="pssc-savings-type">Jenis simpanan</label><select id="pssc-savings-type" value={savingsType} disabled={memberBusy || production} tabIndex={issueOpen ? 0 : -1} onChange={(e) => setSavingsType(e.target.value)}>{!production && <option value="SIMPANAN SUKARELA">SIMPANAN SUKARELA</option>}<option value="SIMPANAN WAJIB">SIMPANAN WAJIB</option></select>
-              {production && <><label htmlFor="pssc-channel">Kirim melalui</label><select id="pssc-channel" value={channel} disabled={memberBusy} tabIndex={issueOpen ? 0 : -1} onChange={(e) => setChannel(e.target.value as Channel)}><option value="WHATSAPP">WhatsApp anggota</option><option value="EMAIL">Email anggota</option><option value="COPY">Tidak dikirim (salin link manual)</option></select></>}
+              <label htmlFor="pssc-savings-type">Jenis simpanan {savingsType === 'SIMPANAN WAJIB' && <small>Tautan berlaku {WAJIB_LINK_DAYS} hari sejak diterbitkan</small>}</label>
+              <select id="pssc-savings-type" value={savingsType} disabled={memberBusy || production} tabIndex={issueOpen ? 0 : -1} onChange={(e) => setSavingsType(e.target.value)}>{!production && <option value="SIMPANAN SUKARELA">SIMPANAN SUKARELA</option>}<option value="SIMPANAN WAJIB">SIMPANAN WAJIB</option></select>
+              {production && <><label htmlFor="pssc-channel">Kirim tautan melalui <small>OTP selalu lewat WhatsApp</small></label><select id="pssc-channel" value={channel} disabled={memberBusy} tabIndex={issueOpen ? 0 : -1} onChange={(e) => setChannel(e.target.value as Channel)}><option value="WHATSAPP">WhatsApp anggota</option><option value="EMAIL">Email anggota</option><option value="COPY">Tidak dikirim (salin link manual)</option></select></>}
               <label htmlFor="pssc-member">Cari anggota <small>{production ? 'Nama atau NIK anggota aktif' : 'NIK atau ID, pencocokan tepat'}</small></label>
               <div className="pssc-field">
                 <UserRound size={15} aria-hidden="true" />
@@ -237,7 +240,7 @@ export default function ConsoleWorkbench({ csrfToken, mode='LOCAL_SYNTHETIC' }: 
                   <li key={m.memberRef} style={{ '--i': i } as CSSProperties}>
                     <span className="pssc-avatar" aria-hidden="true">{m.name.slice(0, 1)}</span>
                     <span className="pssc-member-copy"><strong>{m.name}</strong><small>{m.maskedIdentifier} · {m.sectionName}</small>{m.contact && <small>{m.contact.whatsapp ? 'WhatsApp ✓' : 'WhatsApp —'} · {m.contact.email ? 'Email ✓' : 'Email —'}</small>}</span>
-                    <button type="button" className="pssc-btn pssc-btn-soft pssc-btn-sm" disabled={memberBusy || (production && channel === 'WHATSAPP' && m.contact?.whatsapp === false) || (production && channel === 'EMAIL' && m.contact?.email === false)} onClick={() => void issue(m)}><Link2 size={13} aria-hidden="true" /> {production && channel !== 'COPY' ? 'Buat & kirim' : 'Terbitkan'}</button>
+                    <button type="button" className="pssc-btn pssc-btn-soft pssc-btn-sm" disabled={memberBusy || (production && m.contact?.whatsapp === false) || (production && channel === 'EMAIL' && m.contact?.email === false)} onClick={() => void issue(m)}><Link2 size={13} aria-hidden="true" /> {production && channel !== 'COPY' ? 'Buat & kirim' : 'Terbitkan'}</button>
                   </li>))}</ul>)}
             </form>
             {issued ? (

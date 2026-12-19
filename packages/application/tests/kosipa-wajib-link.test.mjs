@@ -191,6 +191,8 @@ test('blast SECURE (template not approved): one personal link per member, cta_ur
   assert.deepEqual(out.results.map((r) => [r.id, r.outcome]), [[11, 'SENT'], [12, 'SKIPPED'], [13, 'SKIPPED']]);
   assert.deepEqual(f.log, [['issue', 11], ['delivered', 'ref11', 'SENT', null]], 'members without a valid number get no link at all');
   assert.equal(p.sent[0].kind, 'MESSAGE'); assert.equal(p.sent[0].url, `${PREFIX}${TOKEN}`);
+  assert.match(p.sent[0].body, /OTP.*WhatsApp/);
+  assert.doesNotMatch(p.sent[0].body, /email/i);
   assert.match(p.sent[0].body, /Halo Bapak\/Ibu Budi Santoso\.[\s\S]*berlaku hingga 13 Desember 2026, 17\.41 WIB/);
   assert.deepEqual(p.audit[0].detail, { channel: 'api_co_id', link: 'secure', mode: 'message', ref: 'wamid.X1' });
   assert.doesNotMatch(JSON.stringify(p.audit), /TTTT|Budi/, 'no token or name in the audit');
@@ -222,4 +224,49 @@ test('blast SECURE with an approved template: name + expiry in the body, the tok
   const f = issuerFake();
   await sendWajibBlastBatch(p.ports, actor(...VIEW), { ...SECURE_BODY, mode: 'TEMPLATE' }, LINK, { issuer: f.issuer });
   assert.deepEqual(p.sent[0], { to: '6281234567890', kind: 'TEMPLATE', name: 'kkisi_link_pribadi_simpanan_wajib', language: 'id', bodyParams: ['Budi Santoso', '13 Desember 2026, 17.41'], buttonParam: TOKEN });
+});
+
+const inlineV2 = {
+  name: 'share_link_limit_simpanan_wajib_v2', language: 'id', status: 'APPROVED', category: 'MARKETING',
+  header: 'Ajukan Kenaikan Limit Simpanan Wajib Anda Sekarang !!!',
+  body: 'Halo Bapak/Ibu {{1}}.\nSilakan buka tautan pribadi Anda\n\n{{3}}\n\nTautan berlaku hingga {{2}} WIB',
+  buttonUrl: null, buttonText: null,
+};
+test('secure v2 sends the full link as positional body parameter 3, with no button or token in the status/audit', async () => {
+  const { sendWajibBlastBatch, wajibBlastStatus } = await import('../src/kosipa/wajib-link.ts');
+  const p = blastPorts(), f = issuerFake();
+  p.ports.blast.gateway.describe = async () => ({ sender: 'Koperasi', template: TEMPLATE, secureTemplate: inlineV2 });
+  const status = await wajibBlastStatus(p.ports, actor(...VIEW), LINK, { issuer: f.issuer });
+  assert.equal(status.secure.mode, 'TEMPLATE');
+  const result = await sendWajibBlastBatch(p.ports, actor(...VIEW), { ...SECURE_BODY, mode: 'TEMPLATE' }, LINK, { issuer: f.issuer });
+  assert.deepEqual(p.sent, [{ kind: 'TEMPLATE', name: inlineV2.name, language: 'id', to: '6281234567890',
+    bodyParams: ['Budi Santoso', '13 Desember 2026, 17.41', PREFIX + TOKEN], buttonParam: null }]);
+  assert.doesNotMatch(JSON.stringify([status, result, p.audit]), /TTTT|simpanan-sukarela\?k=/);
+});
+
+test('only the expected secure v2 body may carry the private URL, and never in shared mode', async () => {
+  const { resolveBlastPlan, resolveSecurePlan } = await import('../src/kosipa/wajib-link.ts');
+  assert.equal(resolveBlastPlan(inlineV2, LINK).mode, null);
+  for (const bad of [{ name: 'other' }, { header: '{{1}}' }, { buttonUrl: PREFIX + '{{1}}' },
+    { body: '{{1}} {{2}}' }, { body: '{{1}} {{2}}\n{{3}} {{4}}' }, { body: '{{1}} {{2}}\nhttps://other.example/?q={{3}}' },
+    { body: '{{1}} {{2}}\n{{3}}\n{{3}}' }]) {
+    assert.equal(resolveSecurePlan({ ...inlineV2, ...bad }, PREFIX).mode, null);
+  }
+});
+
+test('secure v3 keeps the full URL in the third slot and halts after the first template rejection', async () => {
+  const { sendWajibBlastBatch, BlastGatewayError } = await import('../src/kosipa/wajib-link.ts');
+  const p = blastPorts(), f = issuerFake();
+  const secureTemplate = { ...inlineV2, name: 'share_link_limit_simpanan_wajib_v3',
+    body: 'Halo {{1}}, tautan berlaku hingga {{2}} WIB.\n\n{{3}}\n\nIkuti petunjuk verifikasi di layar.' };
+  p.ports.blast.gateway.describe = async () => ({ sender: 'Koperasi', template: TEMPLATE, secureTemplate });
+  const calls = [];
+  p.ports.blast.gateway.send = async m => { calls.push(m); throw new BlastGatewayError('META_132001', true); };
+  const out = await sendWajibBlastBatch(p.ports, actor(...VIEW), { ...SECURE_BODY, mode: 'TEMPLATE' }, LINK, { issuer: f.issuer });
+  assert.equal(out.halted, 'META_132001');
+  assert.equal(out.results.length, 1);
+  assert.deepEqual(calls, [{ to: '6281234567890', kind: 'TEMPLATE', name: secureTemplate.name, language: 'id',
+    bodyParams: ['Budi Santoso', '13 Desember 2026, 17.41', PREFIX + TOKEN], buttonParam: null }]);
+  assert.deepEqual(f.log, [['issue', 11], ['delivered', 'ref11', 'FAILED', 'META_132001'], ['revoke', 'ref11']]);
+  assert.doesNotMatch(JSON.stringify([out, p.audit]), /TTTT|simpanan-sukarela\?k=/);
 });

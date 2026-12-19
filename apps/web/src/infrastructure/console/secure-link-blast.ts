@@ -60,7 +60,9 @@ export async function secureBlastAccess(request: Request, env: Env = process.env
   if (typeof operator === 'string') return { unavailable: operator };
   try {
     const [{ productionSecureLinkService }, { loadProductionConfig }] = await Promise.all([import('../public-savings/production/runtime.ts'), import('../public-savings/production/config.ts')]);
-    return { issuer: secureLinkIssuer(productionSecureLinkService(env), loadProductionConfig(env).publicOrigin, operator) };
+    const config = loadProductionConfig(env);
+    if (!config.whatsapp?.otpTemplate) return { unavailable: 'UNCONFIGURED' };
+    return { issuer: secureLinkIssuer(productionSecureLinkService(env), config.publicOrigin, operator) };
   } catch {
     return { unavailable: 'UNCONFIGURED' };
   }

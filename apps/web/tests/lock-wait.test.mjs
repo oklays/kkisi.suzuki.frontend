@@ -6,7 +6,7 @@ import { capLockWait, LOCK_WAIT_SECONDS } from '../src/infrastructure/db/lock-wa
 
 const REPOS = new URL('../src/infrastructure/repositories/', import.meta.url).pathname;
 // Read-only snapshots on the reader: no row locks, so no cap needed.
-const READ_ONLY = new Set(['prisma-master-product.repository.ts']);
+const READ_ONLY = new Set(['prisma-master-product.repository.ts', 'kosipa-loan.repository.ts']);
 
 test('lock cap sets a short session innodb_lock_wait_timeout', async () => {
   const sql = []; await capLockWait({ $executeRawUnsafe: async (s) => { sql.push(s); return 0; } });

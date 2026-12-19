@@ -264,8 +264,8 @@ export const SECURE_REFUSAL: Record<string, string> = {
   ASSISTED_REQUIRED: 'Potongan Simpanan Wajib aktif tidak dapat dipastikan; perlu dibantu petugas',
   MEMBER_INACTIVE: 'Status anggota tidak aktif',
   MEMBER_UNAVAILABLE: 'Data anggota tidak ditemukan',
-  CONTACT_MISSING: 'Tidak ada email valid untuk kode verifikasi (OTP)',
-  CONTACT_PHONE_MISSING: 'Nomor WhatsApp belum tercatat',
+  CONTACT_MISSING: 'Tidak ada nomor WhatsApp valid untuk kode verifikasi (OTP)',
+  CONTACT_PHONE_MISSING: 'Nomor WhatsApp belum tercatat atau tidak valid',
 };
 const MONTHS = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
 /** Epoch ms -> "13 Desember 2026, 17.41" in WIB (UTC+7). */
@@ -279,7 +279,7 @@ export function secureMessageBody(name: string, expiresLabel: string): string {
   return [
     `Halo Bapak/Ibu ${templateParam(name) || 'Anggota'}.`, '',
     'Pengajuan kenaikan Simpanan Wajib KKISI Anda sudah siap dicek. Silakan buka tautan pribadi Anda melalui tombol di bawah untuk melihat detail dan verifikasi.', '',
-    'Cukup buka hingga layar Verifikasi, lalu tekan Kirim kode verifikasi untuk menerima OTP di email Anda.',
+    'Tekan “Kirim kode verifikasi” untuk menerima OTP di nomor WhatsApp Anda yang terdaftar di koperasi.',
     `Tautan berlaku hingga ${expiresLabel} WIB. Jangan bagikan tautan ini kepada siapa pun.`,
   ].join('\n');
 }

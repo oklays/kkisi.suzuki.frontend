@@ -41,6 +41,11 @@ export default function PublicSavings({mode='LOCAL_SYNTHETIC'}:{mode?:'LOCAL_SYN
     else if(api && /^(EXPIRED|TOKEN_EXPIRED|LINK_EXPIRED)$/.test(api.code)) {setState('EXPIRED');setForm(null);}
     else if(api && /^(INVALID|INVALID_TOKEN|TOKEN_INVALID|LINK_INVALID)$/.test(api.code)) {setState('INVALID');setForm(null);}
     else if(api && /PROOF|VERIFICATION_REQUIRED|VERIFICATION_EXPIRED/.test(api.code)) {proof.current='';setChallenge('');setCode('');setState('VERIFICATION_REQUIRED');}
+    if (mode === 'PRODUCTION' && api?.code === 'DELIVERY_UNAVAILABLE') {
+      setChallenge(''); setCode('');
+      setErrors(['Kode belum bisa dikirim lewat WhatsApp. Coba lagi nanti atau hubungi petugas koperasi.']);
+      return;
+    }
     setErrors([api?.message ?? 'Koneksi terputus. Coba lagi. Isian tetap tersedia selama halaman ini terbuka.']);
   }
   async function validate() {
@@ -116,7 +121,7 @@ export default function PublicSavings({mode='LOCAL_SYNTHETIC'}:{mode?:'LOCAL_SYN
   const complete = Boolean(receiptMode && receipt);
   const period = verifiedForm ? new Intl.DateTimeFormat('id-ID', { month: 'long', year: 'numeric', timeZone: 'UTC' })
     .format(new Date(Date.UTC(verifiedForm.requestedPeriod.year, verifiedForm.requestedPeriod.month - 1, 1))) : '';
-  const channel = contact?.channel === 'WHATSAPP' ? 'WhatsApp' : 'email';
+  const channel = contact?.channel === 'WHATSAPP' ? 'nomor WhatsApp' : 'email';
   const ContactIcon = contact?.channel === 'WHATSAPP' ? MessageCircle : Mail;
 
   return (
@@ -241,7 +246,7 @@ export default function PublicSavings({mode='LOCAL_SYNTHETIC'}:{mode?:'LOCAL_SYN
                   {mode === 'LOCAL_REPLICA_UAT'
                     ? 'Kode simulasi tersedia di terminal operator.'
                     : contact
-                      ? `Kode verifikasi ${challenge ? 'telah dikirim' : 'akan dikirim'} ke ${channel} terdaftar Anda.`
+                      ? `Kode verifikasi ${challenge ? 'telah dikirim' : 'akan dikirim'} ke ${channel} Anda yang terdaftar di koperasi.`
                       : `Kode verifikasi ${challenge ? 'telah dikirim' : 'akan dikirim'} ke kontak yang dikonfirmasi koperasi.`}
                 </p>
                 {contact && mode !== 'LOCAL_REPLICA_UAT' && (

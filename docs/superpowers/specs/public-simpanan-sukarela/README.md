@@ -1,5 +1,7 @@
 # Public Secure Link — Pengajuan Potongan Simpanan Sukarela
 
+**17 Desember 2026.** Link pribadi baru untuk kenaikan Simpanan Wajib berlaku **7 hari (168 jam)** sejak diterbitkan. Sukarela tetap 48 jam. Untuk Wajib, gunakan [kebijakan link pribadi](22_PRODUCTION_SECURE_LINK_WAJIB.md) dan [panduan konsol dan broadcast](23_LINK_SIMPANAN_WAJIB_CONSOLE.md). Angka 48 jam pada rancangan awal dan hasil uji terdahulu mencatat kebijakan sebelumnya.
+
 **Current execution —29 October2026:** Owner's MASTER EXECUTION PROMPT authorizes Policy v1.0.0 implementation, STG-01 local staging, additive migrations, integrations/tests and local feature-branch commits. Earlier CP0 permission/blocker paragraphs below are historical. Implemented local flow: operator issue → token → captured OTP → authoritative form → consent/signature/review → atomic OPEN request → immutable PDF and post-commit notifications. Start with [integration/manual-testing guide](../../../../integration/public-savings/README.md), [current task ledger](tasks.md), and [executed verification](verification.md). Actual PHP/runtime deployment compatibility remains explicitly unverified; no production activation/push/merge/deployment is authorized.
 
 

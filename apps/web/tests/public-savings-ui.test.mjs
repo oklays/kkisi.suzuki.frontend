@@ -177,11 +177,13 @@ test('public Wajib rendering follows validated server type through verification,
   return renderToStaticMarkup(React.createElement(component));
  }
  const wajibForm={...form,savingsType:'SIMPANAN WAJIB'};
- const verification=render('VERIFICATION_REQUIRED',wajibForm,null,false,{channel:'EMAIL',destination:'si***@example.test'},'310000');
+ const verification=render('VERIFICATION_REQUIRED',wajibForm,null,false,{channel:'WHATSAPP',destination:'+62 812-****-7890'},'310000');
  assert.match(verification,/<h1>Tingkatkan Simpanan Wajib Anda<\/h1>/);
  assert.match(verification,/Potongan Simpanan Wajib saat ini/);
  assert.match(verification,/<strong>Rp310\.000<\/strong><span>\/bulan<\/span>/);
- assert.match(verification,/si\*\*\*@example\.test/);
+ assert.match(verification,/WhatsApp/);
+ assert.match(verification,/\+62 812-\*{4}-7890/);
+ assert.doesNotMatch(verification,/email|6281234567890/i);
  assert.doesNotMatch(verification,/ilustrasi|contoh|Rp250\.000|Rp100\.000|SYNTH MEMBER|NIK tersamarkan|Nominal potongan baru/i, 'only the separate preview amount may appear before verification');
  assert.doesNotMatch(render('VERIFICATION_REQUIRED',wajibForm),/Potongan Simpanan Wajib saat ini|Rp[0-9]|ilustrasi|contoh/i, 'missing amounts must not fall back to a sample or zero');
  assert.match(render('VERIFICATION_REQUIRED',null,null,false,null,'0'),/<strong>Rp0<\/strong><span>\/bulan<\/span>/);

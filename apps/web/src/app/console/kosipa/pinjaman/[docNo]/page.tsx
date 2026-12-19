@@ -1,8 +1,9 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { ArrowLeft, ArrowRight } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Printer } from 'lucide-react';
 import { KosipaError, loanProduct, loanSegment, type LoanView, type ScheduleIntegrity } from '@koperasi/domain/kosipa';
 import { readLoan, type LoanDetail } from '@koperasi/application/kosipa/loans';
+import { canExportLoanForm, canExportLoanStatement, supportsLoanStatement } from '@koperasi/application/kosipa/document-pdf-export';
 import { FeedbackState, CursorPagination, FinancialTable, ContextNotice, Provenance } from '@/components/console/kosipa/KosipaUI';
 import { ExportControl } from '@/components/console/kosipa/ExportControl';
 import { KosipaNotice } from '@/components/console/kosipa/KosipaNotice';
@@ -51,6 +52,10 @@ export default async function LoanDetailPage({ params, searchParams }: { params:
   if (!failed && !detail) notFound();
   const base = `${LOAN_HUB}/${encodeURIComponent(docNo)}`;
   const l = detail?.loan; const h = l?.header;
+  const printBase = detail?.headerCount === 1 && h?.nik.trim() && h.name?.trim() && supportsLoanStatement(h.type)
+    ? `/api/kosipa/loans/${encodeURIComponent(docNo)}` : null;
+  const canPrintStatement = Boolean(printBase) && canExportLoanStatement(auth.capabilities);
+  const canPrintForm = Boolean(printBase) && canExportLoanForm(auth.capabilities);
   const product = h ? productOf(h) : null;
   const def = product ? loanProduct(product) : null;
   const segment = h && def ? loanSegment(def, h.type, h.financier) : null;
@@ -73,6 +78,14 @@ export default async function LoanDetailPage({ params, searchParams }: { params:
         <p>{h ? <>{productLabel(product)}{segment ? ` · ${segment}` : ''}{h.method ? ` · metode ${h.method}` : ''}. Data dokumen dan jadwal angsuran sebagaimana tercatat di KOSIPA lama.</> : 'Data dokumen dan jadwal angsuran pinjaman KOSIPA.'}</p>
       </LoanPageHeader>
       {detail && auth.capabilities.has('kosipa.report.export') && <ExportControl href={`/api/kosipa/loans/${encodeURIComponent(docNo)}/pdf`} singlePdfLabel="Unduh Kartu Pinjaman (PDF)" />}
+      {canPrintStatement && <div className="kosipa-export-actions">
+        {canPrintForm && <a className="kosipa-button-secondary" href={`${printBase}/form-pengajuan`} target="_blank" rel="noopener noreferrer">
+          <Printer size={16} aria-hidden="true" />Cetak Form Pengajuan
+        </a>}
+        <a className="kosipa-button-secondary" href={`${printBase}/surat-pernyataan`} target="_blank" rel="noopener noreferrer">
+          <Printer size={16} aria-hidden="true" />Cetak Surat Pernyataan
+        </a>
+      </div>}
       {failed && <FeedbackState kind="error" title={<> Pinjaman tidak dapat dibaca </>} reset={base}><p>Data tidak tersedia saat ini atau berisi nilai yang tidak dapat dibaca. Coba lagi beberapa saat lagi.</p></FeedbackState>}
       {detail && l && h && (<>
         <section className="kloan-hero" aria-label="Ringkasan dokumen">

@@ -181,9 +181,17 @@ export function resolveBlastPlan(template: BlastTemplateInfo | null, link: strin
   if (!fitsBody(template) || !button.ok) return { mode: null, reason: 'TEMPLATE_UNSUPPORTED' };
   return { mode: 'TEMPLATE', needsDeadline: templateVariables(template.body).includes(2), template, buttonParam: button.parameter };
 }
-/** Secure link plan: body {{1}} name, {{2}} link expiry; the URL button must take the token as its suffix (checked on a sample link). */
+/** Secure links use a dynamic URL button, or a standalone {{3}} in the approved v2/v3 body. */
 export function resolveSecurePlan(template: BlastTemplateInfo | null, linkPrefix: string): { mode: BlastMode; template: BlastTemplateInfo | null } | { mode: null; reason: 'TEMPLATE_UNSUPPORTED' } {
   if (!template || template.status.toUpperCase() !== 'APPROVED') return { mode: 'MESSAGE', template };
+  if (template.name === 'share_link_limit_simpanan_wajib_v2' || template.name === 'share_link_limit_simpanan_wajib_v3') {
+    // The full private URL must occupy its own line, never part of a third-party URL.
+    const variables = template.body.match(/\{\{[^{}]*\}\}/g) ?? [];
+    if (template.buttonUrl !== null || template.buttonText !== null || templateVariables(template.header).length ||
+        variables.length !== 3 || templateVariables(template.body).join(',') !== '1,2,3' ||
+        !/^[ \t]*\{\{\s*3\s*\}\}[ \t]*\r?$/m.test(template.body)) return { mode: null, reason: 'TEMPLATE_UNSUPPORTED' };
+    return { mode: 'TEMPLATE', template };
+  }
   const sample = `${linkPrefix}${'A'.repeat(43)}`;
   const button = template.buttonUrl ? urlButtonParameter(template.buttonUrl, sample) : { ok: false as const };
   if (!fitsBody(template) || !button.ok || button.parameter === null) return { mode: null, reason: 'TEMPLATE_UNSUPPORTED' };
@@ -296,8 +304,9 @@ export async function sendWajibBlastBatch(ports: WajibLinkPorts, actor: WajibLin
       const expires = wibDateTimeLabel(personal.expiresAt);
       const t = plan.template;
       message = plan.mode === 'TEMPLATE' && t
-        ? { to: phone, kind: 'TEMPLATE', name: t.name, language: t.language, bodyParams: [name, expires].slice(0, templateVariables(t.body).length),
-          buttonParam: (urlButtonParameter(t.buttonUrl ?? '', personal.url) as { ok: true; parameter: string | null }).parameter }
+        ? { to: phone, kind: 'TEMPLATE', name: t.name, language: t.language,
+          bodyParams: t.buttonUrl ? [name, expires].slice(0, templateVariables(t.body).length) : [name, expires, personal.url],
+          buttonParam: t.buttonUrl ? (urlButtonParameter(t.buttonUrl, personal.url) as { ok: true; parameter: string | null }).parameter : null }
         : { to: phone, kind: 'MESSAGE', body: secureMessageBody(r.name, expires), buttonText: BLAST_BUTTON_TEXT, url: personal.url };
     } else {
       message = plan.mode === 'TEMPLATE'

@@ -57,7 +57,7 @@ function parseDecimal(value: string | number | bigint): Decimal {
 
 // The repo's TS target predates BigInt literals, so constants go through BigInt().
 const pow10 = (n: number): bigint => BigInt(`1${'0'.repeat(n)}`);
-const group = (int: string) => int.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+const group = (int: string, separator = '.') => int.replace(/\B(?=(\d{3})+(?!\d))/g, separator);
 
 function fractionText(frac: string, wholeIsZero: boolean, options: FormatRupiahOptions): string {
   let significant = frac.replace(/0+$/, '');
@@ -98,6 +98,20 @@ export function formatRupiahNumberOnly(value: MoneyInput, options: FormatRupiahO
  */
 export function formatRupiahDocument(value: MoneyInput, options: FormatRupiahOptions = {}): string {
   return render(value, { ...options, minFractionDigits: Math.max(2, options.minFractionDigits ?? 2) }, true, 'minus');
+}
+
+/** The legacy Legal loan application uses PHP number_format and its original printed currency labels. */
+export function formatLegacyLoanPrintAmount(sen: bigint, digits: 0 | 1 | 2 = 2, label: 'none' | 'rupiah' | 'limit' = 'none'): string {
+  const negative = sen < BigInt(0);
+  const absolute = negative ? -sen : sen;
+  const units = pow10(2 - digits);
+  const rounded = (absolute + units / BigInt(2)) / units;
+  const divisor = pow10(digits);
+  const fraction = digits ? `.${String(rounded % divisor).padStart(digits, '0')}` : '';
+  const number = `${negative && rounded !== BigInt(0) ? '-' : ''}${group(String(rounded / divisor), ',')}${fraction}`;
+  if (label === 'limit') return `Rp.${number},-`;
+  if (label === 'rupiah') return `Rp. ${number}`;
+  return number;
 }
 
 /** Document precision with accounting-style negatives: `(Rp1.250.000,00)`. */

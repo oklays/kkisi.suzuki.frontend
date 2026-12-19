@@ -1,5 +1,7 @@
 # 11 — Token lifecycle decision record and security policy
 
+**Wajib amendment, 17 December 2026.** [Wajib policy 1.1.0](22_PRODUCTION_SECURE_LINK_WAJIB.md) sets a fixed 168-hour lifetime from issuance for new personal Wajib links, including access to receipts. Already issued links retain their recorded deadlines. Sukarela stays at 48 hours. Opening a link and verifying or resending an OTP never extend it. OTP and proof limits remain unchanged.
+
 **Implemented local security boundary29 October2026:** Registered approved Policy v1.0.0 is used unchanged. Opaque token256bit/48h, HMAC token/code/proof digests, OTP6digits/5m/5failures, shared member/link resend limits and15m proof are persisted. Contact version also binds actual destination; readonly reference, canonical deduction and payroll calendar are rechecked under locks. A client-echoed review fingerprint prevents another tab from silently replacing the member-reviewed facts. AES-GCM binds immutable evidence/artifacts to opaque references; PNG is decoded/re-encoded and PDF uses snapshot-only input. Capture provider and operator key are LOCAL_SYNTHETIC only; all nonlocal HTTP/database activation is rejected. No independent-factor/MFA claim is made for same-contact link+OTP. Production role/provider/storage/edge configuration remains unavailable, not implicitly accepted through local tests.
 
 

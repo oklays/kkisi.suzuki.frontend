@@ -80,19 +80,24 @@ export const PSS_POLICY_V1: ApprovedPublicSavingsPolicy = deepFreeze({
   },
 });
 
-export const PSS_WAJIB_POLICY_V1_VERSION = 'KKISI-PSW-2026-V1@1.0.0';
+export const PSS_WAJIB_POLICY_V1_VERSION = 'KKISI-PSW-2026-V1@1.1.0';
+export const WAJIB_LINK_DAYS = 7;
 export type PublicSavingsType = 'SIMPANAN SUKARELA' | 'SIMPANAN WAJIB';
 export const isPublicSavingsType = (value: unknown): value is PublicSavingsType => value === 'SIMPANAN SUKARELA' || value === 'SIMPANAN WAJIB';
 
-/** Owner approved the existing Sukarela system and rules for Wajib in the project conversation, 2026-11-07. */
+/** Wajib inherits the 2026-11-07 rules except for its own fixed link lifetime (spec 22). */
 export const PSS_WAJIB_POLICY_V1: ApprovedPublicSavingsPolicy = deepFreeze({
   ...PSS_POLICY_V1,
   policyVersion: PSS_WAJIB_POLICY_V1_VERSION,
+  rules: {
+    ...PSS_POLICY_V1.rules,
+    token: { ...PSS_POLICY_V1.rules.token, ttlHours: WAJIB_LINK_DAYS * 24 },
+  },
   approval: {
-    approverRole: 'Authorized Project & Business Owner (self-declared in the project conversation)',
-    approvedAt: '2026-11-07',
-    scope: 'Public Simpanan Wajib using the same approved Public Simpanan Sukarela system and business rules',
-    evidenceRef: 'Project conversation 2026-11-07: owner approved "sama sistem nya" for "SIMPANAN WAJIB" (no external record identifier available)',
+    ...PSS_POLICY_V1.approval,
+    approvedAt: '2026-12-17',
+    scope: 'New Simpanan Wajib links expire seven days after issuance. Other rules are unchanged.',
+    evidenceRef: 'Project conversation 2026-12-17: masa aktif link selama 7 hari/ satu minggu (Simpanan Wajib)',
   },
 });
 

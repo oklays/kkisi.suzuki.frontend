@@ -516,3 +516,15 @@ CREATE TABLE IF NOT EXISTS `kkisi_e2e_legacy`.`trans_pinjaman_dtl` (
   PRIMARY KEY (`id`) USING BTREE
 ) ENGINE=InnoDB DEFAULT CHARSET=latin1 COLLATE=latin1_swedish_ci ROW_FORMAT=COMPACT;
 
+CREATE TABLE IF NOT EXISTS `kkisi_e2e_legacy`.`trans_dokumen` (
+  `id` int(11) NOT NULL AUTO_INCREMENT,
+  `doc_no` varchar(20) DEFAULT NULL,
+  `jenis_dokumen` varchar(20) DEFAULT NULL,
+  `dokumen_file` text DEFAULT NULL,
+  `cd` datetime DEFAULT NULL,
+  `cd_usr` varchar(50) DEFAULT NULL,
+  `ud` datetime DEFAULT NULL,
+  `ud_usr` varchar(50) DEFAULT NULL,
+  PRIMARY KEY (`id`) USING BTREE
+) ENGINE=InnoDB DEFAULT CHARSET=latin1 COLLATE=latin1_swedish_ci ROW_FORMAT=COMPACT;
+

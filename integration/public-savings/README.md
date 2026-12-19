@@ -4,7 +4,7 @@ Target: **LOCAL_SYNTHETIC**, MariaDB11.4, Docker container `kkisi-public-savings
 
 ## Manual testing Wajib / Sukarela — 7 November 2026
 
-Owner confirmed: “sama sistem nya seperti potongan simpanan sukarela yang saat ini sudah dibuat, NAMUN ini untuk simpanan WAJIB”. The Wajib extension uses the same rules under its own approved policy `KKISI-PSW-2026-V1@1.0.0`; original Sukarela policy and historical PDFs retain their original versions. This extends **local simulation**, not operational member activation.
+Wajib originally inherited the Sukarela rules on 7 November 2026. The 17 December 2026 update (`KKISI-PSW-2026-V1@1.1.0`) changes the lifetime of new Wajib links to 7 days. Sukarela and historical PDFs retain their original versions.
 
 Use the existing feature worktree:
 
@@ -23,7 +23,7 @@ pnpm pss:console
 6. Verify that the form says **SIMPANAN WAJIB**. Enter `150000` (initial deduction `100000`), draw a signature, check the Wajib consent, review and submit. The inherited limits are Rp10,000–Rp5,000,000, increment Rp1,000; increase/decrease allowed, unchanged rejected, zero assisted.
 7. Download the PDF and confirm its **PENGAJUAN SIMPANAN WAJIB** title. Refresh the console: the application must show **SIMPANAN WAJIB / Menunggu proses**. Submission does not change deductions/balances or approve payroll.
 
-Links expire after48hours. Reissuing replaces the member's previous active link. A submitted active application prevents another change, including across Wajib/Sukarela. Use the other unused synthetic member for another test; never reset the database just to bypass the control.
+New Wajib links expire exactly 168 hours after issuance. Sukarela links expire after 48 hours. Existing links keep their original deadlines. Reissuing replaces the member's previous active link. A submitted active application prevents another change, including across Wajib/Sukarela. Use the other unused synthetic member for another test. Never reset the database just to bypass the control.
 
 **Why the ordinary server looked inactive:** the dedicated public-savings container was stopped even though the main checkout already had the opt-in flags; a failed initial database readiness check was cached until restart; the console launcher additionally inherited newer native KOSIPA writer DSNs outside its isolated profile. Failed readiness checks can now retry safely. The launcher explicitly disables only those three native writers and validates the remaining targets. It does not weaken the ordinary DEV LOCAL preflight or activate a production endpoint.
 
@@ -92,7 +92,7 @@ Secrets are generated locally in `.local/public-savings/config.json` and `admin.
    This explicit manual-testing command reveals only synthetic captured OTPs and challenge references. There is no HTTP endpoint exposing OTPs. Match the latest challenge; never copy this capture provider or its disclosure behavior to production.
 6. Verify, enter a different whole-rupiah deduction, draw a signature, read/check consent, review, and submit. Initial deduction is100000; policy min10000/max5000000/increment1000. An example valid request is150000.
 7. Verify the reference, download the actual private PDF, and refresh the operator list. The legacy header is `OPEN`. Submission has not approved or posted payroll or changed a savings balance.
-8. A completed link supports receipt recovery through fresh OTP within its original48h deadline. It cannot reopen the application. Revoked/expired links cannot recover through public routes; staff-assisted recovery is required.
+8. A completed link supports receipt recovery through fresh OTP until its stored expiry. It cannot reopen the application. Revoked or expired links require staff-assisted recovery.
 
 Only local synthetic links are usable here. Do not send them to actual members as an operational service. A phone on another network cannot reach a loopback URL; external activation requires the actual-runtime prerequisites below, not a development tunnel.
 

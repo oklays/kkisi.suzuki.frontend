@@ -14,7 +14,7 @@ export type KosipaApiDeps<P extends KosipaApiBase> = { enabled: boolean; permiss
 export type KosipaActor = { userId: number; capabilities: CapabilitySet; requestId: string };
 
 const STATUS: Record<string, number> = { FORBIDDEN: 403, NOT_FOUND: 404, FORMAT_INVALID: 400, PERIOD_INVALID: 400, FILTER_INVALID: 400, CURSOR_INVALID: 400, DOC_NO_INVALID: 400, NIK_INVALID: 400, MEMBER_ID_INVALID: 400, EXPORT_RATE_LIMITED: 429, EXPORT_TOO_LARGE: 413, EXPORT_SOURCE_UNAVAILABLE: 503, AMOUNT_INVALID: 502,
-  BLAST_UNAVAILABLE: 503, BLAST_GATEWAY_UNAVAILABLE: 503, BLAST_RATE_LIMITED: 429, BLAST_MODE_CHANGED: 409, BLAST_TEMPLATE_UNSUPPORTED: 409, BLAST_DEADLINE_INVALID: 400, BLAST_SECURE_UNAVAILABLE: 503 };
+  LOAN_STATEMENT_AMBIGUOUS: 409, BLAST_UNAVAILABLE: 503, BLAST_GATEWAY_UNAVAILABLE: 503, BLAST_RATE_LIMITED: 429, BLAST_MODE_CHANGED: 409, BLAST_TEMPLATE_UNSUPPORTED: 409, BLAST_DEADLINE_INVALID: 400, BLAST_SECURE_UNAVAILABLE: 503 };
 
 export async function kosipaActor<P extends KosipaApiBase>(services: AuthServices, request: Request, deps: KosipaApiDeps<P>): Promise<{ response: Response } | { actor: KosipaActor; ports: P }> {
   if (!deps.enabled) return { response: json(404, { error: 'NOT_FOUND' }) };

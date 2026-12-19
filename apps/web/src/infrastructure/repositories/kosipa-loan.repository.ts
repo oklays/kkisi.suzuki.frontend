@@ -1,6 +1,7 @@
 import { Prisma, type PrismaClient } from '@prisma/client';
-import { LOAN_PENDING_STATUSES, LOAN_PRODUCTS, loanProduct, type LoanHeaderRaw, type LoanListQuery, type LoanProductFilter, type LoanSearch, type PortfolioGroupRaw, type RolloverQuery, type RolloverRaw, type ScheduleAggregate, type ScheduleRowRaw, type SettlementQuery, type SettlementRaw, type SettlementSummaryRaw, type UnpaidScheduleRaw } from '@koperasi/domain/kosipa';
+import { KosipaError, LOAN_PENDING_STATUSES, LOAN_PRODUCTS, loanProduct, type LoanHeaderRaw, type LoanListQuery, type LoanProductFilter, type LoanSearch, type PortfolioGroupRaw, type RolloverQuery, type RolloverRaw, type ScheduleAggregate, type ScheduleRowRaw, type SettlementQuery, type SettlementRaw, type SettlementSummaryRaw, type UnpaidScheduleRaw } from '@koperasi/domain/kosipa';
 import type { LoanReader } from '@koperasi/application/kosipa/loans';
+import { LOAN_FORM_ATTACHMENTS, supportsLoanStatement, type LoanFormCard, type LoanFormData, type LoanFormHeader, type LoanFormReader, type LoanStatementReader, type LoanStatementRecord } from '@koperasi/application/kosipa/document-pdf-export';
 
 // Read-only KOSIPA loan adapter (spec REQ-024, TASK-026) on the EXISTING SELECT-only reader pool: no new pool, no write.
 // Same rules as the payroll adapter: every statement is `SET STATEMENT max_statement_time=5`, parameterised and LIMITed (or a single
@@ -53,7 +54,14 @@ function searchSql(search: LoanSearch, docCols: readonly string[]): Prisma.Sql {
 const where = (parts: Prisma.Sql[]) => (parts.length ? Prisma.sql`WHERE ${Prisma.join(parts, ' AND ')}` : Prisma.empty);
 const ACTIVE = Prisma.sql`doc_status = 'APPROVED' AND status_pencairan = 'APPROVED' AND status_bayar = 'BELUM LUNAS'`;
 
-export class PrismaKosipaLoanReader implements LoanReader {
+const STATEMENT_FIELDS = Prisma.sql`a.jenis_pinjaman AS type, a.nik, a.nama AS name, b.id AS memberId, b.bagian AS section, b.lokasi AS plant,
+  b.tempat_lahir AS birthPlace, CAST(b.tgl_lahir AS CHAR) AS birthDate, b.ktp, b.alamat AS address, b.no_telp AS phone, b.foto_ttd AS signatureFile`;
+const LOAN_MEMBER = Prisma.sql`FROM trans_pinjaman a LEFT JOIN m_anggota b ON b.nik_kar = a.nik`;
+const FORM_QUERY = Prisma.sql`SET STATEMENT max_statement_time=5 FOR`;
+const strAmount = (column: string) => Prisma.sql`CAST(${D(column)} AS CHAR)`;
+const MAX_FORM_CARDS = 100;
+
+export class PrismaKosipaLoanReader implements LoanReader, LoanStatementReader, LoanFormReader {
   private readonly db: PrismaClient;
   constructor(db: PrismaClient) { this.db = db; }
 
@@ -147,6 +155,124 @@ export class PrismaKosipaLoanReader implements LoanReader {
   async loanHeaders(docNo: string, limit: number): Promise<LoanHeaderRaw[]> {
     const rows = await this.db.$queryRaw<HeaderRow[]>`SET STATEMENT max_statement_time=5 FOR SELECT ${HEADER} FROM trans_pinjaman WHERE doc_no = ${docNo} ORDER BY id LIMIT ${limit}`;
     return rows.map(header);
+  }
+
+  async loanStatement(docNo: string): Promise<LoanStatementRecord[]> {
+    return this.db.$queryRaw<LoanStatementRecord[]>`SET STATEMENT max_statement_time=5 FOR
+      SELECT ${STATEMENT_FIELDS} ${LOAN_MEMBER} WHERE a.doc_no = ${docNo} LIMIT 2`;
+  }
+
+  async loanForm(docNo: string): Promise<LoanFormData | null> {
+    return this.db.$transaction(async tx => {
+      type Header = Omit<LoanFormHeader, 'mobile' | 'months'> & { mobile: Num | null; months: Num | null; ktpFile: string | null; memberSavings: string };
+      const headers = await tx.$queryRaw<Header[]>`${FORM_QUERY}
+        SELECT ${STATEMENT_FIELDS}, a.doc_no AS docNo, ${txt('a.doc_date')} AS docDate, a.bank_pembiaya AS financier,
+          ${strAmount('a.gaji_pokok')} AS salary, a.no_rekening AS account, ${strAmount('a.plan_pinjaman')} AS principal,
+          a.plan_jangka_waktu AS months, ${strAmount('a.plan_angsuran')} AS installment, a.remarks AS purpose,
+          ${strAmount('a.total_roll_over')} AS rollover, ${strAmount('a.total_pinalty')} AS penalty,
+          ${strAmount('a.kasbon_pinjaman')} AS kasbon, ${strAmount('a.jasa_kasbon_pinjaman')} AS kasbonFee,
+          ${strAmount('a.biaya_admin')} AS admin, ${strAmount('a.biaya_asuransi')} AS insurance,
+          ${strAmount('a.total_diterima')} AS received, ${strAmount('a.biaya_suku_bunga')} AS rate,
+          a.pengajuan_mobile AS mobile, b.foto_ktp AS ktpFile, ${strAmount('b.sim_wajib')} AS memberSavings
+        ${LOAN_MEMBER} WHERE a.doc_no = ${docNo} LIMIT 2`;
+      if (headers.length > 1) throw new KosipaError('LOAN_STATEMENT_AMBIGUOUS');
+      const [row] = headers;
+      if (!row?.nik?.trim() || !row.name?.trim() || row.memberId === null || !supportsLoanStatement(row.type)) return null;
+
+      const { memberSavings, ktpFile, ...values } = row;
+      const header = { ...values, mobile: Number(row.mobile) === 1, months: row.months === null ? null : Number(row.months) };
+      const type = row.type?.trimEnd().toUpperCase();
+      const regular = type === 'PINJAMAN REGULAR' || type === 'PINJAMAN REGULAR (ANUITAS)';
+      const bank = type === 'PINJAMAN BANK';
+      const otherLoans = Prisma.sql`nik = ${row.nik} AND doc_no <> ${row.docNo} AND ${ACTIVE}`;
+      const deductions = await this.loanFormDeductions(tx, row.nik, otherLoans, regular, bank, memberSavings);
+      const cards = regular || bank ? await this.loanFormCards(tx, otherLoans) : [];
+      const documents = header.mobile
+        ? ktpFile ? [{ source: 'mobile-ktp' as const, file: ktpFile }] : []
+        : await this.loanFormDocuments(tx, row.docNo);
+      const limits = { principal: '0.00', months: null as number | null };
+      if (regular) {
+        const [limit] = await tx.$queryRaw<{ principal: string; months: Num | null }[]>`${FORM_QUERY}
+          SELECT ${strAmount('max_pinjaman')} AS principal, max_angsuran AS months FROM m_jenis_pinjaman
+          WHERE jenis_pinjaman_code = ${row.type} AND parent_id <> 0 ORDER BY id LIMIT 1`;
+        if (limit) {
+          limits.principal = limit.principal;
+          limits.months = limit.months === null ? null : Number(limit.months);
+        }
+      }
+      return { header, deductions, limits, cards, documents };
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, timeout: 15_000 });
+  }
+
+  private async loanFormDeductions(tx: Prisma.TransactionClient, nik: string, otherLoans: Prisma.Sql, regular: boolean, bank: boolean, memberSavings: string): Promise<LoanFormData['deductions']> {
+    let savings = memberSavings;
+    if (regular || bank) {
+      const [payroll] = await tx.$queryRaw<{ savings: string }[]>`${FORM_QUERY}
+        SELECT CAST(CAST(COALESCE((SELECT potongan_payroll FROM m_simpanan_aktif WHERE nik_kar = ${nik}
+          AND jenis_simpanan = 'SIMPANAN WAJIB' AND status = 1 ORDER BY id LIMIT 1), 0)
+          + COALESCE((SELECT potongan_payroll FROM m_simpanan_aktif WHERE nik_kar = ${nik}
+          AND jenis_simpanan = 'SIMPANAN SUKARELA' AND status = 1 ORDER BY id LIMIT 1), 0) AS DECIMAL(24,2)) AS CHAR) AS savings`;
+      savings = payroll.savings;
+    }
+    if (regular) {
+      const [deductions] = await tx.$queryRaw<Omit<LoanFormData['deductions'], 'savings'>[]>`${FORM_QUERY}
+        SELECT CAST(COALESCE(SUM(CASE WHEN jenis_pinjaman IN ('PINJAMAN REGULAR', 'PINJAMAN REGULAR (ANUITAS)') THEN plan_angsuran END),0) AS CHAR) AS regular,
+          CAST(COALESCE(SUM(CASE WHEN jenis_pinjaman = 'PINJAMAN BANK' THEN plan_angsuran END),0) AS CHAR) AS bank,
+          CAST(COALESCE(SUM(CASE WHEN jenis_pinjaman IN ('KASBON', 'POTONGAN') THEN plan_angsuran END),0) AS CHAR) AS other,
+          CAST(COALESCE((SELECT d.angsuran_cicilan
+            FROM (SELECT doc_no FROM trans_pinjaman WHERE ${otherLoans} AND jenis_pinjaman = 'GAJI MINUS') gm
+            JOIN trans_pinjaman_dtl d ON d.doc_no = gm.doc_no
+            WHERE d.status_cicilan = 'Belum Bayar' ORDER BY d.id LIMIT 1),0) AS CHAR) AS salaryShortfall
+        FROM trans_pinjaman WHERE ${otherLoans}`;
+      return { ...deductions, savings };
+    }
+
+    // Bank uses the latest paid remaining balances. Older KPR/general controllers include all of the member's active loans.
+    const filter = bank ? otherLoans : Prisma.sql`nik = ${nik} AND ${ACTIVE}`;
+    const otherTypes = bank ? Prisma.sql`IN ('KASBON', 'POTONGAN')` : Prisma.sql`NOT IN ('PINJAMAN REGULER', 'PINJAMAN BANK')`;
+    const [deductions] = await tx.$queryRaw<Pick<LoanFormData['deductions'], 'regular' | 'bank' | 'other'>[]>`${FORM_QUERY}
+      SELECT ${strAmount('r.sisa_cicilan')} AS regular, ${strAmount('b.sisa_cicilan')} AS bank, ${strAmount('o.sisa_cicilan')} AS other
+      FROM (SELECT MAX(CASE WHEN h.jenis_pinjaman = 'PINJAMAN REGULER' THEN d.id END) AS regular_id,
+          MAX(CASE WHEN h.jenis_pinjaman = 'PINJAMAN BANK' THEN d.id END) AS bank_id,
+          MAX(CASE WHEN h.jenis_pinjaman ${otherTypes} THEN d.id END) AS other_id
+        FROM (SELECT doc_no, jenis_pinjaman FROM trans_pinjaman WHERE ${filter}) h
+        JOIN trans_pinjaman_dtl d ON d.doc_no = h.doc_no AND d.status_cicilan = 'Bayar') ids
+      LEFT JOIN trans_pinjaman_dtl r ON r.id = ids.regular_id
+      LEFT JOIN trans_pinjaman_dtl b ON b.id = ids.bank_id
+      LEFT JOIN trans_pinjaman_dtl o ON o.id = ids.other_id`;
+    return { ...deductions, savings, salaryShortfall: '0.00' };
+  }
+
+  private async loanFormCards(tx: Prisma.TransactionClient, otherLoans: Prisma.Sql): Promise<LoanFormCard[]> {
+    type Card = Omit<LoanFormCard, 'remaining' | 'installmentNumber' | 'months'> & { docNo: string; months: Num | null };
+    const cards = await tx.$queryRaw<Card[]>`${FORM_QUERY}
+      SELECT doc_no AS docNo, jenis_pinjaman AS type, jenis_suku_bunga AS method, ${strAmount('plan_pinjaman')} AS principal,
+        ${strAmount('plan_angsuran')} AS installment, plan_jangka_waktu AS months
+      FROM trans_pinjaman WHERE ${otherLoans} AND jenis_pinjaman <> 'KPR BTN' ORDER BY id LIMIT ${MAX_FORM_CARDS + 1}`;
+    if (cards.length > MAX_FORM_CARDS) throw new KosipaError('EXPORT_TOO_LARGE');
+    if (!cards.length) return [];
+    const schedule = await tx.$queryRaw<{ docNo: string; remaining: string; installmentNumber: Num | null }[]>`${FORM_QUERY}
+      SELECT first_due.doc_no AS docNo, ${strAmount('d.sisa_cicilan')} AS remaining, d.ke_cicilan AS installmentNumber
+      FROM (SELECT doc_no, MIN(id) AS id FROM trans_pinjaman_dtl WHERE status_cicilan = 'Belum Bayar'
+        AND doc_no IN (${Prisma.join(cards.map(card => card.docNo))}) GROUP BY doc_no) first_due JOIN trans_pinjaman_dtl d ON d.id = first_due.id`;
+    const firstDue = new Map(schedule.map(due => [due.docNo, due]));
+    return cards.map(({ docNo, months, ...card }) => ({ ...card, months: months === null ? null : Number(months),
+      remaining: firstDue.get(docNo)?.remaining ?? '0.00', installmentNumber: Number(firstDue.get(docNo)?.installmentNumber ?? 0) }));
+  }
+
+  private async loanFormDocuments(tx: Prisma.TransactionClient, docNo: string): Promise<LoanFormData['documents']> {
+    const rows = await tx.$queryRaw<{ kind: string; file: string | null }[]>`${FORM_QUERY}
+      SELECT d.jenis_dokumen AS kind, d.dokumen_file AS file
+      FROM (SELECT MIN(id) AS id FROM trans_dokumen WHERE doc_no = ${docNo}
+        AND jenis_dokumen IN (${Prisma.join(LOAN_FORM_ATTACHMENTS)}) GROUP BY jenis_dokumen) first_doc
+      JOIN trans_dokumen d ON d.id = first_doc.id`;
+    const filenames = new Map(rows.map(row => [row.kind.trimEnd().toUpperCase(), row.file]));
+    return LOAN_FORM_ATTACHMENTS.flatMap(kind => {
+      if (!filenames.has(kind)) return [];
+      const file = filenames.get(kind)?.trim();
+      if (!file) throw new KosipaError('EXPORT_SOURCE_UNAVAILABLE');
+      return [{ source: 'manual' as const, file }];
+    });
   }
 
   async scheduleAggregate(docNo: string): Promise<ScheduleAggregate> {

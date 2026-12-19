@@ -8,7 +8,8 @@ import { BlastGatewayError, type BlastMessage, type BlastTemplateInfo, type What
  *   META_WA_PHONE_NUMBER_ID=1495690540294522   +62 819-7643-968 "Koperasi Suzuki TB2"
  *   META_WA_WABA_ID=1538971244762611
  *   META_WA_TEMPLATE=kkisi_kenaikan_simpanan_wajib   META_WA_TEMPLATE_LANG=id   META_WA_API_VERSION=v21.0   (defaults)
- *   META_WA_SECURE_TEMPLATE=kkisi_link_pribadi_simpanan_wajib   template of the personal secure link (body {{1}} name, {{2}} expiry, URL ...?k={{1}})
+ *   META_WA_SECURE_TEMPLATE=kkisi_link_pribadi_simpanan_wajib   personal link with a dynamic URL button
+ *   Alternatives: share_link_limit_simpanan_wajib_v2 and share_link_limit_simpanan_wajib_v3 have the full URL in body {{3}} and no button.
  *
  * The 24-hour window is Meta's: a member who wrote to the number can receive a free-form message even when api.co.id did not record the chat.
  * Meta accepts a message (returns a wamid) before delivery; a later failure (e.g. 131047 outside the window) arrives only by webhook.
@@ -57,8 +58,8 @@ export function metaTemplateInfo(raw: { name?: unknown; language?: unknown; stat
 
 type Fetch = (url: string, init: { method: string; headers: Record<string, string>; body?: string; signal?: AbortSignal }) => Promise<{ ok: boolean; status: number; json(): Promise<unknown> }>;
 type GraphError = { error?: { code?: number; error_subcode?: number } };
-/** Token invalid/expired (190), permission (10, 200), rate or spam limits (4, 80007, 130429, 131048, 131056) and outages stop the run. */
-const FATAL_CODES = new Set([190, 10, 200, 4, 80007, 130429, 131048, 131056]);
+/** Token invalid/expired (190), permission (10, 200), rate or spam limits (4, 80007, 130429, 131048, 131056), missing template translation (132001) and outages stop the run. */
+const FATAL_CODES = new Set([190, 10, 200, 4, 80007, 130429, 131048, 131056, 132001]);
 function graphError(status: number, data: GraphError | null): BlastGatewayError {
   const code = data?.error?.code;
   if (typeof code !== 'number') return new BlastGatewayError(`HTTP_${status}`, status === 401 || status === 403 || status === 429 || status >= 500);
@@ -99,7 +100,11 @@ export function createMetaBlastGateway(config: MetaBlastConfig, fetchImpl: Fetch
     async send(message) {
       const r = await call('POST', `/${config.phoneNumberId}/messages`, metaPayload(message));
       const id = (r.data as { messages?: { id?: unknown }[] } | null)?.messages?.[0]?.id;
-      if (!r.ok || typeof id !== 'string') throw graphError(r.status, r.data as GraphError);
+      if (!r.ok || typeof id !== 'string') {
+        const error = graphError(r.status, r.data as GraphError);
+        if (error.code === 'META_132001') cached = null;
+        throw error;
+      }
       return { messageId: id };
     },
   };

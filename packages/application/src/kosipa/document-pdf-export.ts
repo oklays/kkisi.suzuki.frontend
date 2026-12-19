@@ -4,6 +4,7 @@ import {
   type LegacyDate, type PdfSection,
 } from '@koperasi/domain/kosipa';
 import { formatRupiahDocument, rupiahFromAmount4 } from '@koperasi/domain/money/rupiah';
+import type { CapabilitySet } from '@koperasi/domain/console/capabilities';
 import type { LoanDeps } from './loans.ts';
 import type { PayrollDeps } from './payroll.ts';
 import type { ReportActor } from './reports.ts';
@@ -42,7 +43,7 @@ async function gateAndAudit(
   requiredCaps: readonly string[],
   subjectType: 'loan' | 'payroll' | 'member',
   subjectId: string,
-  kind: 'loan_card' | 'payroll_slip' | 'savings_passbook',
+  kind: 'loan_card' | 'loan_statement' | 'loan_application_form' | 'payroll_slip' | 'savings_passbook',
 ): Promise<void> {
   const has = (c: string) => (actor.capabilities as ReadonlySet<string>).has(c);
   if (!has(EXPORT_CAPABILITY) || !requiredCaps.every(has)) throw new KosipaError('FORBIDDEN');
@@ -72,6 +73,126 @@ async function gateAndAudit(
     detail: { kind, format: 'pdf' },
     occurredAt: now(),
   });
+}
+
+const STATEMENT_VIEW_CAPABILITIES = ['kosipa.loan.view', 'kosipa.member.view'] as const;
+
+export function canExportLoanStatement(capabilities: CapabilitySet): boolean {
+  return capabilities.has(EXPORT_CAPABILITY) && STATEMENT_VIEW_CAPABILITIES.every(cap => capabilities.has(cap));
+}
+
+export function supportsLoanStatement(type: string | null): boolean {
+  return ['PINJAMAN REGULAR', 'PINJAMAN REGULAR (ANUITAS)', 'PINJAMAN REGULER', 'PINJAMAN BANK', 'KPR BTN'].includes(type?.trimEnd().toUpperCase() ?? '');
+}
+
+export type LoanStatementRecord = {
+  type: string | null;
+  nik: string | null;
+  name: string | null;
+  memberId: number | bigint | null;
+  section: string | null;
+  plant: string | null;
+  birthPlace: string | null;
+  birthDate: string | null;
+  ktp: string | null;
+  address: string | null;
+  phone: string | null;
+  signatureFile: string | null;
+};
+
+export type LoanStatementReader = { loanStatement(docNo: string): Promise<LoanStatementRecord[]> };
+
+const FORM_VIEW_CAPABILITIES = [...STATEMENT_VIEW_CAPABILITIES, 'kosipa.payroll.view'] as const;
+
+export function canExportLoanForm(capabilities: CapabilitySet): boolean {
+  return capabilities.has(EXPORT_CAPABILITY) && FORM_VIEW_CAPABILITIES.every(cap => capabilities.has(cap));
+}
+
+export const LOAN_FORM_ATTACHMENTS = ['KTP', 'KTP PASANGAN', 'NPWP', 'SLIP GAJI', 'KK KARTU KELUARGA', 'SURAT NIKAH', 'BPJS KETENAGAKERJAAN'] as const;
+
+export type LoanFormHeader = LoanStatementRecord & {
+  docNo: string;
+  docDate: string | null;
+  financier: string | null;
+  salary: string;
+  account: string | null;
+  principal: string;
+  months: number | null;
+  installment: string;
+  purpose: string | null;
+  rollover: string;
+  penalty: string;
+  kasbon: string;
+  kasbonFee: string;
+  admin: string;
+  insurance: string;
+  received: string;
+  rate: string;
+  mobile: boolean;
+};
+
+export type LoanFormCard = {
+  type: string;
+  method: string | null;
+  principal: string;
+  remaining: string;
+  installment: string;
+  installmentNumber: number;
+  months: number | null;
+};
+
+export type LoanFormData = {
+  header: LoanFormHeader;
+  deductions: { savings: string; regular: string; bank: string; salaryShortfall: string; other: string };
+  limits: { principal: string; months: number | null };
+  cards: LoanFormCard[];
+  documents: { source: 'mobile-ktp' | 'manual'; file: string }[];
+};
+
+export type LoanFormReader = { loanForm(docNo: string): Promise<LoanFormData | null> };
+
+export async function exportLoanFormPdf(
+  d: Pick<LoanPdfExportDeps, 'audit' | 'now' | 'throttle'> & {
+    reader: LoanFormReader;
+    render: (data: LoanFormData, printedOn: Date) => Promise<Uint8Array>;
+  },
+  actor: ReportActor,
+  input: { docNo: unknown },
+): Promise<ExportFile> {
+  if (!canExportLoanForm(actor.capabilities)) throw new KosipaError('FORBIDDEN');
+  const docNo = parseLoanDocNo(input.docNo);
+  const printedOn = d.now();
+  await gateAndAudit(d.audit, d.now, d.throttle, actor, FORM_VIEW_CAPABILITIES, 'loan', `loan:${docNo}`, 'loan_application_form');
+
+  const data = await d.reader.loanForm(docNo);
+  if (!data) throw new KosipaError('NOT_FOUND');
+  const body = await d.render(data, printedOn);
+  if (body.byteLength > 8_000_000) throw new KosipaError('EXPORT_TOO_LARGE');
+  return { body, contentType: 'application/pdf', filename: `form-pengajuan-pinjaman-${docNo}.pdf`, rows: 1 };
+}
+
+export async function exportLoanStatementPdf(
+  d: Pick<LoanPdfExportDeps, 'audit' | 'now' | 'throttle'> & {
+    reader: LoanStatementReader;
+    render: (record: LoanStatementRecord, printedOn: Date) => Promise<Uint8Array>;
+  },
+  actor: ReportActor,
+  input: { docNo: unknown },
+): Promise<ExportFile> {
+  if (!canExportLoanStatement(actor.capabilities)) throw new KosipaError('FORBIDDEN');
+  const docNo = parseLoanDocNo(input.docNo);
+  const printedOn = d.now();
+  await gateAndAudit(d.audit, d.now, d.throttle, actor, STATEMENT_VIEW_CAPABILITIES, 'loan', `loan:${docNo}`, 'loan_statement');
+
+  // A duplicated document number or member join can pair personal data with the wrong loan.
+  const rows = await d.reader.loanStatement(docNo);
+  if (rows.length > 1) throw new KosipaError('LOAN_STATEMENT_AMBIGUOUS');
+  const [row] = rows;
+  if (!row || !row.nik?.trim() || !row.name?.trim() || row.memberId === null || !supportsLoanStatement(row.type)) throw new KosipaError('NOT_FOUND');
+
+  const body = await d.render(row, printedOn);
+  if (body.byteLength > EXPORT_MAX_BYTES) throw new KosipaError('EXPORT_TOO_LARGE');
+  return { body, contentType: 'application/pdf', filename: `surat-pernyataan-${docNo}.pdf`, rows: 1 };
 }
 
 // ------------------------------------------------------------------------------------------ 1. Kartu Pinjaman & Jadwal PDF

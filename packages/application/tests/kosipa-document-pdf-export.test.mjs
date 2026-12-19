@@ -8,6 +8,8 @@ import { KosipaError } from '@koperasi/domain/kosipa';
 import { WindowThrottle } from '../src/kosipa/report-export.ts';
 import {
   exportLoanCardPdf,
+  exportLoanFormPdf,
+  exportLoanStatementPdf,
   exportPayrollMemberSlipPdf,
   exportMemberSavingsPassbookPdf,
   maskDocumentNik,
@@ -40,6 +42,58 @@ test('maskDocumentNik masks all but the last 2 characters of a NIK', () => {
   assert.equal(maskDocumentNik('09901'), '***01');
   assert.equal(maskDocumentNik('12345678'), '******78');
   assert.equal(maskDocumentNik(''), '-');
+});
+
+test('Surat Pernyataan checks both view grants and export, audits before reading, and rejects ambiguous identity', async () => {
+  const trace = [];
+  const authorised = actor('kosipa.report.export', 'kosipa.loan.view', 'kosipa.member.view');
+  const input = { docNo: 'PIN-SYNTH-LETTER' };
+  const row = { type: 'PINJAMAN REGULAR', nik: '00042', name: 'ANGGOTA CONTOH', memberId: 42, ktp: '0000000000000042' };
+  let rows = [row];
+  const deps = {
+    now: NOW,
+    audit: { async append(event) { trace.push(['audit', event.subjectId, event.detail.kind]); } },
+    reader: { async loanStatement(docNo) { trace.push(['read', docNo]); return rows; } },
+    async render(record, printedOn) {
+      assert.equal(record, row);
+      assert.equal(printedOn.toISOString(), NOW().toISOString());
+      trace.push(['render']);
+      return new Uint8Array([1]);
+    },
+  };
+  for (const missing of authorised.capabilities) {
+    const denied = actor(...[...authorised.capabilities].filter(capability => capability !== missing));
+    assert.equal(await code(exportLoanStatementPdf(deps, denied, input)), 'FORBIDDEN');
+  }
+  assert.equal(await code(exportLoanStatementPdf(deps, authorised, { docNo: 'BAD NUMBER' })), 'DOC_NO_INVALID');
+  assert.deepEqual(trace, []);
+
+  const file = await exportLoanStatementPdf(deps, authorised, input);
+  assert.equal(file.filename, 'surat-pernyataan-PIN-SYNTH-LETTER.pdf');
+  assert.deepEqual(trace.splice(0), [['audit', 'loan:PIN-SYNTH-LETTER', 'loan_statement'], ['read', input.docNo], ['render']]);
+  for (const [data, expected] of [[[row, row], 'LOAN_STATEMENT_AMBIGUOUS'], [[{ ...row, memberId: null }], 'NOT_FOUND'], [[{ ...row, type: 'KASBON' }], 'NOT_FOUND'], [[], 'NOT_FOUND']]) {
+    rows = data;
+    assert.equal(await code(exportLoanStatementPdf(deps, authorised, input)), expected);
+    assert.deepEqual(trace.splice(0), [['audit', 'loan:PIN-SYNTH-LETTER', 'loan_statement'], ['read', input.docNo]]);
+  }
+});
+
+test('full loan form needs payroll access before reading salary, account, or attachments', async () => {
+  const calls = [];
+  const fixture = { header: { docNo: 'PIN-SYNTH-FORM' } };
+  const deps = {
+    now: NOW,
+    audit: { async append(event) { calls.push(event.detail.kind); } },
+    reader: { async loanForm() { calls.push('read'); return fixture; } },
+    async render(record) { assert.equal(record, fixture); return new Uint8Array([1]); },
+  };
+  const caps = ['kosipa.report.export', 'kosipa.loan.view', 'kosipa.member.view'];
+  const input = { docNo: fixture.header.docNo };
+  assert.equal(await code(exportLoanFormPdf(deps, actor(...caps), input)), 'FORBIDDEN');
+  assert.deepEqual(calls, []);
+  const file = await exportLoanFormPdf(deps, actor(...caps, 'kosipa.payroll.view'), input);
+  assert.equal(file.filename, 'form-pengajuan-pinjaman-PIN-SYNTH-FORM.pdf');
+  assert.deepEqual(calls, ['loan_application_form', 'read']);
 });
 
 test('exportLoanCardPdf enforces capabilities, validates docNo before audit/read, rate-limits, masks NIK, and renders schedule table', async () => {

@@ -4,7 +4,7 @@ import type { WhatsAppConfig } from './config.ts';
  * WhatsApp Cloud API (Meta) sender for the two approved templates of the secure link (spec 22 §7):
  *   link template: body {{1}} member name, {{2}} expiry; URL button with the token as the dynamic suffix;
  *   OTP template (authentication): body {{1}} code; copy-code button carrying the same code.
- * No retries here (the caller records each attempt and falls back to email). Errors carry codes only, never the token or code.
+ * No retries here. The caller records each attempt and invalidates failed OTPs. Errors carry codes only, never the token or code.
  */
 export class WhatsAppDeliveryError extends Error { readonly code: string; constructor(code: string) { super(code); this.code = code; this.name = 'WhatsAppDeliveryError'; } }
 

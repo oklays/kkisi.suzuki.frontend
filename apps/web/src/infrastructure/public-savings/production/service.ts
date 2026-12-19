@@ -31,8 +31,6 @@ export interface WhatsAppPort { send(message: TemplateMessage): Promise<string> 
 export interface ProductionDeps {
   config: ProductionConfig; legacy: LegacyPort; intake: IntakePort;
   whatsapp: WhatsAppPort | null; email: PublicSavingsDeliveryProvider | null;
-  /** False when no WhatsApp OTP (Authentication) template exists: WhatsApp then carries links only and OTP goes by email. */
-  whatsappOtp?: boolean;
   clock?: () => number; pool?: Pool; intakeEnabled?: () => boolean;
 }
 
@@ -121,10 +119,11 @@ export function createProductionSecureLinkService(deps: ProductionDeps) {
     if (l.contact_hash !== contactHash(member)) deny('LINK_REVOKED');
     if (l.state !== 'ACTIVE' && !(allowConsumed && l.state === 'CONSUMED')) deny('LINK_CONSUMED');
   }
-  /** Where the OTP goes: WhatsApp when an OTP template is configured, otherwise email. */
+  /** A link must have a usable OTP destination even when the link itself is copied or emailed. */
   function contactOf(e: Pick<Eligible, 'phone' | 'email'>): { channel: Channel; destination: string } | null {
-    if (e.phone && deps.whatsapp && deps.whatsappOtp !== false) return { channel: 'WHATSAPP', destination: maskMobile(e.phone) };
-    if (e.email && deps.email) return { channel: 'EMAIL', destination: maskEmail(e.email) };
+    if (e.phone && deps.whatsapp && config.whatsapp?.otpTemplate) return { channel: 'WHATSAPP', destination: maskMobile(e.phone) };
+    // EMAIL_OTP (1/2) — uncomment together with the SMTP delivery block below to restore email fallback.
+    // if (e.email && deps.email) return { channel: 'EMAIL', destination: maskEmail(e.email) };
     return null;
   }
 
@@ -134,7 +133,7 @@ export function createProductionSecureLinkService(deps: ProductionDeps) {
     const e = await eligible(Number(memberRef));
     if (channel === 'WHATSAPP' && (!e.phone || !deps.whatsapp)) deny(e.phone ? 'DELIVERY_UNCONFIGURED' : 'CONTACT_PHONE_MISSING');
     if (channel === 'EMAIL' && (!e.email || !deps.email)) deny(e.email ? 'DELIVERY_UNCONFIGURED' : 'CONTACT_EMAIL_MISSING');
-    if (!contactOf(e)) deny('CONTACT_MISSING');   // the member must be able to receive the OTP
+    if (!contactOf(e)) deny(e.phone ? 'DELIVERY_UNCONFIGURED' : 'CONTACT_PHONE_MISSING');
     const token = randomBytes(32).toString('base64url'), id = hex(), created = now(), expires = created + rules.token.ttlHours * 3_600_000;
     const actor = operator?.actorRef ?? 'unknown';
     await tx(async (c) => {
@@ -181,7 +180,7 @@ export function createProductionSecureLinkService(deps: ProductionDeps) {
   async function validate(token: string, proofValue?: string) {
     const l = await link(pool, token);
     if (l.state === 'REVOKED') return { state: 'REVOKED', savingsType: SAVINGS_TYPE };
-    if (Number(l.expires_ms) <= now() && l.state !== 'CONSUMED') return { state: 'EXPIRED', savingsType: SAVINGS_TYPE };
+    if (Number(l.expires_ms) <= now()) return { state: 'EXPIRED', savingsType: SAVINGS_TYPE };
     const member = await legacy.member(Number(l.member_id));
     if (!member || l.contact_hash !== contactHash(member)) return { state: 'REVOKED', savingsType: SAVINGS_TYPE };
     if (l.state === 'CONSUMED') return { state: 'CONSUMED', canVerifyReceipt: true, savingsType: SAVINGS_TYPE };
@@ -194,8 +193,8 @@ export function createProductionSecureLinkService(deps: ProductionDeps) {
       if (currentDeduction === null) return verification;
       const current = await link(pool, token);
       if (current.contact_hash !== l.contact_hash || current.state === 'REVOKED') return { state: 'REVOKED', savingsType: SAVINGS_TYPE };
-      if (current.state === 'CONSUMED') return { state: 'CONSUMED', canVerifyReceipt: true, savingsType: SAVINGS_TYPE };
       if (Number(current.expires_ms) <= now()) return { state: 'EXPIRED', savingsType: SAVINGS_TYPE };
+      if (current.state === 'CONSUMED') return { state: 'CONSUMED', canVerifyReceipt: true, savingsType: SAVINGS_TYPE };
       return current.state === 'ACTIVE' ? { ...verification, currentDeduction } : verification;
     }
     await proofRow(l, member, proofValue);
@@ -230,13 +229,19 @@ export function createProductionSecureLinkService(deps: ProductionDeps) {
       try { const id = await deps.whatsapp!.send({ kind: 'OTP', to: prepared.phone!, code: prepared.code }); await recordDelivery(prepared.linkId, 'OTP', 'WHATSAPP', 'SENT', id, null); sent = 'WHATSAPP'; }
       catch (error) { await recordDelivery(prepared.linkId, 'OTP', 'WHATSAPP', 'FAILED', null, (error as Error).message); }
     }
+    // EMAIL_OTP (2/2) — SMTP fallback disabled. A failed WhatsApp send invalidates the code.
+    /*
     if (!sent && prepared.email && deps.email) {
       try { await deps.email.deliver({ id: 'otp-' + prepared.ref, kind: 'OTP', destination: prepared.email, code: prepared.code, expiresAt: prepared.expires }); await recordDelivery(prepared.linkId, 'OTP', 'EMAIL', 'SENT', null, null); sent = 'EMAIL'; }
       catch (error) { await recordDelivery(prepared.linkId, 'OTP', 'EMAIL', 'FAILED', null, (error as Error).message); }
     }
+    if (sent && sent !== prepared.contact.channel) {
+      await pool.execute('UPDATE pss_challenge SET channel=? WHERE id=?', [sent, prepared.ref]);
+      prepared.contact = { channel: sent, destination: maskEmail(prepared.email!) };
+    }
+    */
     if (!sent) { await pool.execute('UPDATE pss_challenge SET state=2,code_hash=NULL WHERE id=?', [prepared.ref]); deny('DELIVERY_UNAVAILABLE'); }
-    if (sent !== prepared.contact.channel) await pool.execute('UPDATE pss_challenge SET channel=? WHERE id=?', [sent, prepared.ref]);
-    return { challengeRef: prepared.ref, retryAfterSeconds: rules.otp.resendMinIntervalSeconds, channel: sent, destination: sent === 'WHATSAPP' ? maskMobile(prepared.phone!) : maskEmail(prepared.email!) };
+    return { challengeRef: prepared.ref, retryAfterSeconds: rules.otp.resendMinIntervalSeconds, ...prepared.contact };
   }
 
   async function verifyChallenge(token: string, challengeRef: string, code: string) {

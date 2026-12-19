@@ -16,8 +16,7 @@ import { BlastGatewayError, type BlastMessage, type BlastTemplateInfo, type Waji
  *   APICOID_WAJIB_TEMPLATE=kkisi_kenaikan_simpanan_wajib   APICOID_WAJIB_TEMPLATE_LANG=id
  *   APICOID_BASE_URL=https://chat.api.co.id        optional
  *   KOSIPA_WA_BLAST_USER_IDS=12,34                 optional allow-list of console user ids (unset = every user who can list members)
- *   KOSIPA_WA_BLAST_TEST_RECIPIENTS=6281...,6285... test mode: only these numbers receive anything. Outside APP_ENV=production it is
- *                                                  REQUIRED, so a local copy of the member data can never message real members.
+ *   KOSIPA_WA_BLAST_TEST_RECIPIENTS=6281...,6285... required outside production only. Production uses the selected members' numbers.
  */
 type Env = Record<string, string | undefined>;
 export type ApiCoIdConfig = { baseUrl: string; apiKey: string; sender: string; templateName: string; secureTemplateName?: string; templateLanguage: string };
@@ -48,12 +47,13 @@ export function apiCoIdConfig(env: Env = process.env): ApiCoIdConfig | null {
   return { baseUrl: base.origin, apiKey, sender, templateName, secureTemplateName, templateLanguage };
 }
 
-/** null = blast refused for everybody (malformed list, or test mode missing outside production). */
+/** An invalid operator list disables sending everywhere. Only non-production deployments use test recipients. */
 export function blastPolicy(env: Env = process.env): BlastPolicy | null {
-  const users = idList(env.KOSIPA_WA_BLAST_USER_IDS), tests = phoneList(env.KOSIPA_WA_BLAST_TEST_RECIPIENTS);
-  if (users === false || tests === false) return null;
-  if (env.APP_ENV !== 'production' && tests === null) return null;
-  return { allowedUserIds: users, testRecipients: tests };
+  const allowedUserIds = idList(env.KOSIPA_WA_BLAST_USER_IDS);
+  if (allowedUserIds === false) return null;
+  if (env.APP_ENV === 'production') return { allowedUserIds, testRecipients: null };
+  const testRecipients = phoneList(env.KOSIPA_WA_BLAST_TEST_RECIPIENTS);
+  return testRecipients ? { allowedUserIds, testRecipients } : null;
 }
 
 type Fetch = (url: string, init: { method: string; headers: Record<string, string>; body?: string; signal?: AbortSignal }) => Promise<{ ok: boolean; status: number; json(): Promise<unknown> }>;

@@ -3,7 +3,7 @@
  * secure generation, keyed digests and comparison are infrastructure (crypto port, CP1-T03/T04). Same-channel link + OTP is
  * channel-possession verification bound to the trusted contact, never two independent authentication factors.
  */
-import { resolveApprovedPolicy } from './savings-policy.ts';
+import { PSS_WAJIB_POLICY_V1, resolveApprovedPolicy } from './savings-policy.ts';
 import type { PublicSavingsErrorCode } from './savings-application.ts';
 import { fail, isEpochMs, isText, plain, type PssResult } from './savings-shared.ts';
 
@@ -23,7 +23,10 @@ export function evaluateLinkState(link: unknown, expected: { memberRef: string; 
   if (!l || !isText(l.memberRef, 128) || !isEpochMs(l.issuedAtEpochMs) || !isEpochMs(l.expiresAtEpochMs) || !nullableTime(l.consumedAtEpochMs) || !nullableTime(l.revokedAtEpochMs) || !isEpochMs(nowEpochMs)) return fail('LINK_INVALID');
   if (l.purpose !== PUBLIC_SAVINGS_LINK_PURPOSE || l.purpose !== expected.purpose || l.memberRef !== expected.memberRef) return fail('LINK_INVALID', 'binding');
   if (l.issuedAtEpochMs > nowEpochMs) return fail('LINK_INVALID', 'issuedAt');
-  if (l.expiresAtEpochMs !== l.issuedAtEpochMs + resolved.value.rules.token.ttlHours * HOUR) return fail('LINK_INVALID', 'expiresAt');   // fixed 48 h, no extension
+  // Wajib v1.0.0 rows predate the seven-day policy. Honour their exact stored deadline without extending it.
+  const duration = l.expiresAtEpochMs - l.issuedAtEpochMs;
+  const legacyWajib = resolved.value === PSS_WAJIB_POLICY_V1 && duration === 48 * HOUR;
+  if (!legacyWajib && duration !== resolved.value.rules.token.ttlHours * HOUR) return fail('LINK_INVALID', 'expiresAt');
   if (l.consumedAtEpochMs !== null) return fail('LINK_CONSUMED');
   if (l.revokedAtEpochMs !== null) return fail('LINK_REVOKED');
   if (nowEpochMs >= l.expiresAtEpochMs) return fail('LINK_EXPIRED');

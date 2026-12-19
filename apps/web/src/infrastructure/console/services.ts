@@ -8,6 +8,7 @@ import type { ExportPolicy } from '@koperasi/application/console/capabilities';
 import type { ExportThrottle } from '@koperasi/application/kosipa/report-export';
 import type { SavingsReader } from '@koperasi/application/kosipa/savings';
 import type { LoanReader } from '@koperasi/application/kosipa/loans';
+import type { LoanFormReader, LoanStatementReader } from '@koperasi/application/kosipa/document-pdf-export';
 import type { PayrollReader } from '@koperasi/application/kosipa/payroll';
 import { consolePrisma } from '../db/prisma-console.ts';
 import { prisma } from '../db/prisma.ts';
@@ -61,7 +62,7 @@ export function consoleServices(env: Record<string, string | undefined> = proces
 }
 
 /** KOSIPA read access needs BOTH the flag and a usable console store (identity links live there). */
-export function kosipaServices(env: Record<string, string | undefined> = process.env): (ConsoleServices & KosipaWriteSources & { members: KosipaMemberReader; finance: KosipaDashboardFinanceReader; payroll: PayrollReader; loans: LoanReader; savings: SavingsReader; reports: ReportReader; opsReports: OpsReportReader; storeColumnMap: StoreColumnMap; exportPolicy: ExportPolicy; exportThrottle: ExportThrottle }) | null {
+export function kosipaServices(env: Record<string, string | undefined> = process.env): (ConsoleServices & KosipaWriteSources & { members: KosipaMemberReader; finance: KosipaDashboardFinanceReader; payroll: PayrollReader; loans: LoanReader & LoanStatementReader & LoanFormReader; savings: SavingsReader; reports: ReportReader; opsReports: OpsReportReader; storeColumnMap: StoreColumnMap; exportPolicy: ExportPolicy; exportThrottle: ExportThrottle }) | null {
   if (!kosipaReadEnabled(env)) return null;
   const services = consoleServices(env);
   // Write grants (FD-16) are read only where the console store has db/console/004 and the flag says so; otherwise no write capability.

@@ -1,8 +1,61 @@
-# 23 — Link Simpanan Wajib di console (share-only)
+# 23 — Link Simpanan Wajib di console
 
 **Tanggal:** 1 Desember 2026 · **Halaman:** `/console/kosipa/simpanan/link-wajib` (menu KOSIPA → "Link Simpanan Wajib")
 
-## Ringkasan
+## Memilih cara kirim
+
+Centang anggota di tabel dan periksa jumlah pilihan. Gunakan salah satu jalur berikut untuk setiap pengiriman.
+
+| Tombol | Tindakan |
+|---|---|
+| **Mulai kirim via WhatsApp** | Membuat antrean manual untuk link bersama S-MART. Tekan **Kirim berikutnya** untuk membuka chat anggota dan kirim pesan di WhatsApp. |
+| **Kirim otomatis ke 1 anggota** | Bot mengirim dari nomor koperasi. Pilih **Link bersama** atau **Link pribadi tanpa login**, isi batas pengajuan jika diminta, periksa pratinjau, lalu tekan **Ya, kirim sekarang**. Jumlah pada tombol mengikuti pilihan. |
+
+Untuk satu anggota, pastikan ringkasan menunjukkan satu pilihan. Server membaca nomor terdaftar anggota yang dipilih. Status penerimaan API belum memastikan pesan sampai ke ponsel. Membuka chat manual juga tercatat sebagai dikirim, sehingga bot dapat melewati anggota yang sama selama 24 jam.
+
+Pada versi ini `APP_ENV=production` mengirim ke nomor anggota tanpa daftar nomor uji. Hapus `KOSIPA_WA_BLAST_TEST_RECIPIENTS` dan `PSS_DEMO_OTP_EMAIL` dari konfigurasi PRD saat beralih dari uji coba. Pada versi lama, kedua pengaturan tersebut masih dapat membatasi penerima dan mengalihkan email. Periksa kembali bahwa `testRecipients` pada status blast bernilai `null`, pengalihan demo sudah tidak aktif dan kanal OTP sesuai dengan pratinjau sebelum mengirim link pribadi.
+
+## Masa aktif link pribadi — 17 Desember 2026
+
+Setiap link pribadi Simpanan Wajib baru berlaku **7 hari (168 jam) sejak diterbitkan**. Broadcast membuat link per anggota. WhatsApp langsung, email dan salin manual memakai kebijakan yang sama. Waktu kedaluwarsa pada konsol dan pesan berasal dari `expiresAt` masing-masing link dan ditampilkan dalam WIB. Untuk template WhatsApp, parameter `{{2}}` berisi tanggal dan jam kedaluwarsa.
+
+Link lama tetap mengikuti waktu yang sudah tercantum. Jika petugas menerbitkan ulang, link aktif lama dicabut. Membuka link dan meminta OTP tidak memperpanjang masa berlaku. [Kebijakan penerbitan dan akses bukti](22_PRODUCTION_SECURE_LINK_WAJIB.md#masa-aktif-link-pribadi-17-desember-2026) berlaku juga untuk simulasi Wajib.
+
+Link bersama tetap mengarah ke login S-MART dengan batas pengajuan yang diisi petugas jika template memerlukannya. Jendela WhatsApp dan aturan pencegahan pengiriman ganda tetap 24 jam.
+
+## OTP WhatsApp untuk link pribadi — 17 Desember 2026
+
+Perubahan ini berlaku untuk **Link pribadi tanpa login** di panel broadcast dan untuk link pribadi yang diterbitkan dari konsol pengajuan simpanan. **Link bersama** tetap mengarah ke login S-MART. Mode simulasi lokal tetap memakai mekanisme uji masing-masing.
+
+1. Server mengambil nomor dari `m_anggota.no_telp` berdasarkan anggota pemilik link. Nomor Indonesia dinormalisasi ke format `628…`. Anggota tanpa email dapat menerima link pribadi. Jika nomor kosong atau tidak valid, sistem melewati anggota itu.
+2. Anggota membuka link dan melihat nomor tersamar, misalnya `+62 812-****-7890`. Membuka halaman belum mengirim kode. Tombol **Kirim kode verifikasi** dan **Kirim ulang kode** meminta OTP enam digit lewat WhatsApp ke nomor yang sama. Browser tidak menentukan nomor atau kanal. Perubahan nomor yang menghasilkan tujuan berbeda membatalkan link.
+3. Kode berlaku 5 menit dan hanya bisa dipakai sekali. Jeda kirim ulang 60 detik, maksimal 3 permintaan per link dalam 15 menit dan 5 per anggota dalam satu jam. Kode lama gugur saat kode baru dibuat. Bila pengiriman gagal, server membatalkan kode dan menghapus hash-nya. Permintaan gagal tetap dihitung dalam batas pengiriman.
+4. Email tetap tersedia untuk mengirim **link** bila dipilih petugas dan untuk konfirmasi setelah pengajuan. Dua bagian jalur OTP email ditandai `EMAIL_OTP` dan disimpan sebagai komentar di `apps/web/src/infrastructure/public-savings/production/service.ts`. Runtime mengabaikan `PSS_DEMO_OTP_EMAIL`. Link demo yang dahulu memakai email pengganti dapat perlu diterbitkan ulang karena hash kontak berbeda.
+
+### Persiapan sebelum rilis
+
+- OTP menggunakan WhatsApp Cloud API di layanan secure link, terpisah dari gateway broadcast. Atur `PSS_WA_PHONE_NUMBER_ID`, `PSS_WA_ACCESS_TOKEN`, `PSS_WA_TEMPLATE_LINK`, `PSS_WA_TEMPLATE_OTP` dan bahasa `PSS_WA_LANG` (default `id`). Gunakan nama template Authentication yang disetujui untuk akun pengirim, dengan kode yang sama pada isi dan tombol salin. `kkisi_otp` di contoh konfigurasi hanya contoh nama. Skrip aktivasi memerlukan `--wa-otp-template`.
+- Tanpa konfigurasi template OTP, opsi link pribadi tidak tersedia dan server menolak penerbitan link baru. Aplikasi memeriksa konfigurasi lokal. Status persetujuan template OTP dan penerimaan di ponsel perlu diuji dengan nomor uji yang diizinkan sebelum broadcast.
+- Periksa juga teks template **link pribadi** di penyedia broadcast (`META_WA_SECURE_TEMPLATE` atau `APICOID_SECURE_TEMPLATE`). Jika template lama menyebut email, panel memberi peringatan. Perbarui teks di penyedia atau pilih template yang sudah disetujui dengan petunjuk “Tekan Kirim kode verifikasi untuk menerima OTP di nomor WhatsApp Anda yang terdaftar di koperasi.” Kode aplikasi hanya mengubah isi pesan bebas.
+- Link dan OTP kini masuk ke akun WhatsApp yang sama. Pemegang akses ke akun tersebut bisa menerima keduanya. Ingatkan anggota agar tidak meneruskan link atau kode.
+
+### Template v2 dan v3 dengan link di isi pesan
+
+Untuk link pribadi, aplikasi mendukung `share_link_limit_simpanan_wajib_v2` dan `share_link_limit_simpanan_wajib_v3`. Sebelum mengaktifkan salah satunya lewat `META_WA_SECURE_TEMPLATE` dan `META_WA_TEMPLATE_LANG=id`, periksa status `APPROVED` lalu pastikan pesan simulasi diterima di nomor uji. Gunakan tautan demo tanpa token anggota. Template bawaan dengan tombol URL dan link bersama tetap memakai format masing-masing.
+
+Pada 17 Desember 2026, katalog Meta menampilkan v2 sebagai `APPROVED`, tetapi API pengiriman menolak pesan uji dengan `132001`. V2 tetap tersimpan dan masih menyebut OTP email. V3 (ID `1060774243714764`) diajukan terpisah dengan petunjuk verifikasi netral. Persetujuan template link dan persetujuan template OTP WhatsApp merupakan dua proses terpisah.
+
+| Posisi parameter | Nilai yang dikirim server |
+|---|---|
+| `{{1}}` | Nama anggota |
+| `{{2}}` | Batas waktu link dalam WIB |
+| `{{3}}` | URL pribadi lengkap pada baris tersendiri |
+
+Isi template v2 menampilkan parameter dalam urutan 1, 3, 2. V3 memakai urutan 1, 2, 3 dan meminta anggota mengikuti petunjuk verifikasi di layar tanpa menyebut kanal. Array parameter API tetap berurutan 1, 2, 3. Panel menampilkan penanda link pribadi tanpa tombol tambahan. Token tidak masuk ke pratinjau, hasil batch atau audit konsol.
+
+Jika Meta menolak dengan `132001`, adapter mengosongkan cache template. Sistem mencatat kegagalan, meminta pencabutan link yang gagal dikirim dan menghentikan batch. Tidak ada pengiriman ulang otomatis. Periksa hubungan nomor pengirim dengan WABA, nama dan bahasa persis, status persetujuan, serta hasil pengiriman ke nomor uji. Jika katalog dan API pengiriman tetap berbeda, sertakan waktu UTC, ID template, ID pengirim dan `fbtrace_id` saat menghubungi dukungan Meta. Jangan sertakan token, kode OTP atau URL pribadi.
+
+## Ringkasan link bersama
 
 Admin KOSIPA membagikan **satu link** ke halaman PWA Anggota `<MEMBER_APP_ORIGIN>/simpanan-wajib`. Anggota masuk dengan akun S-MART sendiri, melihat potongan Simpanan Wajib aktif, lalu mengajukan kenaikan; persetujuan tetap di layar pengajuan mobile KOSIPA legacy. Fitur ini **tidak menulis data bisnis**, tidak memakai token per anggota, dan tidak mengubah skema.
 
@@ -27,7 +80,7 @@ Panel **"Kirim otomatis lewat WhatsApp API"** di bawah bar seleksi mengirim link
 | Batas WhatsApp | Mode MESSAGE hanya sampai ke anggota yang chat ke nomor koperasi dalam 24 jam terakhir (aturan Meta untuk pesan bebas). Blast massal butuh template disetujui. |
 | Alur | Admin memilih anggota → isi batas pengajuan (mode TEMPLATE) → pratinjau → konfirmasi inline → browser mengirim batch berurutan (`POST /api/kosipa/wajib-link/blast`, ≤10 anggota per request, jeda 400 ms per pesan) sampai selesai atau "Hentikan". Tidak ada job latar belakang. Mode yang dipratinjau harus sama dengan mode server (`BLAST_MODE_CHANGED`). |
 | Guard | Sesi + CSRF + `kosipa.savings.view` + `kosipa.member.view`; allow-list opsional `KOSIPA_WA_BLAST_USER_IDS`; throttle 60 request/10 menit per user; anggota dengan status terakhir *Dikirim* < 24 jam dilewati kecuali "Kirim ulang" dicentang; error auth/rate limit/outage menghentikan run (`halted`). |
-| Mode uji | `KOSIPA_WA_BLAST_TEST_RECIPIENTS` (maks. 20 nomor 62…): hanya nomor itu yang dikirimi. **Wajib di luar `APP_ENV=production`**, jadi salinan data anggota lokal tidak pernah mengirim ke anggota sungguhan. |
+| Lingkungan selain PRD | Wajib mengatur `KOSIPA_WA_BLAST_TEST_RECIPIENTS` (maksimal 20 nomor 62…). Hanya nomor dalam daftar itu yang dapat menerima pesan otomatis. Daftar kosong atau tidak valid menonaktifkan bot di lingkungan tersebut. |
 | Audit | `kosipa.wajib_link.sent` (`channel: api_co_id`, `mode`, `ref` = message id), `kosipa.wajib_link.failed` (kode error), `.skipped` (EMPTY/INVALID). Lewatan RECENT/uji tidak diaudit agar status permanen tidak tertimpa. Tanpa nomor, nama, atau teks pesan. Kolom "Status kirim" kini juga menampilkan **Gagal**. |
 | "Terkirim" | Berarti diterima api.co.id, belum tentu sampai ke HP. Status pengiriman (delivered/read/gagal Meta) dicek di dasbor api.co.id. |
 
@@ -41,7 +94,6 @@ APICOID_WAJIB_TEMPLATE=kkisi_kenaikan_simpanan_wajib     # default
 APICOID_WAJIB_TEMPLATE_LANG=id                           # default
 # APICOID_BASE_URL=https://chat.api.co.id                # default, HTTPS wajib
 # KOSIPA_WA_BLAST_USER_IDS=12,34                         # opsional; kosong = semua yang boleh melihat daftar anggota
-# KOSIPA_WA_BLAST_TEST_RECIPIENTS=6281...                # mode uji; wajib di luar production
 ```
 
 **Provider Meta langsung** (`KOSIPA_WA_BLAST_PROVIDER=meta`, `apps/web/src/infrastructure/console/meta-whatsapp-blast.ts`): nomor yang sama dikirim langsung ke Cloud API (`graph.facebook.com/{phone-number-id}/messages`), seperti secure link (dok. 22). Jendela 24 jam dihitung Meta, jadi anggota yang chat ke nomor koperasi tetap bisa menerima pesan bebas walau api.co.id tidak mencatat chat-nya. Env: `META_WA_ACCESS_TOKEN` (System User token, izin `whatsapp_business_messaging` + `whatsapp_business_management`), `META_WA_PHONE_NUMBER_ID=1495690540294522`, `META_WA_WABA_ID=1538971244762611`, opsional `META_WA_TEMPLATE`, `META_WA_TEMPLATE_LANG`, `META_WA_API_VERSION` (v21.0). Meta menerima pesan (wamid) sebelum terkirim; kegagalan susulan (mis. 131047 di luar jendela) hanya datang lewat webhook.
@@ -64,24 +116,24 @@ Meta dapat mengubah kategori ke Marketing bila menilai isinya ajakan; pengiriman
 
 Panel blast punya pilihan **Jenis link**: *Link bersama* (di atas) atau **Link pribadi tanpa login**. Untuk link pribadi, server memproses setiap anggota terpilih sebagai berikut:
 1. Membuat secure link (dok. 22) lewat `issueLink(memberId, operator, 'COPY')`. Service ini tidak mengirim apa pun, dan link aktif lama anggota itu dicabut.
-2. Mengirimnya lewat gateway blast. Mode TEMPLATE dipakai bila `META_WA_SECURE_TEMPLATE` disetujui (body {{1}} nama, {{2}} jam berakhir; tombol `https://smart.kkisitb2.id/simpanan-sukarela?k={{1}}` dengan token sebagai sufiks). Selain itu pesan `cta_url` dari `secureMessageBody`.
+2. Mengirimnya lewat gateway blast. Untuk format v2 dan v3 lihat bagian template di atas. Pada format bertombol, mode TEMPLATE dipakai bila `META_WA_SECURE_TEMPLATE` disetujui (body {{1}} nama, {{2}} jam berakhir; tombol `https://smart.kkisitb2.id/simpanan-sukarela?k={{1}}` dengan token sebagai sufiks). Selain itu pesan `cta_url` dari `secureMessageBody`.
 3. Mencatat pengiriman ke `pss_delivery` (`recordLinkDelivery`).
 4. Bila kirim gagal, **mencabut link itu lagi**, sehingga tidak ada token aktif yang tidak terkirim.
 
 | Bagian | Isi |
 |---|---|
 | Syarat | `PSS_PRODUCTION=1`, `PSS_OPERATOR_AUTH=CONSOLE`, dan policy operator yang memberi user itu `ISSUE_LINK`, persis seperti layar *Link pengajuan simpanan*. Diperiksa ulang setiap request (`secure-link-blast.ts`). Tidak terpenuhi → opsi nonaktif dengan alasannya. |
-| Dilewati per anggota | Alasan dari service: `PENDING_CONFLICT` (pengajuan belum diputuskan), `ASSISTED_REQUIRED`, `MEMBER_INACTIVE`, `MEMBER_UNAVAILABLE`, **`CONTACT_MISSING` (tidak ada email valid untuk OTP; ±84 % anggota)**. Ditambah aturan blast biasa (nomor WA, 24 jam, nomor uji). |
+| Dilewati per anggota | Alasan dari service: `PENDING_CONFLICT` (pengajuan belum diputuskan), `ASSISTED_REQUIRED`, `MEMBER_INACTIVE`, `MEMBER_UNAVAILABLE`, `CONTACT_PHONE_MISSING` (nomor WhatsApp kosong atau tidak valid). Aturan validasi nomor dan pencegahan pengiriman ganda 24 jam tetap berlaku. |
 | Berhenti | `ACTIVATION_BLOCKED` (intake OFF) atau service secure link tidak dapat dihubungi → run berhenti (`halted`). |
 | Audit | `kosipa.wajib_link.sent/failed/skipped` dengan `link: secure`; di sisi secure link: `LINK_ISSUED` (actor `console:<userId>`), `pss_delivery`, pencabutan. Tanpa token, nama, atau nomor. |
-| Template | `kkisi_link_pribadi_simpanan_wajib` (Utility, id): header "Link Pengajuan Simpanan Wajib"; body sapaan {{1}}, ajakan membuka tautan pribadi, petunjuk OTP email, "Tautan berlaku hingga {{2}} WIB"; footer "Koperasi KKISI Tambun 2"; tombol URL "Buka Tautan Pribadi". |
+| Template | `kkisi_link_pribadi_simpanan_wajib` (Utility, id): header "Link Pengajuan Simpanan Wajib"; body sapaan {{1}}, ajakan membuka tautan pribadi, petunjuk OTP WhatsApp, "Tautan berlaku hingga {{2}} WIB"; footer "Koperasi KKISI Tambun 2"; tombol URL "Buka Tautan Pribadi". |
 
 Uji 11 Des 2026 (dengan persetujuan owner): link contoh untuk anggota 3129 dibuat lewat service yang sama, dikirim ke nomor uji lewat Meta, diterima, lalu dicabut.
 
-## WhatsApp Cloud API (fase berikutnya, belum diimplementasikan di fitur ini)
+## Catatan awal WhatsApp Cloud API sebelum implementasi broadcast
 
-Pengiriman otomatis tanpa klik admin memerlukan:
-1. **WhatsApp Business Account (WABA)** atas nama koperasi, dengan **verifikasi bisnis Meta disetujui** (WABA percobaan saat ini berstatus *rejected*).
+Daftar persiapan awal berikut bersifat historis. Lihat bagian pengiriman otomatis di atas untuk implementasi saat ini.
+1. **WhatsApp Business Account (WABA)** atas nama koperasi, dengan **verifikasi bisnis Meta disetujui**.
 2. **Nomor pengirim** terdaftar di Cloud API (Phone Number ID).
 3. **Template pesan disetujui** (kategori Utility untuk link; teks tanpa data pribadi, tombol URL ke `/simpanan-wajib`).
 4. **Access token permanen** System User dengan `whatsapp_business_messaging` (+ `whatsapp_business_management` untuk mengelola template), disimpan hanya di env server.

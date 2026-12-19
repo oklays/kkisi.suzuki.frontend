@@ -3,11 +3,13 @@
 **Tanggal:** 1 Desember 2026 · **Branch:** `feat/pss-secure-link-production-20261201` · **Status:** rencana disetujui owner, implementasi berjalan
 **Tujuan:** admin/supervisor KOSIPA membuat link aman per anggota. Anggota membuka link **tanpa login**, melihat potongan Simpanan Wajib saat ini, lalu memverifikasi OTP untuk mengajukan kenaikan. Persetujuan tetap di KOSIPA.
 
+**Pembaruan 17 Desember 2026.** OTP untuk link pribadi Simpanan Wajib hanya melalui WhatsApp. Lihat [alur broadcast dan konfigurasi OTP](23_LINK_SIMPANAN_WAJIB_CONSOLE.md#otp-whatsapp-untuk-link-pribadi--17-desember-2026). Rencana awal dan hasil tes 1 Desember di bawah merupakan catatan historis.
+
 ## 1. Keputusan owner (1 Des 2026)
 
 | # | Keputusan |
 |---|---|
-| K-01 | Link dan OTP dikirim lewat **WhatsApp Cloud API (akun Meta Business milik koperasi)**. **Email SMTP** disediakan sebagai cadangan. |
+| K-01 | Link dan OTP dikirim lewat **WhatsApp Cloud API (akun Meta Business milik koperasi)**. **Email SMTP** tetap tersedia untuk link dan konfirmasi, tanpa pengalihan OTP. |
 | K-02 | Database production: cari cara lain agar fitur jalan tanpa mengubah tabel legacy. → lihat §2. |
 | K-03 | Persetujuan pengajuan tetap di KOSIPA (layar pengajuan mobile yang sudah ada). |
 
@@ -21,20 +23,28 @@ Desain CP2 (dok. 20) menaruh tabel `pss_*` dan trigger **di dalam** `smart_kopka
 | Baca data anggota & potongan | Reader yang sudah ada (`nxread`, SELECT saja) | Tidak ada akun baru di DB legacy |
 | Tulis pengajuan ke legacy | **Intake anggota yang sudah live** (`nxkreq`, SELECT+INSERT): satu baris `PPS-MBL-…` status `OPEN` di `trans_simpanan_pengajuan`, plus baris ledger | Terverifikasi dari source CI2: layar `pengajuan_mobile_c` menampilkan semua baris tanpa filter `is_mobile`/`remarks`, dan persetujuan memakai `nik_kar`, `jenis_simpanan`, `potongan` baris itu untuk `m_simpanan_aktif`. **Tanpa perubahan PHP, tanpa trigger.** `remarks` = `SECURE_LINK` untuk penelusuran |
 | Konsistensi dua database | Kunci idempotensi intake = turunan id link: kirim ulang setelah gangguan selalu menghasilkan dokumen yang sama (ledger) | Tidak ada transaksi lintas database |
-| Kelayakan anggota | Dari data live: status AKTIVE tanpa tanggal keluar, tepat satu potongan Simpanan Wajib aktif, tidak ada pengajuan simpanan OPEN, ada tujuan kirim (HP dan/atau email) | Menggantikan `pss_member_evidence`/`pss_calendar` sintetis yang tidak punya sumber resmi |
+| Kelayakan anggota | Dari data live: status AKTIVE tanpa tanggal keluar, tepat satu potongan Simpanan Wajib aktif, tidak ada pengajuan simpanan OPEN, nomor WhatsApp terdaftar dengan format valid | Menggantikan `pss_member_evidence`/`pss_calendar` sintetis yang tidak punya sumber resmi |
 | Periode berlaku | Bulan berikutnya, nominal baru harus lebih besar (aturan yang sama dengan PWA) | Satu aturan di domain |
 | PDF bukti | Dirender ulang dari *envelope* terenkripsi (AES-256-GCM) yang disimpan di `kkisi_pss` | Kontainer tidak punya penyimpanan file permanen |
-| Pengiriman | WhatsApp: template **link** (utility, tombol URL) + template **OTP** (authentication). Cadangan email SMTP. Console juga bisa "salin link" | K-01 |
+| Pengiriman | WhatsApp: template **link** (utility, tombol URL) + template **OTP** (authentication). SMTP opsional untuk link dan konfirmasi. Console juga bisa "salin link" | K-01 |
 | Operator | Sesi console + file policy (peran → PSS role, perusahaan → cabang), audit per aksi | Komponen yang sudah ada |
 
-Token link berisi 32 byte acak dan penyimpanan hanya menyimpan hash. Link berlaku 48 jam dan sekali pakai. OTP berisi 6 digit, berlaku 5 menit, mengizinkan maksimal 5 percobaan salah, dan pengiriman ulang dibatasi. Pemegang link aktif dapat melihat nominal potongan Wajib bulanan dan tujuan OTP tersamar. OTP diperlukan untuk melihat data anggota lainnya dan mengirim pengajuan.
+### Masa aktif link pribadi (17 Desember 2026)
+
+Kebijakan `KKISI-PSW-2026-V1@1.1.0` menetapkan **7 hari (168 jam)** sejak server menerbitkan link baru Simpanan Wajib. Server menyimpan `expires_ms = created_ms + 604800000` untuk setiap link. Contohnya, link terbit 17 Desember pukul 10.00 WIB kedaluwarsa 24 Desember pukul 10.00 WIB. Membuka link, meminta OTP atau mencoba lagi tidak menggeser tenggat.
+
+Aturan ini berlaku setelah rilis kode, tanpa migrasi atau perubahan konfigurasi. Link yang sudah terbit mengikuti `expires_ms` semula. Penerbitan ulang mencabut link aktif terdahulu dan memberikan 7 hari untuk link baru. Simpanan Sukarela tetap 48 jam. Jika formulir yang dibuka sebelum rilis ditolak karena versi kebijakan berubah, muat ulang link yang masih aktif dan tinjau ulang sebelum mengirim.
+
+Satu link hanya dapat menghasilkan satu pengajuan. Anggota dapat memverifikasi ulang untuk mengambil bukti hingga batas waktu yang sama. Tepat pada batas itu halaman publik menampilkan status kedaluwarsa dan akses OTP, pengajuan, serta bukti melalui link ditutup. Riwayat pengajuan dan bukti di konsol tetap tersedia.
+
+Token link berisi 32 byte acak dan penyimpanan hanya menyimpan hash. OTP berisi 6 digit, berlaku 5 menit, mengizinkan maksimal 5 percobaan salah, dan pengiriman ulang dibatasi. Bukti verifikasi berlaku paling lama 15 menit atau sampai link kedaluwarsa, mana yang lebih awal. Pemegang link aktif dapat melihat nominal potongan Wajib bulanan dan tujuan OTP tersamar. OTP diperlukan untuk melihat data anggota lainnya dan mengirim pengajuan.
 
 ## 3. Alur
 
 1. Supervisor membuka **Console → KOSIPA → Pengajuan simpanan (link aman)**, mencari anggota, memilih Simpanan Wajib, klik **Buat & kirim** (WhatsApp; email jika dipilih/cadangan; atau salin link).
-2. Anggota membuka link, melihat **potongan Simpanan Wajib saat ini**, lalu mengirim dan memasukkan kode verifikasi.
+2. Anggota membuka link, melihat **potongan Simpanan Wajib saat ini**, lalu meminta dan memasukkan kode verifikasi dari WhatsApp.
 3. Setelah kode terverifikasi, anggota mengisi nominal baru, persetujuan, dan tanda tangan.
-4. Kirim → baris `OPEN` di KOSIPA + bukti PDF bisa diunduh + konfirmasi WhatsApp/email.
+4. Kirim → baris `OPEN` di KOSIPA + bukti PDF bisa diunduh + konfirmasi email jika tersedia.
 5. Admin KOSIPA menyetujui/menolak di layar pengajuan mobile seperti biasa.
 
 ## 4. Fase & estimasi
@@ -63,8 +73,8 @@ Semua rahasia hanya disimpan di `.env.production` server (mode 600); tidak perna
 
 | Risiko | Mitigasi |
 |---|---|
-| Nomor HP di `m_anggota.no_telp` kosong/salah format | Normalisasi 08…→628…; console menolak kirim WA jika tidak valid dan menawarkan email/salin link; laporan jumlah anggota tanpa kontak sebelum pilot |
-| Template Meta ditolak/tertunda | Email cadangan + salin link manual tetap berfungsi; teks template mengikuti kategori yang benar |
+| Nomor HP di `m_anggota.no_telp` kosong/salah format | Normalisasi 08…→628…; penerbitan link pribadi memerlukan nomor valid, termasuk untuk salin link dan kirim link melalui email |
+| Template Meta ditolak/tertunda | Verifikasi persetujuan template OTP sebelum aktivasi. Bila pengiriman OTP gagal, kode dibatalkan dan anggota perlu meminta kode baru |
 | Anggota juga mengajukan lewat aplikasi lama/PWA bersamaan | Intake mengunci baris `m_anggota` dan menolak bila ada pengajuan OPEN untuk jenis yang sama |
 | Gangguan antara tulis legacy dan simpan bukti | Idempotensi intake: kirim ulang menghasilkan dokumen yang sama; link baru dikonsumsi setelah bukti tersimpan |
 | Kuota koneksi DB hosting | Pool fitur 2 koneksi pada akun sendiri; reader/intake memakai pool yang sudah ada |
