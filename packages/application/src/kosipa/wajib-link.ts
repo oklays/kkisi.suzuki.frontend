@@ -1,4 +1,5 @@
 import { KosipaError, maskPhone } from '@koperasi/domain/kosipa';
+import { WAJIB_LINK_DAYS } from '@koperasi/domain/kosipa/savings-policy';
 import type { CapabilitySet } from '@koperasi/domain/console/capabilities';
 import { sanitizeAuditDetail } from '@koperasi/domain/console/identity-link';
 import {
@@ -24,7 +25,11 @@ export interface WajibLinkReader {
 /** Last share outcome per member, read back from the append-only console audit store (the permanent send status). */
 /** QUEUED: a queueing gateway took the message; it is not known to be sent. */
 export type ShareOutcome = 'SENT' | 'QUEUED' | 'SKIPPED' | 'FAILED';
-export interface WajibLinkStatusReader { lastOutcomes(memberIds: readonly number[]): Promise<Map<number, { outcome: ShareOutcome; at: string }>> }
+export interface WajibLinkStatusReader { 
+  lastOutcomes(memberIds: readonly number[]): Promise<Map<number, { outcome: ShareOutcome; at: string }>>;
+  /** Messages queued since `since`, by every officer together. */
+  queuedSince(since: Date): Promise<number>;
+}
 export type WajibLinkPorts = { reader: WajibLinkReader; status: WajibLinkStatusReader | null; audit: AuditLog; now: () => Date; blast?: WajibBlastPorts | null };
 export type WajibLinkActor = { userId: number; capabilities: CapabilitySet; requestId: string };
 
@@ -144,6 +149,8 @@ export type WajibBlastPorts = {
   channel?: 'api_co_id' | 'meta' | 'octopush';
   /** The gateway can only send personal secure links, never the shared link. */
   secureOnly?: boolean;
+  /** Most links per rolling 24 h, all officers together. Not known how many were used = nothing is sent. */
+  dailyLinkMax?: number;
   /** Deployment allow-list on top of the list capabilities. */
   mayBlast(userId: number): boolean;
   /** Test mode: only these numbers receive anything. null = no restriction (production). */
@@ -209,13 +216,26 @@ type PublicTemplate = Omit<BlastTemplateInfo, 'buttonUrl'>;
 export type SecureBlastStatus = { available: true; mode: BlastMode; template: PublicTemplate | null } | { available: false; reason: 'UNCONFIGURED' | 'NOT_ALLOWED' | 'TEMPLATE_UNSUPPORTED' };
 export type WajibBlastStatus =
   | { available: false; reason: 'UNCONFIGURED' | 'NOT_ALLOWED' | 'GATEWAY_UNAVAILABLE' | 'TEMPLATE_UNSUPPORTED' | 'SECURE_UNCONFIGURED' | 'SECURE_NOT_ALLOWED'; template?: PublicTemplate | null }
-  | { available: true; mode: BlastMode; needsDeadline: boolean; sender: string; template: PublicTemplate | null; buttonText: string; testRecipients: number | null; secure: SecureBlastStatus; secureOnly?: boolean };
+  | { available: true; mode: BlastMode; needsDeadline: boolean; sender: string; template: PublicTemplate | null; buttonText: string; testRecipients: number | null; secure: SecureBlastStatus; secureOnly?: boolean;
+    /** Links left in the rolling 24 h; `left` null = the count could not be read, so nothing can be sent now. */
+    quota?: { max: number; left: number | null } };
 const publicTemplate = (t: BlastTemplateInfo | null | undefined): PublicTemplate | null => (t ? { name: t.name, language: t.language, status: t.status, category: t.category, header: t.header, body: t.body, buttonText: t.buttonText } : null);
 
 function secureStatus(info: GatewayInfo, secure: SecureAccess | undefined): SecureBlastStatus {
   if (!secure || 'unavailable' in secure) return { available: false, reason: secure?.unavailable ?? 'UNCONFIGURED' };
   const plan = resolveSecurePlan(info.secureTemplate ?? null, secure.issuer.linkPrefix);
   return plan.mode === null ? { available: false, reason: plan.reason } : { available: true, mode: plan.mode, template: publicTemplate(info.secureTemplate) };
+}
+
+/** Links that may still be queued in the rolling 24 h; undefined = no limit configured, null = unknown (fail closed). */
+async function linksLeft(ports: WajibLinkPorts): Promise<number | null | undefined> {
+  const max = ports.blast?.dailyLinkMax;
+  if (max === undefined) return undefined;
+  if (!ports.status) return null;
+  try {
+    const used = await ports.status.queuedSince(new Date(ports.now().getTime() - 24 * 60 * 60 * 1000));
+    return Number.isSafeInteger(used) ? Math.max(0, max - used) : null;
+  } catch { return null; }
 }
 
 /** GET blast: whether this user can blast now, in which mode, from which number. Never returns the API key or any member data. */
@@ -230,7 +250,8 @@ export async function wajibBlastStatus(ports: WajibLinkPorts, actor: WajibLinkAc
   if (blast.secureOnly) {
     const only = secureStatus(info, secure);
     if (!only.available) return { available: false, reason: only.reason === 'UNCONFIGURED' ? 'SECURE_UNCONFIGURED' : only.reason === 'NOT_ALLOWED' ? 'SECURE_NOT_ALLOWED' : only.reason };
-    return { available: true, mode: only.mode, needsDeadline: false, sender: info.sender, template: only.template, buttonText: '', testRecipients, secure: only, secureOnly: true };
+    const left = await linksLeft(ports);
+    return { available: true, ...(left === undefined ? {} : { quota: { max: blast.dailyLinkMax!, left } }), mode: only.mode, needsDeadline: false, sender: info.sender, template: only.template, buttonText: '', testRecipients, secure: only, secureOnly: true };
   }
   const plan = resolveBlastPlan(info.template, link);
   if (plan.mode === null) return { available: false, reason: plan.reason, template: publicTemplate(info.template) };
@@ -280,6 +301,9 @@ export async function sendWajibBlastBatch(ports: WajibLinkPorts, actor: WajibLin
   const deadline = shared?.needsDeadline ? blastDeadlineLabel(b.deadline, ports.now()) : null;
   if (shared?.needsDeadline && !deadline) throw new KosipaError('BLAST_DEADLINE_INVALID');
 
+  let left = await linksLeft(ports);
+  if (left === null) throw new KosipaError('BLAST_QUOTA_UNKNOWN');
+
   const rows = await ports.reader.batch(selection, cursor, limit);
   const recent = !resend && ports.status ? await ports.status.lastOutcomes(rows.map((r) => r.id)).catch(() => new Map()) : new Map();
   const text = shared ? blastMessageBody(b.text as string) : '';
@@ -298,7 +322,10 @@ export async function sendWajibBlastBatch(ports: WajibLinkPorts, actor: WajibLin
     if (wa !== 'VALID' || !phone) { results.push({ ...base, outcome: 'SKIPPED', reason: wa === 'VALID' ? 'INVALID' : wa }); await audit('skipped', r.id, { reason: wa === 'VALID' ? 'INVALID' : wa }); continue; }
     const prev = recent.get(r.id);
     if ((prev?.outcome === 'SENT' || prev?.outcome === 'QUEUED') && ports.now().getTime() - Date.parse(prev.at) < BLAST_RESEND_WINDOW_MS) { results.push({ ...base, outcome: 'SKIPPED', reason: 'RECENT' }); continue; }
+    // A campaign runs over several days: a member whose personal link still works is not sent (and does not lose it to) a new one.
+    if (issuer && (prev?.outcome === 'SENT' || prev?.outcome === 'QUEUED') && ports.now().getTime() - Date.parse(prev.at) < WAJIB_LINK_DAYS * 24 * 60 * 60 * 1000) { results.push({ ...base, outcome: 'SKIPPED', reason: 'LINK_ACTIVE' }); continue; }
     if (blast.testRecipients && !blast.testRecipients.has(phone)) { results.push({ ...base, outcome: 'SKIPPED', reason: 'NOT_TEST_RECIPIENT' }); continue; }
+    if (left !== undefined && left <= 0) { halted = 'DAILY_LINK_LIMIT'; break; }   // this member was not touched
 
     if (blast.gateway.prepare) {
       try { await blast.gateway.prepare({ to: phone, name: templateParam(r.name) || 'Anggota' }); }
@@ -341,6 +368,7 @@ export async function sendWajibBlastBatch(ports: WajibLinkPorts, actor: WajibLin
       const { messageId, queued } = await blast.gateway.send(message);
       const ref = messageId.replace(/[^\w.:-]/g, '').slice(0, 64) || null;
       const outcome = queued ? 'QUEUED' : 'SENT';
+      if (left !== undefined) left -= 1;
       results.push({ ...base, outcome });
       if (personal) await issuer!.delivered(personal.linkRef, outcome, ref, null).catch(() => undefined);
       await audit(queued ? 'queued' : 'sent', r.id, { mode: plan.mode.toLowerCase(), ref });

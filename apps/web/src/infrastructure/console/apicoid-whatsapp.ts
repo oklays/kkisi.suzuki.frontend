@@ -1,4 +1,5 @@
 import { WindowThrottle } from '@koperasi/application/kosipa/report-export';
+import { BLAST_DAILY_LINK_MAX } from '@koperasi/domain/kosipa/wajib-link';
 import { createMetaBlastGateway, metaBlastConfig } from './meta-whatsapp-blast.ts';
 import { createOctopushBlastGateway, octopushBlastConfig } from './octopush-whatsapp-blast.ts';
 import { BlastGatewayError, type BlastMessage, type BlastTemplateInfo, type WajibBlastPorts, type WhatsAppBlastGateway } from '@koperasi/application/kosipa/wajib-link';
@@ -165,7 +166,7 @@ export function wajibBlastPorts(env: Env = process.env): WajibBlastPorts | null 
   return {
     gateway: singleton.gateway,
     channel: octopush ? 'octopush' : meta ? 'meta' : 'api_co_id',
-    ...(octopush ? { secureOnly: true } : {}),
+    ...(octopush ? { secureOnly: true, dailyLinkMax: BLAST_DAILY_LINK_MAX } : {}),
     mayBlast: (userId) => policy.allowedUserIds === null || policy.allowedUserIds.has(userId),
     testRecipients: policy.testRecipients,
     throttle: blastThrottle,

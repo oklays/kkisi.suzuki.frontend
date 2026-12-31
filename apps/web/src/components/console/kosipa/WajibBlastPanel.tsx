@@ -10,6 +10,7 @@ const UNAVAILABLE: Record<string, string> = {
   UNCONFIGURED: 'Pengiriman otomatis belum diaktifkan di server (API WhatsApp belum dikonfigurasi).',
   NOT_ALLOWED: 'Akun ini belum termasuk daftar petugas yang boleh mengirim otomatis.',
   GATEWAY_UNAVAILABLE: 'Layanan WhatsApp API sedang tidak dapat dihubungi. Coba lagi beberapa saat lagi.',
+  STATUS_FAILED: 'Status pengiriman tidak dapat dibaca. Muat ulang halaman ini.',
   TEMPLATE_UNSUPPORTED: 'Template WhatsApp sudah disetujui tetapi isinya tidak cocok dengan link ini (variabel atau tombol URL). Hubungi administrator sistem.',
   SECURE_UNCONFIGURED: 'Pengiriman lewat Octopush WA hanya untuk link pribadi, tetapi link pribadi atau pengiriman OTP belum dikonfigurasi di server.',
   SECURE_NOT_ALLOWED: 'Pengiriman lewat Octopush WA hanya untuk link pribadi, dan akun ini belum diberi izin membuat link pribadi.',
@@ -23,6 +24,7 @@ const ERRORS: Record<string, string> = {
   BLAST_TEMPLATE_UNSUPPORTED: UNAVAILABLE.TEMPLATE_UNSUPPORTED,
   BLAST_GATEWAY_UNAVAILABLE: UNAVAILABLE.GATEWAY_UNAVAILABLE,
   BLAST_UNAVAILABLE: UNAVAILABLE.UNCONFIGURED,
+  BLAST_QUOTA_UNKNOWN: 'Sisa kuota link tidak dapat dibaca, jadi tidak ada yang dikirim. Coba lagi beberapa saat lagi.',
   BLAST_SECURE_UNAVAILABLE: 'Link pribadi belum aktif di server atau akun ini tidak berwenang membuat link pribadi.',
 };
 const errorText = (code: string) => ERRORS[code] ?? 'Layanan belum dapat dihubungi. Coba lagi beberapa saat lagi.';
@@ -34,6 +36,7 @@ const HALTED: Record<string, string> = {
   OWA_CONTENT_NOT_APPROVED: 'konten di Octopush WA belum atau tidak lagi disetujui',
   OWA_UNAUTHENTICATED: 'API key Octopush WA ditolak', OWA_FORBIDDEN: 'API key Octopush WA tidak punya akses', OWA_RATE_LIMITED: 'batas permintaan Octopush WA tercapai',
   OWA_INVALID_INPUT: 'Octopush WA menolak isian (periksa ID pengirim, ID konten, dan variabelnya)',
+  DAILY_LINK_LIMIT: 'batas link per 24 jam tercapai, sisanya disimpan untuk kode OTP. Lanjutkan setelah kuota tersedia lagi',
   ACTIVATION_BLOCKED: 'pembuatan link pribadi sedang dinonaktifkan (intake OFF)', SECURE_LINK_UNAVAILABLE: 'layanan link pribadi tidak dapat dihubungi',
 };
 /** api.co.id answers NotFound ("Customer not found") when a free-form message goes to a number that never wrote to the sender. */
@@ -53,8 +56,8 @@ const deadlineLabel = (v: string) => (v ? `${new Intl.DateTimeFormat('id-ID', { 
 
 type Run = { total: number; position: number; sent: number; queued: number; failed: number; skipped: number; issues: BlastResult[]; running: boolean; halted: string | null; done: boolean };
 
-export function WajibBlastPanel({ csrfToken, selection, count, template, templateError, onFinished }: {
-  csrfToken: string; selection: Selection; count: number; template: string; templateError: string | null; onFinished: () => void;
+export function WajibBlastPanel({ csrfToken, selection, count, template, templateError, prominent = false, onFinished }: {
+  csrfToken: string; selection: Selection; count: number; template: string; templateError: string | null; prominent?: boolean; onFinished: () => void;
 }) {
   const [status, setStatus] = useState<WajibBlastStatus | null>(null);
   const [confirming, setConfirming] = useState(false);
@@ -64,22 +67,26 @@ export function WajibBlastPanel({ csrfToken, selection, count, template, templat
   const [run, setRun] = useState<Run | null>(null);
   const [error, setError] = useState('');
   const stop = useRef(false);
+  const [unread, setUnread] = useState(false);
+  const [refresh, setRefresh] = useState(0);   // the quota changes with every run
 
   useEffect(() => {
     let current = true;
-    fetch(API, { cache: 'no-store', headers: { 'X-CSRF-Token': csrfToken } }).then((r) => (r.ok ? r.json() as Promise<WajibBlastStatus> : null)).then((s) => { if (current) setStatus(s); }).catch(() => { if (current) setStatus(null); });
+    fetch(API, { cache: 'no-store', headers: { 'X-CSRF-Token': csrfToken } }).then((r) => (r.ok ? r.json() as Promise<WajibBlastStatus> : null)).then((s) => { if (current) { setStatus(s); setUnread(!s); } }).catch(() => { if (current) { setStatus(null); setUnread(true); } });
     return () => { current = false; };
-  }, [csrfToken]);
+  }, [csrfToken, refresh]);
 
-  if (!status) return null;
-  if (!status.available) return <p className="wl-blast-off" data-testid="wl-blast-off">{UNAVAILABLE[status.reason]}</p>;
+  // Where this panel is the only way to send, a reason it is closed must not be missed.
+  if (!status) return prominent && unread ? <p className="wl-error" role="alert" data-testid="wl-blast-off">{UNAVAILABLE.STATUS_FAILED}</p> : null;
+  if (!status.available) return <p className={prominent ? 'wl-error' : 'wl-blast-off'} role={prominent ? 'alert' : undefined} data-testid="wl-blast-off">{UNAVAILABLE[status.reason]}</p>;
 
   const today = wibDate(new Date());
   const secureOnly = !!status.secureOnly;
   const secure = (secureOnly || kind === 'SECURE') && status.secure.available ? status.secure : null;
   const mode = secure ? secure.mode : status.mode;
   const deadlineMissing = !secure && status.needsDeadline && (!deadline || deadline < today);
-  const blocked = count === 0 || !!templateError || deadlineMissing || !!run?.running;
+  const quota = status.quota ?? null;
+  const blocked = count === 0 || (!!quota && !quota.left) || !!templateError || deadlineMissing || !!run?.running;
 
   async function start() {
     if (!status?.available || blocked) return;
@@ -105,6 +112,7 @@ export function WajibBlastPanel({ csrfToken, selection, count, template, templat
       }
     } catch (e) { setError(errorText((e as Error).message)); }
     setRun({ ...state, running: false });
+    setRefresh((n) => n + 1);
     onFinished();
   }
 
@@ -125,12 +133,13 @@ export function WajibBlastPanel({ csrfToken, selection, count, template, templat
       </header>
       <p className="wl-blast-note">
         Dikirim dari nomor koperasi <strong>{status.sender}</strong> ke setiap anggota terpilih yang nomornya valid, satu per satu; tidak perlu membuka WhatsApp.
-        {secureOnly && <> Pesan masuk antrean dulu dan keluar mengikuti batas pengirim di Octopush WA. Pesan yang masih antre setelah 24 jam dibatalkan, jadi kirim bertahap sesuai batas harian. Kode OTP memakai batas harian yang sama: sisakan sekitar separuhnya, supaya anggota yang membuka link tetap menerima kode. Hanya anggota yang persetujuan kategori Layanannya sudah tercatat di Octopush WA yang dikirimi.</>}
+        {secureOnly && <> Pesan masuk antrean dulu dan keluar mengikuti batas pengirim di Octopush WA. Hanya anggota yang persetujuan kategori Layanannya sudah tercatat di Octopush WA yang dikirimi.</>}
         {!secure && status.mode === 'MESSAGE' && <> Template <code>{status.template?.name ?? '—'}</code> {status.template ? <>masih berstatus <strong>{status.template.status}</strong></> : 'belum ada'}, jadi yang dikirim adalah teks di kolom pesan dengan tombol “{status.buttonText}”. <strong>Aturan WhatsApp: pesan seperti ini hanya sampai ke anggota yang mengirim chat ke nomor koperasi dalam 24 jam terakhir.</strong> Untuk blast ke banyak anggota, tunggu template disetujui Meta.</>}
       </p>
+      {quota && <p className="wl-quota" data-testid="wl-quota">Sisa kuota link: <strong>{quota.left === null ? 'tidak terbaca' : `${quota.left.toLocaleString('id-ID')} dari ${quota.max.toLocaleString('id-ID')}`}</strong> per 24 jam. Sisa batas harian WhatsApp disimpan untuk kode OTP.</p>}
       <fieldset className="wl-kind" disabled={!!run?.running}>
         <legend>Jenis link</legend>
-        <label><input type="radio" name="wl-kind" checked={!secureOnly && kind === 'SHARED'} onChange={() => setKind('SHARED')} disabled={secureOnly} />Link bersama (anggota masuk dengan akun S-MART)</label>
+        {!secureOnly && <label><input type="radio" name="wl-kind" checked={kind === 'SHARED'} onChange={() => setKind('SHARED')} />Link bersama (anggota masuk dengan akun S-MART)</label>}
         <label><input type="radio" name="wl-kind" checked={secureOnly || kind === 'SECURE'} onChange={() => setKind('SECURE')} disabled={!status.secure.available} data-testid="wl-kind-secure" />Link pribadi tanpa login (berlaku {WAJIB_LINK_DAYS} hari sejak diterbitkan, OTP lewat WhatsApp)</label>
         {!status.secure.available && <small>{SECURE_OFF[status.secure.reason]}</small>}
         {secure && <small>Setiap anggota terpilih dibuatkan link pribadi baru (link lama anggota itu dicabut). OTP dikirim ke nomor WhatsApp yang terdaftar di data anggota. Sistem melewati anggota yang nomornya tidak valid, masih memiliki pengajuan terbuka, atau tidak memiliki potongan Wajib aktif. Link yang gagal terkirim langsung dicabut lagi.{secure.mode === 'MESSAGE' && <> Template link pribadi belum disetujui Meta, jadi pesan hanya sampai ke anggota yang chat ke nomor koperasi dalam 24 jam terakhir.</>}</small>}
@@ -140,7 +149,7 @@ export function WajibBlastPanel({ csrfToken, selection, count, template, templat
       <div className="wl-blast-form">
         {!secure && status.needsDeadline && <label className="wl-field"><span>Batas pengajuan (WIB, untuk teks template)</span>
           <input type="date" value={deadline} min={today} onChange={(e) => setDeadline(e.target.value)} aria-invalid={deadlineMissing} disabled={!!run?.running} /></label>}
-        <label className="wl-check"><input type="checkbox" checked={resend} onChange={(e) => setResend(e.target.checked)} disabled={!!run?.running} />Kirim ulang ke anggota yang sudah dikirimi dalam 24 jam terakhir</label>
+        <label className="wl-check"><input type="checkbox" checked={resend} onChange={(e) => setResend(e.target.checked)} disabled={!!run?.running} />{secureOnly ? 'Kirim ulang ke anggota yang link pribadinya masih berlaku (link lama diganti)' : 'Kirim ulang ke anggota yang sudah dikirimi dalam 24 jam terakhir'}</label>
       </div>
       <h4 className="wl-preview-title">Pratinjau pesan</h4>
       {secure?.mode === 'TEMPLATE' && /\be-?mail\b/i.test(preview) && (
@@ -152,6 +161,7 @@ export function WajibBlastPanel({ csrfToken, selection, count, template, templat
         <div className="wl-actions">
           <button type="button" className="wl-btn wl-btn-wa" disabled={blocked} onClick={() => setConfirming(true)} data-testid="wl-blast-start"><Send size={15} aria-hidden="true" />Kirim otomatis ke {count.toLocaleString('id-ID')} anggota</button>
           {count === 0 && <small>Pilih anggota dulu di tabel di bawah.</small>}
+          {quota && count > (quota.left ?? 0) && <small data-testid="wl-quota-short">{quota.left === null ? ERRORS.BLAST_QUOTA_UNKNOWN : quota.left === 0 ? 'Kuota link 24 jam sudah habis. Lanjutkan setelah kuota tersedia lagi.' : `Pilihan melebihi sisa kuota. Pengiriman berhenti setelah ${quota.left.toLocaleString('id-ID')} link; lanjutkan setelah kuota tersedia lagi.`}</small>}
           {deadlineMissing && count > 0 && <small>Isi batas pengajuan dulu.</small>}
         </div>
       )}

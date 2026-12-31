@@ -163,7 +163,7 @@ Env yang hilang atau salah format membuat blast tidak tersedia; tidak ada perali
 
 **Persetujuan.** Aplikasi **tidak pernah mencatat** persetujuan. Anggota harus sudah punya persetujuan kategori Layanan (`service`) di Octopush WA, berlaku untuk semua pengirim (tanpa `sender_id`), berdasarkan bukti yang benar-benar ada. Tanpa itu anggota dilewati **sebelum** link diterbitkan, sehingga link lamanya tidak dicabut. Setiap anggota yang diproses disimpan sebagai kontak di Octopush WA (nama, nomor, tag `anggota`), termasuk yang kemudian dilewati.
 
-**Antre, bukan terkirim.** Octopush WA menjawab `202`: pesan baru masuk antrean. Konsol menampilkan "Antre", `pss_delivery.status` dan audit mencatat `QUEUED` (`kosipa.wajib_link.queued`), dan anggota itu dilewati bila diblast lagi dalam 24 jam. Status ini **tidak diperbarui otomatis**; cek riwayat pesan di Octopush WA. Konsekuensinya:
+**Antre, bukan terkirim.** Octopush WA menjawab `202`: pesan baru masuk antrean. Konsol menampilkan "Antre", `pss_delivery.status` dan audit mencatat `QUEUED` (`kosipa.wajib_link.queued`), dan anggota itu dilewati bila diblast lagi selama link pribadinya masih berlaku (7 hari), kecuali petugas mencentang kirim ulang. Status ini **tidak diperbarui otomatis**; cek riwayat pesan di Octopush WA. Konsekuensinya:
 - Batas pengirim (bawaan 10 per menit, 500 per 24 jam) berlaku. Pesan yang masih antre setelah 24 jam dibatalkan, sedangkan link-nya tetap aktif sampai kedaluwarsa. Kirim bertahap sesuai batas harian.
 - Pesan yang gagal setelah diantrekan juga tidak mencabut link.
 - Bila jawaban Octopush hilang (timeout atau 5xx), permintaan diulang sekali dengan `Idempotency-Key` yang sama. Bila tetap tidak ada jawaban, link dicabut; pesan yang ternyata sudah masuk antrean akan berisi link yang tidak berlaku.
@@ -172,7 +172,9 @@ Env yang hilang atau salah format membuat blast tidak tersedia; tidak ada perali
 
 **OTP dan link per anggota.** `PSS_WA_PROVIDER=octopush` + `PSS_OTP_CHANNEL=WHATSAPP` mengirim OTP di `/simpanan-sukarela` dan link dari layar "Link pengajuan simpanan" lewat Octopush WA (`apps/web/src/infrastructure/public-savings/production/octopush.ts`). Butuh keempat `OWA_*` di atas dan `OWA_OTP_CONTENT_ID` (konten **OTP Pengajuan Kenaikan Simpanan Wajib v1**: {{1}} nama, {{2}} kode, {{3}} jam kedaluwarsa tanpa "WIB"). Isian yang salah menolak seluruh konfigurasi; tidak ada peralihan ke Meta atau email.
 - OTP dikirim dengan `expires_in_seconds` sesuai sisa umur kode, sehingga didahulukan dari link yang masih antre dan dibatalkan bila kodenya sudah mati. **Octopush WA harus versi yang mengenal kolom ini**; versi lama menolak permintaan.
-- OTP memakai batas harian pengirim yang sama. Setiap anggota butuh link dan minimal satu OTP: pada batas 1.000 per 24 jam, kirim paling banyak sekitar 500 link per hari.
+- OTP memakai batas harian pengirim yang sama. Setiap anggota butuh link dan minimal satu OTP: pada batas 1.000 per 24 jam, server membatasi **500 link per 24 jam** untuk semua petugas bersama (`BLAST_DAILY_LINK_MAX`, dihitung dari audit `kosipa.wajib_link.queued`). Bila hitungannya tidak terbaca, tidak ada yang dikirim. Link dari layar "Link pengajuan simpanan" tidak ikut dihitung.
+
+**Satu jalur kirim.** Selama Octopush WA aktif, halaman ini tidak menampilkan antrian `wa.me`, tombol kirim per baris, dan kolom teks link bersama. Link umum tetap bisa disalin.
 - Anggota tanpa persetujuan Layanan, atau yang meminta berhenti, ditolak **sebelum** link dibuat, juga untuk link yang disalin manual, karena OTP-nya tidak akan bisa dikirim.
 
 Tes: `apps/web/tests/kosipa-wajib-blast-octopush.test.mjs`, `apps/web/tests/pss-octopush.test.mjs` (gateway tiruan). Kontrak API: dokumentasi integrasi di repo Octopush WA (`docs/integrasi/simpanan-wajib.md`).
