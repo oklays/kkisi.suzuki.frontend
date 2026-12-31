@@ -144,3 +144,35 @@ Catatan: secure link tanpa login (dok. 22) memakai jalur Cloud API terpisah dan 
 ## Tes
 
 `packages/domain/tests/kosipa-wajib-link.test.mjs` (origin, normalisasi 08xx/+62/62, nomor invalid/kosong, pesan & wa.me encoding, seleksi, antrian, CSV), `packages/application/tests/kosipa-wajib-link.test.mjs` (izin, guard ekspor, audit tanpa nomor), `apps/web/tests/kosipa-wajib-link.test.mjs` (menu, kasir, halaman, API), persona matrix + `staging-rbac-uat-matrix.md`, dan `apps/web/tests/kosipa-wajib-link-browser.mjs` (stack FA :3230; seleksi di 375/1440, antrian, tanpa overflow 375/768/1440).
+
+## Provider Octopush WA — hanya link pribadi
+
+`KOSIPA_WA_BLAST_PROVIDER=octopush` (`apps/web/src/infrastructure/console/octopush-whatsapp-blast.ts`) mengirim link pribadi lewat Octopush WA, gateway WhatsApp milik sendiri, memakai konten **Pengajuan Kenaikan Simpanan Wajib v1** (kategori Layanan). **Link bersama tidak tersedia** pada provider ini: pilihannya nonaktif di konsol dan permintaannya ditolak server. OTP diatur terpisah lewat `PSS_WA_PROVIDER`; lihat bagian OTP di bawah.
+
+| Env (server saja) | Isi |
+|---|---|
+| `KOSIPA_WA_BLAST_ENABLED=true`, `KOSIPA_WA_BLAST_PROVIDER=octopush` | Memilih provider |
+| `OWA_URL` | Alamat Octopush WA, tanpa path. HTTPS; `http` hanya untuk `localhost` / `127.0.0.1` |
+| `OWA_API_KEY` | `owa_…`, akses **Mengirim pesan** dan **Menyimpan kontak dan persetujuan** |
+| `OWA_SENDER_ID` | UUID pengirim (`GET /api/v1/sessions`) |
+| `OWA_CONTENT_ID` | UUID konten yang disetujui. Versi baru menghasilkan ID baru |
+
+Env yang hilang atau salah format membuat blast tidak tersedia; tidak ada peralihan diam-diam ke provider lain. `KOSIPA_WA_BLAST_USER_IDS` dan, di luar produksi, `KOSIPA_WA_BLAST_TEST_RECIPIENTS` tetap berlaku.
+
+**Variabel.** {{1}} nama anggota, {{2}} batas berlaku link tanpa "WIB" (`wibDateTimeLabel`; konten sudah menulis WIB), {{3}} URL link pribadi lengkap (maksimal 512 karakter).
+
+**Persetujuan.** Aplikasi **tidak pernah mencatat** persetujuan. Anggota harus sudah punya persetujuan kategori Layanan (`service`) di Octopush WA, berlaku untuk semua pengirim (tanpa `sender_id`), berdasarkan bukti yang benar-benar ada. Tanpa itu anggota dilewati **sebelum** link diterbitkan, sehingga link lamanya tidak dicabut. Setiap anggota yang diproses disimpan sebagai kontak di Octopush WA (nama, nomor, tag `anggota`), termasuk yang kemudian dilewati.
+
+**Antre, bukan terkirim.** Octopush WA menjawab `202`: pesan baru masuk antrean. Konsol menampilkan "Antre", `pss_delivery.status` dan audit mencatat `QUEUED` (`kosipa.wajib_link.queued`), dan anggota itu dilewati bila diblast lagi dalam 24 jam. Status ini **tidak diperbarui otomatis**; cek riwayat pesan di Octopush WA. Konsekuensinya:
+- Batas pengirim (bawaan 10 per menit, 500 per 24 jam) berlaku. Pesan yang masih antre setelah 24 jam dibatalkan, sedangkan link-nya tetap aktif sampai kedaluwarsa. Kirim bertahap sesuai batas harian.
+- Pesan yang gagal setelah diantrekan juga tidak mencabut link.
+- Bila jawaban Octopush hilang (timeout atau 5xx), permintaan diulang sekali dengan `Idempotency-Key` yang sama. Bila tetap tidak ada jawaban, link dicabut; pesan yang ternyata sudah masuk antrean akan berisi link yang tidak berlaku.
+
+**Kesalahan.** `CONSENT_REQUIRED` dan `RECIPIENT_SUPPRESSED` hanya melewati anggota itu. Key, pengirim belum `READY`, konten belum disetujui, batas permintaan, atau gangguan menghentikan blast. Pratinjau konsol hanya menampilkan ketiga nilai yang diisikan, karena teks konten tidak tersedia lewat API.
+
+**OTP dan link per anggota.** `PSS_WA_PROVIDER=octopush` + `PSS_OTP_CHANNEL=WHATSAPP` mengirim OTP di `/simpanan-sukarela` dan link dari layar "Link pengajuan simpanan" lewat Octopush WA (`apps/web/src/infrastructure/public-savings/production/octopush.ts`). Butuh keempat `OWA_*` di atas dan `OWA_OTP_CONTENT_ID` (konten **OTP Pengajuan Kenaikan Simpanan Wajib v1**: {{1}} nama, {{2}} kode, {{3}} jam kedaluwarsa tanpa "WIB"). Isian yang salah menolak seluruh konfigurasi; tidak ada peralihan ke Meta atau email.
+- OTP dikirim dengan `expires_in_seconds` sesuai sisa umur kode, sehingga didahulukan dari link yang masih antre dan dibatalkan bila kodenya sudah mati. **Octopush WA harus versi yang mengenal kolom ini**; versi lama menolak permintaan.
+- OTP memakai batas harian pengirim yang sama. Setiap anggota butuh link dan minimal satu OTP: pada batas 1.000 per 24 jam, kirim paling banyak sekitar 500 link per hari.
+- Anggota tanpa persetujuan Layanan, atau yang meminta berhenti, ditolak **sebelum** link dibuat, juga untuk link yang disalin manual, karena OTP-nya tidak akan bisa dikirim.
+
+Tes: `apps/web/tests/kosipa-wajib-blast-octopush.test.mjs`, `apps/web/tests/pss-octopush.test.mjs` (gateway tiruan). Kontrak API: dokumentasi integrasi di repo Octopush WA (`docs/integrasi/simpanan-wajib.md`).

@@ -43,7 +43,7 @@ export default function PublicSavings({mode='LOCAL_SYNTHETIC'}:{mode?:'LOCAL_SYN
     else if(api && /PROOF|VERIFICATION_REQUIRED|VERIFICATION_EXPIRED/.test(api.code)) {proof.current='';setChallenge('');setCode('');setState('VERIFICATION_REQUIRED');}
     if (mode === 'PRODUCTION' && api?.code === 'DELIVERY_UNAVAILABLE') {
       setChallenge(''); setCode('');
-      setErrors(['Kode belum bisa dikirim lewat WhatsApp. Coba lagi nanti atau hubungi petugas koperasi.']);
+      setErrors([contact?.channel === 'WHATSAPP' ? 'Kode belum bisa dikirim ke WhatsApp Anda. Coba lagi nanti atau hubungi petugas koperasi.' : 'Kode belum bisa dikirim. Coba lagi nanti atau hubungi petugas koperasi.']);
       return;
     }
     setErrors([api?.message ?? 'Koneksi terputus. Coba lagi. Isian tetap tersedia selama halaman ini terbuka.']);

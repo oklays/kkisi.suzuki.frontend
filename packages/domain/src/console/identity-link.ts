@@ -66,5 +66,5 @@ export const AUDIT_ACTIONS = ['identity_link.create', 'identity_link.revoke', 'i
   // Link Simpanan Wajib (share-only: one PWA link, no business write). Sent/skipped per member also serve as the permanent send status.
   'kosipa.wajib_link.copy', 'kosipa.wajib_link.share', 'kosipa.wajib_link.sent', 'kosipa.wajib_link.skipped', 'kosipa.wajib_link.export', 'kosipa.wajib_link.denied',
   // WhatsApp blast through the api.co.id gateway: a send the gateway refused (sent/skipped above are shared with the manual queue).
-  'kosipa.wajib_link.failed'] as const;
+  'kosipa.wajib_link.failed', 'kosipa.wajib_link.queued'] as const;
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];

@@ -12,7 +12,7 @@ import { WajibBlastPanel } from './WajibBlastPanel';
 const API = '/api/kosipa/wajib-link';
 const QUEUE_KEY = 'kkisi.wajibLinkQueue.v1';
 const WA_LABEL: Record<WhatsAppStatus, string> = { VALID: 'Valid', INVALID: 'Tidak valid', EMPTY: 'Kosong' };
-const SHARE_LABEL = { SENT: 'Dikirim', SKIPPED: 'Dilewati', FAILED: 'Gagal' } as const;
+const SHARE_LABEL = { SENT: 'Dikirim', QUEUED: 'Antre', SKIPPED: 'Dilewati', FAILED: 'Gagal' } as const;
 const rupiah = (v: string | null) => (v === null ? '—' : `Rp${Number(v).toLocaleString('id-ID', { maximumFractionDigits: 0 })}`);
 const when = (iso: string) => new Intl.DateTimeFormat('id-ID', { timeZone: 'Asia/Jakarta', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }).format(new Date(iso));
 

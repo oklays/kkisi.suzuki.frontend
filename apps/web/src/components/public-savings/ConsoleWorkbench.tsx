@@ -11,7 +11,7 @@ interface Application { savingsType: string; reference: string; name: string; ma
 interface LinkRow { savingsType: string; linkRef: string; memberRef: string; memberName?: string; maskedIdentifier?: string; state: string; expiresAt: number; createdAt?: number }
 interface Member { memberRef: string; name: string; maskedIdentifier: string; sectionName: string; contact?: { whatsapp: boolean; email: boolean } }
 type Channel = 'WHATSAPP' | 'EMAIL' | 'COPY';
-interface Delivery { channel: Channel; status: 'SENT' | 'FAILED' | 'NOT_SENT'; destination?: string }
+interface Delivery { channel: Channel; status: 'SENT' | 'QUEUED' | 'FAILED' | 'NOT_SENT'; destination?: string }
 interface Page<T> { items: T[]; total: number; page: number; pageSize: number; counts: Record<string, number> }
 type Tab = 'applications' | 'links';
 interface ListState { q: string; status: string; page: number; pageSize: number }
@@ -43,7 +43,10 @@ function staffMessage(error: unknown): string {
   if (/FORBIDDEN|LEGACY_CI2_ONLY/.test(error.code) || error.status === 403) return 'Akun ini tidak berwenang untuk tindakan tersebut di cabang aktif.';
   if (/OPERATOR_AUTHORIZATION/.test(error.code)) return 'Konfigurasi akses operator belum tersedia. Hubungi administrator sistem.';
   if (/ACTIVATION_BLOCKED/.test(error.code)) return 'Penerbitan tautan sedang dinonaktifkan.';
-  if (error.code === 'DELIVERY_UNCONFIGURED') return 'Periksa konfigurasi pengiriman tautan dan OTP WhatsApp di server.';
+  if (error.code === 'CONTACT_NOT_OPTED_IN') return 'Anggota belum punya persetujuan kategori Layanan di Octopush WA, jadi link dan OTP tidak bisa dikirim. Catat persetujuannya dahulu.';
+  if (error.code === 'CONTACT_OPTED_OUT') return 'Anggota meminta tidak dikirimi pesan WhatsApp. Proses melalui petugas.';
+  if (error.code === 'DELIVERY_UNAVAILABLE') return 'Layanan WhatsApp sedang tidak dapat dihubungi. Tautan belum dibuat; coba lagi beberapa saat lagi.';
+  if (error.code === 'DELIVERY_UNCONFIGURED') return 'Periksa konfigurasi pengiriman tautan dan OTP di server.';
   if (/PENDING_CONFLICT|CONFLICTING|ACTIVE_APPLICATION/.test(error.code)) return 'Anggota masih memiliki pengajuan aktif. Selesaikan di KOSIPA CI2 terlebih dahulu.';
   if (/ASSISTED_REQUIRED|INELIGIBLE|MEMBER_|CONTACT|ROSTER|GROUP|BRANCH/.test(error.code)) return 'Anggota belum memenuhi syarat tautan mandiri. Proses melalui petugas.';
   if (/INVALID_INPUT/.test(error.code)) return 'Isian tidak valid. Periksa kembali lalu coba lagi.';
@@ -163,8 +166,8 @@ export default function ConsoleWorkbench({ csrfToken, mode='LOCAL_SYNTHETIC' }: 
       const body = await call<{ linkRef: string; url: string; expiresAt: number; delivery?: Delivery }>(`${base}/public-savings-links`, { method: 'POST', body: JSON.stringify(production ? { memberRef: member.memberRef, savingsType, channel } : { memberRef: member.memberRef, savingsType }) });
       const url = new URL(body.url, window.location.origin); if (url.origin !== window.location.origin) throw new Error('LINK_ORIGIN_INVALID');
       setIssued({ linkRef: body.linkRef, url: url.href, expiresAt: Number(body.expiresAt), name: member.name, savingsType, delivery: body.delivery }); setMembers(null); setMemberQuery('');
-      const sent = body.delivery?.status === 'SENT', failed = body.delivery?.status === 'FAILED';
-      toast(sent ? `Tautan terkirim ke ${member.name} (${body.delivery?.channel === 'EMAIL' ? 'email' : 'WhatsApp'}).` : failed ? `Tautan dibuat, tetapi gagal dikirim. Salin dan kirim manual.` : `Tautan untuk ${member.name} diterbitkan.`, failed ? 'error' : undefined); refresh();
+      const sent = body.delivery?.status === 'SENT', queued = body.delivery?.status === 'QUEUED', failed = body.delivery?.status === 'FAILED';
+      toast(sent ? `Tautan terkirim ke ${member.name} (${body.delivery?.channel === 'EMAIL' ? 'email' : 'WhatsApp'}).` : queued ? `Tautan untuk ${member.name} masuk antrean WhatsApp.` : failed ? `Tautan dibuat, tetapi gagal dikirim. Salin dan kirim manual.` : `Tautan untuk ${member.name} diterbitkan.`, failed ? 'error' : undefined); refresh();
     } catch (error) { setIssueError(staffMessage(error)); } finally { setMemberBusy(false); }
   }
   async function copyIssued() {
@@ -226,7 +229,7 @@ export default function ConsoleWorkbench({ csrfToken, mode='LOCAL_SYNTHETIC' }: 
             <form className="pssc-issue-search" onSubmit={searchMembers} role="search">
               <label htmlFor="pssc-savings-type">Jenis simpanan {savingsType === 'SIMPANAN WAJIB' && <small>Tautan berlaku {WAJIB_LINK_DAYS} hari sejak diterbitkan</small>}</label>
               <select id="pssc-savings-type" value={savingsType} disabled={memberBusy || production} tabIndex={issueOpen ? 0 : -1} onChange={(e) => setSavingsType(e.target.value)}>{!production && <option value="SIMPANAN SUKARELA">SIMPANAN SUKARELA</option>}<option value="SIMPANAN WAJIB">SIMPANAN WAJIB</option></select>
-              {production && <><label htmlFor="pssc-channel">Kirim tautan melalui <small>OTP selalu lewat WhatsApp</small></label><select id="pssc-channel" value={channel} disabled={memberBusy} tabIndex={issueOpen ? 0 : -1} onChange={(e) => setChannel(e.target.value as Channel)}><option value="WHATSAPP">WhatsApp anggota</option><option value="EMAIL">Email anggota</option><option value="COPY">Tidak dikirim (salin link manual)</option></select></>}
+              {production && <><label htmlFor="pssc-channel">Kirim tautan melalui <small>Kode OTP dikirim ke kontak anggota sesuai pengaturan server</small></label><select id="pssc-channel" value={channel} disabled={memberBusy} tabIndex={issueOpen ? 0 : -1} onChange={(e) => setChannel(e.target.value as Channel)}><option value="WHATSAPP">WhatsApp anggota</option><option value="EMAIL">Email anggota</option><option value="COPY">Tidak dikirim (salin link manual)</option></select></>}
               <label htmlFor="pssc-member">Cari anggota <small>{production ? 'Nama atau NIK anggota aktif' : 'NIK atau ID, pencocokan tepat'}</small></label>
               <div className="pssc-field">
                 <UserRound size={15} aria-hidden="true" />
@@ -240,14 +243,14 @@ export default function ConsoleWorkbench({ csrfToken, mode='LOCAL_SYNTHETIC' }: 
                   <li key={m.memberRef} style={{ '--i': i } as CSSProperties}>
                     <span className="pssc-avatar" aria-hidden="true">{m.name.slice(0, 1)}</span>
                     <span className="pssc-member-copy"><strong>{m.name}</strong><small>{m.maskedIdentifier} · {m.sectionName}</small>{m.contact && <small>{m.contact.whatsapp ? 'WhatsApp ✓' : 'WhatsApp —'} · {m.contact.email ? 'Email ✓' : 'Email —'}</small>}</span>
-                    <button type="button" className="pssc-btn pssc-btn-soft pssc-btn-sm" disabled={memberBusy || (production && m.contact?.whatsapp === false) || (production && channel === 'EMAIL' && m.contact?.email === false)} onClick={() => void issue(m)}><Link2 size={13} aria-hidden="true" /> {production && channel !== 'COPY' ? 'Buat & kirim' : 'Terbitkan'}</button>
+                    <button type="button" className="pssc-btn pssc-btn-soft pssc-btn-sm" disabled={memberBusy || (production && m.contact?.whatsapp === false && m.contact?.email === false) || (production && channel === 'EMAIL' && m.contact?.email === false)} onClick={() => void issue(m)}><Link2 size={13} aria-hidden="true" /> {production && channel !== 'COPY' ? 'Buat & kirim' : 'Terbitkan'}</button>
                   </li>))}</ul>)}
             </form>
             {issued ? (
               <div className="pssc-ticket" role="status">
                 <div className="pssc-ticket-top"><span><Check size={13} aria-hidden="true" /> Tautan diterbitkan</span><small>{issued.linkRef.slice(0, 8)}</small></div>
                 <strong className="pssc-ticket-name">{issued.name}</strong><p>{issued.savingsType}</p>
-                {issued.delivery && issued.delivery.channel !== 'COPY' && <p className="pssc-alert" data-tone={issued.delivery.status === 'SENT' ? 'success' : 'error'} role="status">{issued.delivery.status === 'SENT' ? `Terkirim via ${issued.delivery.channel === 'EMAIL' ? 'email' : 'WhatsApp'} ke ${issued.delivery.destination ?? 'kontak anggota'}.` : `Gagal dikirim via ${issued.delivery.channel === 'EMAIL' ? 'email' : 'WhatsApp'}. Salin link di bawah dan kirim manual.`}</p>}
+                {issued.delivery && issued.delivery.channel !== 'COPY' && <p className="pssc-alert" data-tone={issued.delivery.status === 'FAILED' ? 'error' : 'success'} role="status">{issued.delivery.status === 'QUEUED' ? `Masuk antrean WhatsApp ke ${issued.delivery.destination ?? 'nomor anggota'}. Status sampai dapat dicek di Octopush WA.` : issued.delivery.status === 'SENT' ? `Terkirim via ${issued.delivery.channel === 'EMAIL' ? 'email' : 'WhatsApp'} ke ${issued.delivery.destination ?? 'kontak anggota'}.` : `Gagal dikirim via ${issued.delivery.channel === 'EMAIL' ? 'email' : 'WhatsApp'}. Salin link di bawah dan kirim manual.`}</p>}
                 <div className="pssc-ticket-url"><input readOnly value={issued.url} aria-label="Tautan privat anggota" onFocus={(e) => e.target.select()} tabIndex={issueOpen ? 0 : -1} />
                   <button type="button" className="pssc-btn pssc-btn-soft pssc-btn-sm" data-done={copied} onClick={() => void copyIssued()} tabIndex={issueOpen ? 0 : -1}>{copied ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}{copied ? 'Disalin' : 'Salin'}</button></div>
                 <div className="pssc-ticket-foot"><Clock size={12} aria-hidden="true" /> Berlaku sampai {when(issued.expiresAt)} · {remaining(issued.expiresAt, now)}</div>

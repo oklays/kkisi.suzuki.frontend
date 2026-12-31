@@ -193,13 +193,13 @@ export type BlastMode = 'TEMPLATE' | 'MESSAGE';
 /** WhatsApp limits the cta_url button text to 20 characters. */
 export const BLAST_BUTTON_TEXT = 'Ajukan Kenaikan';
 export const BLAST_BATCH_MAX = 10;
-/** A member who got the link (SENT) this recently is skipped unless the admin explicitly asks to send again. */
+/** A member whose link was sent or queued this recently is skipped unless the admin explicitly asks to send again. */
 export const BLAST_RESEND_WINDOW_MS = 24 * 60 * 60 * 1000;
-export type BlastOutcome = 'SENT' | 'FAILED' | 'SKIPPED';
+export type BlastOutcome = 'SENT' | 'QUEUED' | 'FAILED' | 'SKIPPED';
 export type BlastSkipReason = 'EMPTY' | 'INVALID' | 'RECENT' | 'NOT_TEST_RECIPIENT';
 export const BLAST_SKIP_REASON: Record<BlastSkipReason, string> = {
   ...SKIP_REASON,
-  RECENT: 'Sudah dikirimi link dalam 24 jam terakhir',
+  RECENT: 'Link sudah dikirim atau diantrekan dalam 24 jam terakhir',
   NOT_TEST_RECIPIENT: 'Bukan nomor uji (mode uji aktif di server)',
 };
 
@@ -266,6 +266,8 @@ export const SECURE_REFUSAL: Record<string, string> = {
   MEMBER_UNAVAILABLE: 'Data anggota tidak ditemukan',
   CONTACT_MISSING: 'Tidak ada nomor WhatsApp valid untuk kode verifikasi (OTP)',
   CONTACT_PHONE_MISSING: 'Nomor WhatsApp belum tercatat atau tidak valid',
+  CONTACT_NOT_OPTED_IN: 'Belum ada persetujuan kategori Layanan di Octopush WA',
+  CONTACT_OPTED_OUT: 'Anggota meminta tidak dikirimi (daftar tahan di Octopush WA)',
 };
 const MONTHS = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
 /** Epoch ms -> "13 Desember 2026, 17.41" in WIB (UTC+7). */

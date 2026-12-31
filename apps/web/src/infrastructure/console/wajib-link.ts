@@ -34,10 +34,10 @@ export class PrismaWajibLinkStatusReader implements WajibLinkStatusReader {
     const out = new Map<number, { outcome: ShareOutcome; at: string }>();
     if (!memberIds.length) return out;
     const rows = await this.db.$queryRaw<{ subject_id: string; action: string; at: Date }[]>(Prisma.sql`SELECT subject_id, action, MAX(occurred_at) AS at
-      FROM console_audit_event WHERE subject_type = 'member' AND action IN ('kosipa.wajib_link.sent', 'kosipa.wajib_link.skipped', 'kosipa.wajib_link.failed')
+      FROM console_audit_event WHERE subject_type = 'member' AND action IN ('kosipa.wajib_link.sent', 'kosipa.wajib_link.skipped', 'kosipa.wajib_link.failed', 'kosipa.wajib_link.queued')
       AND subject_id IN (${Prisma.join(memberIds.map((id) => `member:${id}`))}) GROUP BY subject_id, action`);
     for (const r of rows) {
-      const id = Number(r.subject_id.slice(7)), outcome: ShareOutcome = r.action.endsWith('.sent') ? 'SENT' : r.action.endsWith('.failed') ? 'FAILED' : 'SKIPPED', at = new Date(r.at).toISOString();
+      const id = Number(r.subject_id.slice(7)), outcome: ShareOutcome = r.action.endsWith('.sent') ? 'SENT' : r.action.endsWith('.queued') ? 'QUEUED' : r.action.endsWith('.failed') ? 'FAILED' : 'SKIPPED', at = new Date(r.at).toISOString();
       const prev = out.get(id);
       if (!prev || prev.at < at) out.set(id, { outcome, at });
     }

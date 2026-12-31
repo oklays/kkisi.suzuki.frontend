@@ -25,7 +25,9 @@ export function maskMobile(e164: string): string {
 }
 
 type Fetch = (url: string, init: { method: string; headers: Record<string, string>; body: string; signal?: AbortSignal }) => Promise<{ ok: boolean; status: number; json(): Promise<unknown> }>;
-export type TemplateMessage = { kind: 'LINK'; to: string; memberName: string; expiresLabel: string; token: string } | { kind: 'OTP'; to: string; code: string };
+export type TemplateMessage =
+  | { kind: 'LINK'; to: string; memberName: string; expiresLabel: string; expiresAt: number; token: string; url: string }
+  | { kind: 'OTP'; to: string; memberName: string; code: string; expiresAt: number; challengeRef: string };
 
 /** The exact JSON body sent to the Cloud API (exported for tests and for the owner's template review). */
 export function templatePayload(config: WhatsAppConfig, message: TemplateMessage): Record<string, unknown> {

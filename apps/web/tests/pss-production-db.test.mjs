@@ -12,7 +12,7 @@ let clock = Date.UTC(2026, 11, 1, 3, 0, 0);          // 1 Dec 2026 10:00 WIB
 const advance = (ms) => { clock += ms; };
 let nextMember = 5000 + Math.floor(Math.random() * 100000) * 10;
 
-function world({ whatsappOtp = true } = {}) {
+function world({ whatsappOtp = true, otpChannel } = {}) {
   const memberId = ++nextMember;
   const state = {
     members: new Map([[memberId, { id: memberId, nik: `K${memberId}`, name: 'Budi Santoso', section: 'Produksi Assembling', location: 'Tambun', phone: '0812 3456 7890', email: 'budi@example.co.id', status: 'AKTIVE', exited: false }]]),
@@ -36,7 +36,7 @@ function world({ whatsappOtp = true } = {}) {
   const email = { async deliver(message) { state.emails.push(message); } };
   const waConfig = { otpTemplate: whatsappOtp ? 'kkisi_otp' : null };
   const service = createProductionSecureLinkService({
-    config: { databaseUrl: process.env.PSS_PROD_TEST_URL, production: false, publicOrigin: 'https://smart.kkisitb2.id', hashKey: '11'.repeat(32), encryptionKeyHex: '22'.repeat(32), whatsapp: waConfig, smtp: null },
+    config: { databaseUrl: process.env.PSS_PROD_TEST_URL, production: false, publicOrigin: 'https://smart.kkisitb2.id', hashKey: '11'.repeat(32), encryptionKeyHex: '22'.repeat(32), whatsapp: waConfig, otpChannel, smtp: null },
     legacy, intake, whatsapp, email, clock: () => clock,
   });
   return { memberId, state, service, waConfig };
@@ -303,6 +303,43 @@ test('a previously issued link cannot send OTP by email when the WhatsApp templa
     assert.equal((await w.service.validate(token)).contact, null);
     await assert.rejects(w.service.requestChallenge(token), { code: 'DELIVERY_UNAVAILABLE' });
     assert.deepEqual(w.state.emails.map(m => m.kind), ['LINK']);
+    assert.deepEqual(w.state.wa, []);
+  } finally { await w.service.close(); }
+});
+
+test('PSS_OTP_CHANNEL=EMAIL sends the code by email only, even without a WhatsApp OTP template', { skip: !enabled }, async () => {
+  const w = world({ whatsappOtp: false, otpChannel: 'EMAIL' });
+  try {
+    const issued = await w.service.issueLink(String(w.memberId), undefined, 'COPY');
+    const token = tokenOf(issued.url);
+    assert.equal((await w.service.validate(token)).contact.channel, 'EMAIL');
+    const challenge = await w.service.requestChallenge(token);
+    assert.equal(challenge.channel, 'EMAIL');
+    assert.deepEqual(w.state.wa, []);
+    const otp = w.state.emails.find((m) => m.kind === 'OTP');
+    assert.ok(otp && /^\d{6}$/.test(otp.code));
+    assert.ok((await w.service.verifyChallenge(token, challenge.challengeRef, otp.code)).proof);
+  } finally { await w.service.close(); }
+});
+
+test('PSS_OTP_CHANNEL=EMAIL refuses a member without a valid email and never falls back to WhatsApp', { skip: !enabled }, async () => {
+  const w = world({ otpChannel: 'EMAIL' });
+  try {
+    w.state.members.get(w.memberId).email = null;
+    await assert.rejects(w.service.issueLink(String(w.memberId), undefined, 'COPY'), { code: 'CONTACT_MISSING' });
+    assert.deepEqual(w.state.wa, []);
+  } finally { await w.service.close(); }
+});
+
+test('PSS_OTP_CHANNEL=EMAIL: a failed email send invalidates the code and does not use WhatsApp', { skip: !enabled }, async () => {
+  const w = world({ otpChannel: 'EMAIL' });
+  try {
+    const issued = await w.service.issueLink(String(w.memberId), undefined, 'COPY');
+    const token = tokenOf(issued.url);
+    const original = w.state.emails.push.bind(w.state.emails);
+    w.state.emails.push = () => { throw new Error('SMTP_DOWN'); };
+    await assert.rejects(w.service.requestChallenge(token), { code: 'DELIVERY_UNAVAILABLE' });
+    w.state.emails.push = original;
     assert.deepEqual(w.state.wa, []);
   } finally { await w.service.close(); }
 });

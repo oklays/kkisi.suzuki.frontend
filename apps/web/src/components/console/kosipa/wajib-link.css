@@ -49,6 +49,7 @@
 .wl-wa[data-state="EMPTY"] { background: #e4e8f0; color: #3b4a63; }
 .wl-sent { font-size: 12px; font-weight: 600; }
 .wl-sent[data-state="SENT"] { color: #0a5a37; }
+.wl-sent[data-state="QUEUED"],
 .wl-sent[data-state="SKIPPED"] { color: #7a4300; }
 .wl-sent[data-state="FAILED"] { color: #a02a22; }
 .wl-blast { margin-top: 12px; padding: 12px 14px; border: 1px solid #b9d7c6; border-radius: 12px; background: #f6fcf8; display: grid; gap: 8px; min-width: 0; }

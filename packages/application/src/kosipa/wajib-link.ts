@@ -22,7 +22,8 @@ export interface WajibLinkReader {
   batch(selection: Selection, afterId: number, limit: number): Promise<WajibLinkRow[]>;
 }
 /** Last share outcome per member, read back from the append-only console audit store (the permanent send status). */
-export type ShareOutcome = 'SENT' | 'SKIPPED' | 'FAILED';
+/** QUEUED: a queueing gateway took the message; it is not known to be sent. */
+export type ShareOutcome = 'SENT' | 'QUEUED' | 'SKIPPED' | 'FAILED';
 export interface WajibLinkStatusReader { lastOutcomes(memberIds: readonly number[]): Promise<Map<number, { outcome: ShareOutcome; at: string }>> }
 export type WajibLinkPorts = { reader: WajibLinkReader; status: WajibLinkStatusReader | null; audit: AuditLog; now: () => Date; blast?: WajibBlastPorts | null };
 export type WajibLinkActor = { userId: number; capabilities: CapabilitySet; requestId: string };
@@ -117,7 +118,9 @@ export async function exportWajibLinkCsv(ports: WajibLinkPorts, actor: WajibLink
 
 // ------------------------------------------------------------------------------------------------------ WhatsApp blast (API)
 /** The configured WhatsApp template as the gateway reports it (null = it does not exist there). */
-export type BlastTemplateInfo = { name: string; language: string; status: string; category: string | null; header: string | null; body: string; buttonText: string | null; buttonUrl: string | null };
+export type BlastTemplateInfo = { name: string; language: string; status: string; category: string | null; header: string | null; body: string; buttonText: string | null; buttonUrl: string | null;
+  /** The full personal URL is body {{3}} and there is no button (secure link only). */
+  linkInBody?: boolean };
 export type BlastMessage = { to: string } & (
   | { kind: 'TEMPLATE'; name: string; language: string; bodyParams: string[]; buttonParam: string | null }
   | { kind: 'MESSAGE'; body: string; buttonText: string; url: string });
@@ -130,13 +133,17 @@ export type GatewayInfo = { sender: string; template: BlastTemplateInfo | null; 
 export interface WhatsAppBlastGateway {
   /** Sender, the shared-link template and the personal (secure) link template, as the provider reports them. */
   describe(): Promise<GatewayInfo>;
-  /** Accepted by the gateway (not yet delivered to the handset). Throws BlastGatewayError. */
-  send(message: BlastMessage): Promise<{ messageId: string }>;
+  /** Optional check of a recipient before a personal link is issued, so a refused member keeps the earlier link. Throws BlastGatewayError. */
+  prepare?(recipient: { to: string; name: string }): Promise<void>;
+  /** Accepted by the gateway (not yet delivered to the handset); `queued` = not even handed to WhatsApp yet. Throws BlastGatewayError. */
+  send(message: BlastMessage): Promise<{ messageId: string; queued?: boolean }>;
 }
 export type WajibBlastPorts = {
   gateway: WhatsAppBlastGateway;
   /** Audit channel of the provider behind the gateway. */
-  channel?: 'api_co_id' | 'meta';
+  channel?: 'api_co_id' | 'meta' | 'octopush';
+  /** The gateway can only send personal secure links, never the shared link. */
+  secureOnly?: boolean;
   /** Deployment allow-list on top of the list capabilities. */
   mayBlast(userId: number): boolean;
   /** Test mode: only these numbers receive anything. null = no restriction (production). */
@@ -159,7 +166,7 @@ export interface SecureLinkIssuer {
   /** Link up to the token, e.g. https://smart.kkisitb2.id/simpanan-sukarela?k= (to check the template's URL button). */
   readonly linkPrefix: string;
   issue(memberId: number): Promise<{ linkRef: string; url: string; expiresAt: number }>;
-  delivered(linkRef: string, status: 'SENT' | 'FAILED', providerRef: string | null, error: string | null): Promise<void>;
+  delivered(linkRef: string, status: 'SENT' | 'QUEUED' | 'FAILED', providerRef: string | null, error: string | null): Promise<void>;
   revoke(linkRef: string, reason: string): Promise<void>;
 }
 /** What the infrastructure found about the secure link kind for this request: available (with issuer), or why not. */
@@ -184,7 +191,7 @@ export function resolveBlastPlan(template: BlastTemplateInfo | null, link: strin
 /** Secure links use a dynamic URL button, or a standalone {{3}} in the approved v2/v3 body. */
 export function resolveSecurePlan(template: BlastTemplateInfo | null, linkPrefix: string): { mode: BlastMode; template: BlastTemplateInfo | null } | { mode: null; reason: 'TEMPLATE_UNSUPPORTED' } {
   if (!template || template.status.toUpperCase() !== 'APPROVED') return { mode: 'MESSAGE', template };
-  if (template.name === 'share_link_limit_simpanan_wajib_v2' || template.name === 'share_link_limit_simpanan_wajib_v3') {
+  if (template.linkInBody || template.name === 'share_link_limit_simpanan_wajib_v2' || template.name === 'share_link_limit_simpanan_wajib_v3') {
     // The full private URL must occupy its own line, never part of a third-party URL.
     const variables = template.body.match(/\{\{[^{}]*\}\}/g) ?? [];
     if (template.buttonUrl !== null || template.buttonText !== null || templateVariables(template.header).length ||
@@ -201,8 +208,8 @@ export function resolveSecurePlan(template: BlastTemplateInfo | null, linkPrefix
 type PublicTemplate = Omit<BlastTemplateInfo, 'buttonUrl'>;
 export type SecureBlastStatus = { available: true; mode: BlastMode; template: PublicTemplate | null } | { available: false; reason: 'UNCONFIGURED' | 'NOT_ALLOWED' | 'TEMPLATE_UNSUPPORTED' };
 export type WajibBlastStatus =
-  | { available: false; reason: 'UNCONFIGURED' | 'NOT_ALLOWED' | 'GATEWAY_UNAVAILABLE' | 'TEMPLATE_UNSUPPORTED'; template?: PublicTemplate | null }
-  | { available: true; mode: BlastMode; needsDeadline: boolean; sender: string; template: PublicTemplate | null; buttonText: string; testRecipients: number | null; secure: SecureBlastStatus };
+  | { available: false; reason: 'UNCONFIGURED' | 'NOT_ALLOWED' | 'GATEWAY_UNAVAILABLE' | 'TEMPLATE_UNSUPPORTED' | 'SECURE_UNCONFIGURED' | 'SECURE_NOT_ALLOWED'; template?: PublicTemplate | null }
+  | { available: true; mode: BlastMode; needsDeadline: boolean; sender: string; template: PublicTemplate | null; buttonText: string; testRecipients: number | null; secure: SecureBlastStatus; secureOnly?: boolean };
 const publicTemplate = (t: BlastTemplateInfo | null | undefined): PublicTemplate | null => (t ? { name: t.name, language: t.language, status: t.status, category: t.category, header: t.header, body: t.body, buttonText: t.buttonText } : null);
 
 function secureStatus(info: GatewayInfo, secure: SecureAccess | undefined): SecureBlastStatus {
@@ -219,10 +226,16 @@ export async function wajibBlastStatus(ports: WajibLinkPorts, actor: WajibLinkAc
   if (!blast.mayBlast(actor.userId)) return { available: false, reason: 'NOT_ALLOWED' };
   let info: GatewayInfo;
   try { info = await blast.gateway.describe(); } catch { return { available: false, reason: 'GATEWAY_UNAVAILABLE' }; }
+  const testRecipients = blast.testRecipients ? blast.testRecipients.size : null;
+  if (blast.secureOnly) {
+    const only = secureStatus(info, secure);
+    if (!only.available) return { available: false, reason: only.reason === 'UNCONFIGURED' ? 'SECURE_UNCONFIGURED' : only.reason === 'NOT_ALLOWED' ? 'SECURE_NOT_ALLOWED' : only.reason };
+    return { available: true, mode: only.mode, needsDeadline: false, sender: info.sender, template: only.template, buttonText: '', testRecipients, secure: only, secureOnly: true };
+  }
   const plan = resolveBlastPlan(info.template, link);
   if (plan.mode === null) return { available: false, reason: plan.reason, template: publicTemplate(info.template) };
   return { available: true, mode: plan.mode, needsDeadline: plan.needsDeadline, sender: info.sender, template: publicTemplate(info.template),
-    buttonText: plan.mode === 'TEMPLATE' ? info.template?.buttonText ?? BLAST_BUTTON_TEXT : BLAST_BUTTON_TEXT, testRecipients: blast.testRecipients ? blast.testRecipients.size : null,
+    buttonText: plan.mode === 'TEMPLATE' ? info.template?.buttonText ?? BLAST_BUTTON_TEXT : BLAST_BUTTON_TEXT, testRecipients,
     secure: secureStatus(info, secure) };
 }
 
@@ -248,6 +261,7 @@ export async function sendWajibBlastBatch(ports: WajibLinkPorts, actor: WajibLin
   const cursor = Number(b.cursor ?? 0), limit = Number(b.limit ?? BLAST_BATCH_MAX);
   if (!kind || !selection || !Number.isSafeInteger(cursor) || cursor < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > BLAST_BATCH_MAX
     || (kind === 'SHARED' && (typeof b.text !== 'string' || validateTemplate(b.text))) || (b.mode !== 'TEMPLATE' && b.mode !== 'MESSAGE')) throw new KosipaError('FILTER_INVALID');
+  if (kind === 'SHARED' && blast.secureOnly) throw new KosipaError('BLAST_TEMPLATE_UNSUPPORTED');
   let issuer: SecureLinkIssuer | null = null;
   if (kind === 'SECURE') {
     if (!secure || 'unavailable' in secure) { if (secure?.unavailable === 'NOT_ALLOWED') return denied(ports, actor, 'blast_secure'); throw new KosipaError('BLAST_SECURE_UNAVAILABLE'); }
@@ -273,7 +287,7 @@ export async function sendWajibBlastBatch(ports: WajibLinkPorts, actor: WajibLin
   const results: BlastResult[] = [];
   let last = cursor, halted: string | null = null, sentAny = false;
   const linkTag = issuer ? { link: 'secure' } : {};
-  const audit = (action: 'sent' | 'failed' | 'skipped', memberId: number, detail: Record<string, unknown>) => ports.audit.append({ actorUserId: actor.userId,
+  const audit = (action: 'sent' | 'queued' | 'failed' | 'skipped', memberId: number, detail: Record<string, unknown>) => ports.audit.append({ actorUserId: actor.userId,
     action: `kosipa.wajib_link.${action}`, subjectType: 'member', subjectId: `member:${memberId}`, outcome: action === 'failed' ? 'failed' : 'success',
     requestId: actor.requestId, detail: sanitizeAuditDetail({ channel: blast.channel ?? 'api_co_id', ...linkTag, ...detail }) ?? undefined, occurredAt: ports.now() });
 
@@ -283,8 +297,17 @@ export async function sendWajibBlastBatch(ports: WajibLinkPorts, actor: WajibLin
     const wa = whatsappStatus(r.phone), phone = normalizeIndonesianMobile(r.phone);
     if (wa !== 'VALID' || !phone) { results.push({ ...base, outcome: 'SKIPPED', reason: wa === 'VALID' ? 'INVALID' : wa }); await audit('skipped', r.id, { reason: wa === 'VALID' ? 'INVALID' : wa }); continue; }
     const prev = recent.get(r.id);
-    if (prev?.outcome === 'SENT' && ports.now().getTime() - Date.parse(prev.at) < BLAST_RESEND_WINDOW_MS) { results.push({ ...base, outcome: 'SKIPPED', reason: 'RECENT' }); continue; }
+    if ((prev?.outcome === 'SENT' || prev?.outcome === 'QUEUED') && ports.now().getTime() - Date.parse(prev.at) < BLAST_RESEND_WINDOW_MS) { results.push({ ...base, outcome: 'SKIPPED', reason: 'RECENT' }); continue; }
     if (blast.testRecipients && !blast.testRecipients.has(phone)) { results.push({ ...base, outcome: 'SKIPPED', reason: 'NOT_TEST_RECIPIENT' }); continue; }
+
+    if (blast.gateway.prepare) {
+      try { await blast.gateway.prepare({ to: phone, name: templateParam(r.name) || 'Anggota' }); }
+      catch (error) {
+        const code = error instanceof BlastGatewayError ? error.code : 'UNREACHABLE';
+        if (!(error instanceof BlastGatewayError) || error.fatal) { results.push({ ...base, outcome: 'FAILED', reason: code }); await audit('failed', r.id, { code }); halted = code; break; }
+        results.push({ ...base, outcome: 'SKIPPED', reason: code }); await audit('skipped', r.id, { reason: code }); continue;
+      }
+    }
 
     // Personal link first (a refused member is skipped before anything is sent).
     let personal: { linkRef: string; url: string; expiresAt: number } | null = null;
@@ -315,11 +338,12 @@ export async function sendWajibBlastBatch(ports: WajibLinkPorts, actor: WajibLin
         : { to: phone, kind: 'MESSAGE', body: text, buttonText: BLAST_BUTTON_TEXT, url: link };
     }
     try {
-      const { messageId } = await blast.gateway.send(message);
+      const { messageId, queued } = await blast.gateway.send(message);
       const ref = messageId.replace(/[^\w.:-]/g, '').slice(0, 64) || null;
-      results.push({ ...base, outcome: 'SENT' });
-      if (personal) await issuer!.delivered(personal.linkRef, 'SENT', ref, null).catch(() => undefined);
-      await audit('sent', r.id, { mode: plan.mode.toLowerCase(), ref });
+      const outcome = queued ? 'QUEUED' : 'SENT';
+      results.push({ ...base, outcome });
+      if (personal) await issuer!.delivered(personal.linkRef, outcome, ref, null).catch(() => undefined);
+      await audit(queued ? 'queued' : 'sent', r.id, { mode: plan.mode.toLowerCase(), ref });
     } catch (error) {
       const code = error instanceof BlastGatewayError ? error.code : 'UNREACHABLE';
       results.push({ ...base, outcome: 'FAILED', reason: code });

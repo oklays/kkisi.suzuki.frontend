@@ -1,4 +1,6 @@
 import type { SmtpDeliveryConfig } from '../smtp-provider.ts';
+import { isUuid, octopushConnection } from '../../octopush-wa.ts';
+import type { OctopushWaConfig } from './octopush.ts';
 import { legacyDbProvider } from '../../db/deployment-guard.ts';
 
 /**
@@ -11,7 +13,11 @@ export type WhatsAppConfig = { phoneNumberId: string; accessToken: string; linkT
 export type ProductionConfig = {
   databaseUrl: string; production: boolean; publicOrigin: string;
   hashKey: string; encryptionKeyHex: string;
+  /** PSS_WA_PROVIDER=octopush sends the link and the OTP through Octopush WA; whatsapp (Meta) is then null. */
+  octopush?: OctopushWaConfig | null;
   whatsapp: WhatsAppConfig | null; smtp: SmtpDeliveryConfig | null;
+  /** Where the verification code (OTP) goes. PSS_OTP_CHANNEL=EMAIL|WHATSAPP, default WHATSAPP; EMAIL needs the SMTP settings. */
+  otpChannel: 'WHATSAPP' | 'EMAIL';
 };
 
 export class PssConfigError extends Error { readonly field: string; constructor(field: string) { super(`PSS_CONFIGURATION_INVALID:${field}`); this.field = field; this.name = 'PssConfigError'; } }
@@ -46,6 +52,19 @@ export function validateFeatureDatabaseUrl(raw: string | undefined, production: 
   if (!['127.0.0.1', 'localhost'].includes(url.hostname)) throw new PssConfigError('DATABASE_URL_PSS');
   if (production ? database !== PRODUCTION_DATABASE || url.port !== '3307' : !/^kkisi_pss(_test)?$/.test(database)) throw new PssConfigError('DATABASE_URL_PSS');
   return url.href;
+}
+
+/** Whether a WhatsApp OTP can be sent at all (Meta may be configured without an OTP template). */
+export const whatsappOtpConfigured = (config: Pick<ProductionConfig, 'octopush' | 'whatsapp'>): boolean => !!(config.octopush?.otpContentId || config.whatsapp?.otpTemplate);
+
+/** Everything is required: a broken Octopush setup never falls back to Meta. */
+function octopushConfig(env: Env): OctopushWaConfig {
+  const connection = octopushConnection(env);
+  if ('invalid' in connection) throw new PssConfigError(connection.invalid);
+  const linkContentId = (env.OWA_CONTENT_ID ?? '').trim(), otpContentId = (env.OWA_OTP_CONTENT_ID ?? '').trim();
+  if (!isUuid(linkContentId)) throw new PssConfigError('OWA_CONTENT_ID');
+  if (!isUuid(otpContentId) || otpContentId === linkContentId) throw new PssConfigError('OWA_OTP_CONTENT_ID');
+  return { ...connection, linkContentId, otpContentId };
 }
 
 function whatsappConfig(env: Env): WhatsAppConfig | null {
@@ -85,7 +104,13 @@ export function loadProductionConfig(env: Env = process.env): ProductionConfig {
   const hashKey = env.PSS_HASH_KEY ?? '', encryptionKeyHex = env.PSS_ENCRYPTION_KEY ?? '';
   if (!HEX64.test(hashKey)) throw new PssConfigError('PSS_HASH_KEY');
   if (!HEX64.test(encryptionKeyHex) || encryptionKeyHex === hashKey) throw new PssConfigError('PSS_ENCRYPTION_KEY');
-  const whatsapp = whatsappConfig(env), smtp = smtpConfig(env);
-  if (!whatsapp && !smtp && production) throw new PssConfigError('PSS_DELIVERY');
-  return { databaseUrl: validateFeatureDatabaseUrl(env.DATABASE_URL_PSS, production, env), production, publicOrigin: origin.origin, hashKey, encryptionKeyHex, whatsapp, smtp };
+  const provider = (env.PSS_WA_PROVIDER ?? 'meta').trim().toLowerCase();
+  if (provider !== 'meta' && provider !== 'octopush') throw new PssConfigError('PSS_WA_PROVIDER');
+  const octopush = provider === 'octopush' ? octopushConfig(env) : null;
+  const whatsapp = octopush ? null : whatsappConfig(env), smtp = smtpConfig(env);
+  if (!octopush && !whatsapp && !smtp && production) throw new PssConfigError('PSS_DELIVERY');
+  const otpChannel = (env.PSS_OTP_CHANNEL ?? 'WHATSAPP').trim().toUpperCase();
+  if (otpChannel !== 'WHATSAPP' && otpChannel !== 'EMAIL') throw new PssConfigError('PSS_OTP_CHANNEL');
+  if (otpChannel === 'EMAIL' && !smtp) throw new PssConfigError('PSS_OTP_CHANNEL');
+  return { databaseUrl: validateFeatureDatabaseUrl(env.DATABASE_URL_PSS, production, env), production, publicOrigin: origin.origin, hashKey, encryptionKeyHex, octopush, whatsapp, smtp, otpChannel };
 }
