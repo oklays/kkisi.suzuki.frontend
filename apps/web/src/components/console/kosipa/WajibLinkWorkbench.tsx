@@ -23,7 +23,8 @@ async function post<T>(path: string, csrf: string, body: unknown): Promise<T> {
 }
 const message = (code: string) => code === 'FORBIDDEN' ? 'Akun ini tidak memiliki izin untuk tindakan tersebut.' : code === 'CSRF' ? 'Sesi berubah. Muat ulang halaman lalu coba lagi.' : 'Layanan belum dapat dihubungi. Coba lagi beberapa saat lagi.';
 
-export function WajibLinkWorkbench({ link, csrfToken, canList, canExport, options }: { link: string; csrfToken: string; canList: boolean; canExport: boolean; options: { sections: string[]; locations: string[] } | null }) {
+export function WajibLinkWorkbench({ link, csrfToken, canList, canExport, gatewayOnly = false, options }: { link: string; csrfToken: string; canList: boolean; canExport: boolean;
+  /** The configured gateway sends personal links itself: the wa.me buttons and the shared-link text are not offered beside it. */ gatewayOnly?: boolean; options: { sections: string[]; locations: string[] } | null }) {
   const [template, setTemplate] = useState(DEFAULT_WAJIB_MESSAGE);
   const [live, setLive] = useState('');
   const [copied, setCopied] = useState(false);
@@ -40,18 +41,18 @@ export function WajibLinkWorkbench({ link, csrfToken, canList, canExport, option
     <div className="wl-grid">
       <section className="mform-group wl-link" aria-labelledby="wl-link-title">
         <header><h2 id="wl-link-title">Link pengajuan</h2></header>
-        <label className="wl-field"><span>Link untuk semua anggota</span>
+        <label className="wl-field"><span>{gatewayOnly ? 'Link umum (anggota harus login)' : 'Link untuk semua anggota'}</span>
           <input readOnly value={link} onFocus={(e) => e.target.select()} aria-describedby="wl-link-help" data-testid="wl-link" /></label>
-        <small id="wl-link-help">Membuka halaman Simpanan Wajib di aplikasi S-MART; anggota masuk dengan akunnya sendiri.</small>
+        <small id="wl-link-help">Membuka halaman Simpanan Wajib di aplikasi S-MART; anggota masuk dengan akunnya sendiri.{gatewayOnly && ' Ini bukan link pribadi yang dikirim lewat WhatsApp di bawah.'}</small>
         <div className="wl-actions">
           <button type="button" className="wl-btn" onClick={() => void copy()} data-done={copied}>{copied ? <Check size={15} aria-hidden="true" /> : <Copy size={15} aria-hidden="true" />}{copied ? 'Tersalin' : 'Salin link'}</button>
-          <a className={`wl-btn wl-btn-wa${templateError ? ' is-disabled' : ''}`} href={templateError ? undefined : waMeUrl(text) ?? undefined} target="_blank" rel="noopener noreferrer"
-            aria-disabled={!!templateError} onClick={(e) => { if (templateError) { e.preventDefault(); return; } event({ event: 'share' }); }}><MessageCircle size={15} aria-hidden="true" />Kirim via WhatsApp</a>
+          {!gatewayOnly && <a className={`wl-btn wl-btn-wa${templateError ? ' is-disabled' : ''}`} href={templateError ? undefined : waMeUrl(text) ?? undefined} target="_blank" rel="noopener noreferrer"
+            aria-disabled={!!templateError} onClick={(e) => { if (templateError) { e.preventDefault(); return; } event({ event: 'share' }); }}><MessageCircle size={15} aria-hidden="true" />Kirim via WhatsApp</a>}
         </div>
         <p className="wl-live" role="status" aria-live="polite">{live}</p>
       </section>
 
-      <section className="mform-group wl-message" aria-labelledby="wl-msg-title">
+      {!gatewayOnly && <section className="mform-group wl-message" aria-labelledby="wl-msg-title">
         <header><h2 id="wl-msg-title">Pesan WhatsApp</h2>
           <button type="button" className="mform-link" onClick={() => setTemplate(DEFAULT_WAJIB_MESSAGE)} disabled={template === DEFAULT_WAJIB_MESSAGE}><RotateCcw size={14} aria-hidden="true" />Kembalikan bawaan</button></header>
         <label className="wl-field"><span>Teks pesan <em>{'{link}'}</em> diganti dengan link</span>
@@ -60,16 +61,16 @@ export function WajibLinkWorkbench({ link, csrfToken, canList, canExport, option
         {templateError && <p id="wl-msg-error" className="wl-error" role="alert">{templateError}</p>}
         <h3 className="wl-preview-title">Pratinjau</h3>
         <div className="wl-preview" data-testid="wl-preview">{text}</div>
-      </section>
+      </section>}
 
-      {canList && <MemberPanel csrfToken={csrfToken} text={text} templateError={templateError} canExport={canExport} options={options} template={template} event={event} />}
+      {canList && <MemberPanel csrfToken={csrfToken} text={text} templateError={templateError} canExport={canExport} gatewayOnly={gatewayOnly} options={options} template={template} event={event} />}
     </div>
   );
 }
 
 type Seen = Map<number, WhatsAppStatus>;
-function MemberPanel({ csrfToken, text, template, templateError, canExport, options, event }: {
-  csrfToken: string; text: string; template: string; templateError: string | null; canExport: boolean; options: { sections: string[]; locations: string[] } | null; event: (b: Record<string, unknown>) => void;
+function MemberPanel({ csrfToken, text, template, templateError, canExport, gatewayOnly, options, event }: {
+  csrfToken: string; text: string; template: string; templateError: string | null; canExport: boolean; gatewayOnly: boolean; options: { sections: string[]; locations: string[] } | null; event: (b: Record<string, unknown>) => void;
 }) {
   const [draft, setDraft] = useState<WajibLinkFilter>(EMPTY_FILTER);
   const [filter, setFilter] = useState<WajibLinkFilter>(EMPTY_FILTER);
@@ -199,15 +200,15 @@ function MemberPanel({ csrfToken, text, template, templateError, canExport, opti
         <div className="wl-actions">
           {list && list.total > 0 && !(selection.mode === 'filter' && selection.excluded.length === 0) && <button type="button" className="mform-link" onClick={selectFiltered} data-testid="wl-select-filtered"><ListChecks size={14} aria-hidden="true" />Pilih semua hasil filter ({list.total.toLocaleString('id-ID')} anggota)</button>}
           {count > 0 && <button type="button" className="mform-link" onClick={() => { setSelection(clearSelection()); setAnnounce('Pilihan dibatalkan.'); }}><X size={14} aria-hidden="true" />Batalkan pilihan</button>}
-          {count > 0 && <button type="button" className="wl-btn wl-btn-wa" disabled={!!templateError || queueBusy || (!!queue && !queue.done)} onClick={() => void begin(selection, count)}><MessageCircle size={15} aria-hidden="true" />Mulai kirim via WhatsApp</button>}
+          {count > 0 && !gatewayOnly && <button type="button" className="wl-btn wl-btn-wa" disabled={!!templateError || queueBusy || (!!queue && !queue.done)} onClick={() => void begin(selection, count)}><MessageCircle size={15} aria-hidden="true" />Mulai kirim via WhatsApp</button>}
           {count > 0 && canExport && <button type="button" className="wl-btn" disabled={!!templateError || exporting} onClick={() => void exportCsv()}><Download size={15} aria-hidden="true" />{exporting ? 'Menyiapkan…' : 'Ekspor CSV'}</button>}
         </div>
       </div>
-      <WajibBlastPanel csrfToken={csrfToken} selection={selection} count={count} template={template} templateError={templateError} onFinished={() => setReload((n) => n + 1)} />
+      <WajibBlastPanel prominent={gatewayOnly} csrfToken={csrfToken} selection={selection} count={count} template={template} templateError={templateError} onFinished={() => setReload((n) => n + 1)} />
       <p className="wl-live" aria-live="polite">{announce}</p>
       {error && <p className="wl-error" role="alert">{error}</p>}
 
-      {queue && (
+      {queue && !gatewayOnly && (
         <div className="wl-queue" role="region" aria-labelledby="wl-queue-title">
           <header><h3 id="wl-queue-title">Antrian kirim WhatsApp</h3>
             <span aria-live="polite" data-testid="wl-progress">{Math.min(queue.position, queue.total)}/{queue.total} · {queue.sent} terkirim · {queue.skipped} dilewati</span></header>
@@ -235,7 +236,7 @@ function MemberPanel({ csrfToken, text, template, templateError, canExport, opti
             <caption className="wl-sr">Daftar anggota aktif, halaman {list.page} dari {list.pageCount}</caption>
             <thead><tr>
               <th scope="col" className="wl-cb"><input ref={header} type="checkbox" checked={state === 'all'} aria-checked={state === 'some' ? 'mixed' : state === 'all'} onChange={() => setSelection(togglePage(selection, pageIds))} aria-label="Pilih semua di halaman ini" data-testid="wl-select-page" /></th>
-              <th scope="col">Nama</th><th scope="col">NIK</th><th scope="col">Bagian</th><th scope="col">Lokasi</th><th scope="col" className="num">Simpanan Wajib</th><th scope="col">WhatsApp</th><th scope="col">Status kirim</th><th scope="col"><span className="wl-sr">Aksi</span></th>
+              <th scope="col">Nama</th><th scope="col">NIK</th><th scope="col">Bagian</th><th scope="col">Lokasi</th><th scope="col" className="num">Simpanan Wajib</th><th scope="col">WhatsApp</th><th scope="col">Status kirim</th>{!gatewayOnly && <th scope="col"><span className="wl-sr">Aksi</span></th>}
             </tr></thead>
             <tbody>{list.items.map((m) => (
               <tr key={m.id} data-selected={isSelected(selection, m.id)}>
@@ -247,9 +248,9 @@ function MemberPanel({ csrfToken, text, template, templateError, canExport, opti
                 <td data-label="Simpanan Wajib" className="num">{rupiah(m.wajibAmount)}</td>
                 <td data-label="WhatsApp"><span className="wl-wa" data-state={m.whatsapp} title={m.whatsapp === 'VALID' ? undefined : SKIP_REASON[m.whatsapp]}>{WA_LABEL[m.whatsapp]}</span>{m.maskedPhone && <small>{m.maskedPhone}</small>}</td>
                 <td data-label="Status kirim">{m.lastShare ? <span className="wl-sent" data-state={m.lastShare.outcome}>{SHARE_LABEL[m.lastShare.outcome]} · {when(m.lastShare.at)}</span> : <span className="mform-muted">Belum</span>}</td>
-                <td data-label="Aksi">{m.whatsapp === 'VALID'
+                {!gatewayOnly && <td data-label="Aksi">{m.whatsapp === 'VALID'
                   ? <button type="button" className="mform-link" disabled={!!templateError || queueBusy || (!!queue && !queue.done)} onClick={() => void begin({ mode: 'ids', ids: [m.id] }, 1)}><MessageCircle size={14} aria-hidden="true" />Kirim ke WhatsApp anggota</button>
-                  : <small className="wl-reason">{SKIP_REASON[m.whatsapp]}</small>}</td>
+                  : <small className="wl-reason">{SKIP_REASON[m.whatsapp]}</small>}</td>}
               </tr>))}</tbody>
           </table>
         </div>

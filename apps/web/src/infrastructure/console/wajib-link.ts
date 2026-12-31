@@ -43,6 +43,11 @@ export class PrismaWajibLinkStatusReader implements WajibLinkStatusReader {
     }
     return out;
   }
+  async queuedSince(since: Date) {
+    const [row] = await this.db.$queryRaw<{ n: bigint | number }[]>(Prisma.sql`SELECT COUNT(*) AS n FROM console_audit_event
+      WHERE subject_type = 'member' AND action = 'kosipa.wajib_link.queued' AND occurred_at >= ${since}`);
+    return Number(row?.n ?? Number.NaN);
+  }
 }
 
 /** Ports, or null when KOSIPA reads (console store included) are not configured. */

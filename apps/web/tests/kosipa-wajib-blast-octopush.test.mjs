@@ -100,12 +100,12 @@ test('gateway: a lost or 5xx answer is repeated once with the same key, never mo
 
 // ------------------------------------------------------------------------------------------------------- blast run
 const actor = { userId: 7, capabilities: new Set(['kosipa.savings.view', 'kosipa.member.view']), requestId: 'test' };
-function run(gateway, { last = new Map(), issueError = null } = {}) {
+function run(gateway, { last = new Map(), issueError = null, queued = 0, members = [12] } = {}) {
   const log = [];
   const ports = {
     blast: { ...wajibBlastPorts(ENV), gateway, throttle: undefined, pauseMs: 0 },
-    reader: { batch: async () => [{ id: 12, name: 'Budi', nik: 'SYN12', phone: '0812-3456-7890' }] },
-    status: { lastOutcomes: async () => last },
+    reader: { batch: async () => members.map((id) => ({ id, name: 'Budi', nik: `SYN${id}`, phone: '0812-3456-7890' })) },
+    status: { lastOutcomes: async () => last, queuedSince: async (since) => { log.push(['since', since.toISOString()]); if (queued instanceof Error) throw queued; return queued; } },
     audit: { append: async (e) => { log.push(['audit', e.action, e.detail]); } }, now: () => new Date('2027-01-06T10:41:00Z'),
   };
   const issuer = {
@@ -143,7 +143,7 @@ test('blast: no consent = no link issued (the earlier link survives); a refused 
   const down = run(refuse('/messages', 409, 'SENDER_NOT_READY').gateway);
   const failed = await down.send();
   assert.deepEqual([failed.results[0].outcome, failed.halted], ['FAILED', 'OWA_SENDER_NOT_READY']);
-  assert.deepEqual(down.log.filter((l) => l[0] !== 'audit').map((l) => l[0]), ['issue', 'delivered', 'revoke']);
+  assert.deepEqual(down.log.filter((l) => l[0] !== 'audit' && l[0] !== 'since').map((l) => l[0]), ['issue', 'delivered', 'revoke']);
 
   const badKey = run(refuse('/contacts', 401, 'UNAUTHENTICATED').gateway);
   assert.equal((await badKey.send()).halted, 'OWA_UNAUTHENTICATED');
@@ -160,6 +160,40 @@ test('blast: the shared link is not offered and is rejected; status explains a m
   assert.deepEqual([status.available, status.secureOnly, status.mode], [true, true, 'TEMPLATE']);
   assert.deepEqual(await wajibBlastStatus(r.ports, actor, link, { unavailable: 'UNCONFIGURED' }), { available: false, reason: 'SECURE_UNCONFIGURED' });
   await assert.rejects(sendWajibBlastBatch(r.ports, actor, { ...r.body, linkKind: 'SHARED', text: 'Buka {link}' }, link, { issuer: r.issuer }), { code: 'BLAST_TEMPLATE_UNSUPPORTED' });
+});
+
+test('blast: at most 500 links per rolling 24 h, whatever the officer selects; an unreadable count sends nothing', async () => {
+  const link = 'https://example.test/simpanan-wajib';
+  const near = run(fake().gateway, { queued: 498, members: [12, 13, 14] });
+  assert.deepEqual((await wajibBlastStatus(near.ports, actor, link, { issuer: near.issuer })).quota, { max: 500, left: 2 });
+  const result = await near.send();
+  assert.deepEqual([result.results.map((r) => [r.id, r.outcome]), result.halted, result.done], [[[12, 'QUEUED'], [13, 'QUEUED']], 'DAILY_LINK_LIMIT', false]);
+  assert.equal(near.log.filter((l) => l[0] === 'issue').length, 2, 'no link is issued (and none revoked) for the member beyond the limit');
+  assert.equal(near.log.find((l) => l[0] === 'since')[1], '2027-01-05T10:41:00.000Z');
+
+  const full = fake();
+  assert.deepEqual([(await run(full.gateway, { queued: 512 }).send()).results, full.calls.length], [[], 0]);
+  for (const queued of [new Error('db down'), Number.NaN]) {
+    const unknown = fake(), r = run(unknown.gateway, { queued });
+    assert.deepEqual((await wajibBlastStatus(r.ports, actor, link, { issuer: r.issuer })).quota, { max: 500, left: null });
+    await assert.rejects(r.send(), { code: 'BLAST_QUOTA_UNKNOWN' });
+    assert.equal(unknown.calls.length, 0);
+  }
+});
+
+test('blast: on the next day members whose link still works are skipped, unless the officer asks to resend', async () => {
+  const last = (at) => new Map([[12, { outcome: 'QUEUED', at }]]);
+  const next = run(fake().gateway, { last: last('2027-01-04T10:00:00Z') });
+  assert.equal((await next.send()).results[0].reason, 'LINK_ACTIVE');
+  assert.ok(!next.log.some((l) => l[0] === 'issue'));
+  next.body.resend = true;
+  assert.equal((await next.send()).results[0].outcome, 'QUEUED');
+  assert.equal((await run(fake().gateway, { last: last('2026-12-30T10:00:00Z') }).send()).results[0].outcome, 'QUEUED', 'an expired link may be replaced');
+});
+
+test('the page offers no wa.me button beside the Octopush panel', () => {
+  const source = readFileSync(new URL('../src/components/console/kosipa/WajibLinkWorkbench.tsx', import.meta.url), 'utf8');
+  for (const guarded of ["{!gatewayOnly && <a className={`wl-btn wl-btn-wa", '{!gatewayOnly && <section className="mform-group wl-message"', '{count > 0 && !gatewayOnly && <button type="button" className="wl-btn wl-btn-wa"', '{queue && !gatewayOnly && (', '{!gatewayOnly && <td data-label="Aksi">']) assert.ok(source.includes(guarded), guarded);
 });
 
 test('the Octopush key never reaches client code', () => {

@@ -195,11 +195,14 @@ export const BLAST_BUTTON_TEXT = 'Ajukan Kenaikan';
 export const BLAST_BATCH_MAX = 10;
 /** A member whose link was sent or queued this recently is skipped unless the admin explicitly asks to send again. */
 export const BLAST_RESEND_WINDOW_MS = 24 * 60 * 60 * 1000;
+/** Personal links per rolling 24 h through a gateway whose sender limit (1000) is shared with the OTP: every link needs room for at least one code. */
+export const BLAST_DAILY_LINK_MAX = 500;
 export type BlastOutcome = 'SENT' | 'QUEUED' | 'FAILED' | 'SKIPPED';
-export type BlastSkipReason = 'EMPTY' | 'INVALID' | 'RECENT' | 'NOT_TEST_RECIPIENT';
+export type BlastSkipReason = 'EMPTY' | 'INVALID' | 'RECENT' | 'LINK_ACTIVE' | 'NOT_TEST_RECIPIENT';
 export const BLAST_SKIP_REASON: Record<BlastSkipReason, string> = {
   ...SKIP_REASON,
   RECENT: 'Link sudah dikirim atau diantrekan dalam 24 jam terakhir',
+  LINK_ACTIVE: 'Link pribadi yang dikirim sebelumnya masih berlaku',
   NOT_TEST_RECIPIENT: 'Bukan nomor uji (mode uji aktif di server)',
 };
 
