@@ -10,7 +10,7 @@ import type { ProductionSecureLinkService } from '../public-savings/production/s
  */
 type Env = Record<string, string | undefined>;
 /** Refusals that concern one member; anything else (service off, database down) stops the run. */
-const MEMBER_REFUSALS = new Set(['PENDING_CONFLICT', 'ASSISTED_REQUIRED', 'MEMBER_INACTIVE', 'MEMBER_UNAVAILABLE', 'CONTACT_MISSING', 'CONTACT_PHONE_MISSING', 'INVALID_INPUT']);
+const MEMBER_REFUSALS = new Set(['PENDING_CONFLICT', 'ASSISTED_REQUIRED', 'MEMBER_INACTIVE', 'MEMBER_UNAVAILABLE', 'CONTACT_MISSING', 'CONTACT_PHONE_MISSING', 'CONTACT_NOT_OPTED_IN', 'CONTACT_OPTED_OUT', 'INVALID_INPUT']);
 
 export type SecureOperator = { actorRef: string; branch: string };
 /** Issuer over a secure link service; exported for tests. */
@@ -59,9 +59,9 @@ export async function secureBlastAccess(request: Request, env: Env = process.env
   const operator = await secureOperator(request, env, readOnly);
   if (typeof operator === 'string') return { unavailable: operator };
   try {
-    const [{ productionSecureLinkService }, { loadProductionConfig }] = await Promise.all([import('../public-savings/production/runtime.ts'), import('../public-savings/production/config.ts')]);
+    const [{ productionSecureLinkService }, { loadProductionConfig, whatsappOtpConfigured }] = await Promise.all([import('../public-savings/production/runtime.ts'), import('../public-savings/production/config.ts')]);
     const config = loadProductionConfig(env);
-    if (!config.whatsapp?.otpTemplate) return { unavailable: 'UNCONFIGURED' };
+    if (!(config.otpChannel === 'EMAIL' ? config.smtp : whatsappOtpConfigured(config))) return { unavailable: 'UNCONFIGURED' };
     return { issuer: secureLinkIssuer(productionSecureLinkService(env), config.publicOrigin, operator) };
   } catch {
     return { unavailable: 'UNCONFIGURED' };

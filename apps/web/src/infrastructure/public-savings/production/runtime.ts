@@ -6,11 +6,12 @@ import { createSmtpDeliveryProvider } from '../smtp-provider.ts';
 import { loadProductionConfig, type Env } from './config.ts';
 import { createLegacyReader } from './legacy.ts';
 import { createProductionSecureLinkService, type IntakePort, type ProductionSecureLinkService } from './service.ts';
+import { createOctopushSender } from './octopush.ts';
 import { createWhatsAppSender } from './whatsapp.ts';
 
 /**
  * Production wiring: existing KOSIPA reader for legacy facts, the live member intake (writer nxkreq, ownership `member.intake`) for the
- * request row with remarks SECURE_LINK, WhatsApp Cloud API and SMTP from the environment. One instance per process.
+ * request row with remarks SECURE_LINK, WhatsApp (Octopush WA or Meta Cloud API) and SMTP from the environment. One instance per process.
  */
 export function intakeBridge(env: Env = process.env): IntakePort {
   return {
@@ -38,7 +39,7 @@ export function productionSecureLinkService(env: Env = process.env): ProductionS
   holder.kkisiSecureLink = createProductionSecureLinkService({
     // Demo email override disabled: withDemoEmail(createLegacyReader(prisma), env.PSS_DEMO_OTP_EMAIL)
     config, legacy: createLegacyReader(prisma), intake: intakeBridge(env),
-    whatsapp: config.whatsapp ? createWhatsAppSender(config.whatsapp) : null,
+    whatsapp: config.octopush ? createOctopushSender(config.octopush) : config.whatsapp ? createWhatsAppSender(config.whatsapp) : null,
     email: config.smtp ? createSmtpDeliveryProvider(config.smtp) : null,
     intakeEnabled: () => env.PSS_INTAKE_ENABLED !== '0',
   });

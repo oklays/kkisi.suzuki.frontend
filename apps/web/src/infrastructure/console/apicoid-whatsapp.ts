@@ -1,5 +1,6 @@
 import { WindowThrottle } from '@koperasi/application/kosipa/report-export';
 import { createMetaBlastGateway, metaBlastConfig } from './meta-whatsapp-blast.ts';
+import { createOctopushBlastGateway, octopushBlastConfig } from './octopush-whatsapp-blast.ts';
 import { BlastGatewayError, type BlastMessage, type BlastTemplateInfo, type WajibBlastPorts, type WhatsAppBlastGateway } from '@koperasi/application/kosipa/wajib-link';
 
 /**
@@ -10,7 +11,8 @@ import { BlastGatewayError, type BlastMessage, type BlastTemplateInfo, type Waji
  *
  * Env (all fail closed: anything missing or malformed = blast unavailable):
  *   KOSIPA_WA_BLAST_ENABLED=true
- *   KOSIPA_WA_BLAST_PROVIDER=apicoid | meta        default apicoid; meta = straight to the Cloud API (meta-whatsapp-blast.ts, its own env)
+ *   KOSIPA_WA_BLAST_PROVIDER=apicoid | meta | octopush   default apicoid; meta = straight to the Cloud API (meta-whatsapp-blast.ts);
+ *                                                  octopush = Octopush WA gateway, personal links only (octopush-whatsapp-blast.ts)
  *   APICOID_API_KEY=apic_...                       Developers -> API Keys
  *   APICOID_WA_SENDER=628197643968                 sender number (must be connected in api.co.id)
  *   APICOID_WAJIB_TEMPLATE=kkisi_kenaikan_simpanan_wajib   APICOID_WAJIB_TEMPLATE_LANG=id
@@ -156,13 +158,14 @@ let singleton: { key: string; gateway: WhatsAppBlastGateway } | null = null;
 export function wajibBlastPorts(env: Env = process.env): WajibBlastPorts | null {
   const policy = blastPolicy(env);
   if (!policy) return null;
-  const meta = metaBlastConfig(env), apicoid = meta ? null : apiCoIdConfig(env);
-  if (!meta && !apicoid) return null;
-  const key = JSON.stringify(meta ?? apicoid);
-  if (!singleton || singleton.key !== key) singleton = { key, gateway: meta ? createMetaBlastGateway(meta) : createApiCoIdGateway(apicoid!) };
+  const octopush = octopushBlastConfig(env), meta = metaBlastConfig(env), apicoid = apiCoIdConfig(env);
+  if (!octopush && !meta && !apicoid) return null;
+  const key = JSON.stringify(octopush ?? meta ?? apicoid);
+  if (!singleton || singleton.key !== key) singleton = { key, gateway: octopush ? createOctopushBlastGateway(octopush) : meta ? createMetaBlastGateway(meta) : createApiCoIdGateway(apicoid!) };
   return {
     gateway: singleton.gateway,
-    channel: meta ? 'meta' : 'api_co_id',
+    channel: octopush ? 'octopush' : meta ? 'meta' : 'api_co_id',
+    ...(octopush ? { secureOnly: true } : {}),
     mayBlast: (userId) => policy.allowedUserIds === null || policy.allowedUserIds.has(userId),
     testRecipients: policy.testRecipients,
     throttle: blastThrottle,

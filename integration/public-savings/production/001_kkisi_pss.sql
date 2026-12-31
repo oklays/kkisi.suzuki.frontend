@@ -84,7 +84,7 @@ CREATE TABLE IF NOT EXISTS pss_delivery (
   link_id      CHAR(32)        NOT NULL,
   kind         VARCHAR(12)     NOT NULL,                  -- LINK | OTP | CONFIRMATION
   channel      VARCHAR(10)     NOT NULL,                  -- WHATSAPP | EMAIL
-  status       VARCHAR(10)     NOT NULL,                  -- SENT | FAILED
+  status       VARCHAR(10)     NOT NULL,                  -- SENT | QUEUED | FAILED
   provider_ref VARCHAR(128)    NULL,
   error        VARCHAR(64)     NULL,
   created_ms   BIGINT          NOT NULL,

@@ -11,6 +11,8 @@ const UNAVAILABLE: Record<string, string> = {
   NOT_ALLOWED: 'Akun ini belum termasuk daftar petugas yang boleh mengirim otomatis.',
   GATEWAY_UNAVAILABLE: 'Layanan WhatsApp API sedang tidak dapat dihubungi. Coba lagi beberapa saat lagi.',
   TEMPLATE_UNSUPPORTED: 'Template WhatsApp sudah disetujui tetapi isinya tidak cocok dengan link ini (variabel atau tombol URL). Hubungi administrator sistem.',
+  SECURE_UNCONFIGURED: 'Pengiriman lewat Octopush WA hanya untuk link pribadi, tetapi link pribadi atau pengiriman OTP belum dikonfigurasi di server.',
+  SECURE_NOT_ALLOWED: 'Pengiriman lewat Octopush WA hanya untuk link pribadi, dan akun ini belum diberi izin membuat link pribadi.',
 };
 const ERRORS: Record<string, string> = {
   FORBIDDEN: 'Akun ini tidak memiliki izin untuk mengirim otomatis.',
@@ -28,10 +30,17 @@ const HALTED: Record<string, string> = {
   TIMEOUT: 'WhatsApp API tidak menjawab tepat waktu', UNREACHABLE: 'WhatsApp API tidak dapat dihubungi', HTTP_401: 'API key ditolak', HTTP_403: 'API key tidak punya akses',
   HTTP_429: 'batas kirim WhatsApp API tercapai', SENDER_NOT_CONNECTED: 'nomor pengirim tidak terhubung di api.co.id',
   META_132001: 'Meta tidak menemukan template untuk bahasa yang dipilih (132001). Periksa akun pengirim, nama template, dan bahasa sebelum mencoba lagi',
+  OWA_SENDER_NOT_READY: 'nomor pengirim di Octopush WA belum siap (periksa koneksinya)',
+  OWA_CONTENT_NOT_APPROVED: 'konten di Octopush WA belum atau tidak lagi disetujui',
+  OWA_UNAUTHENTICATED: 'API key Octopush WA ditolak', OWA_FORBIDDEN: 'API key Octopush WA tidak punya akses', OWA_RATE_LIMITED: 'batas permintaan Octopush WA tercapai',
+  OWA_INVALID_INPUT: 'Octopush WA menolak isian (periksa ID pengirim, ID konten, dan variabelnya)',
   ACTIVATION_BLOCKED: 'pembuatan link pribadi sedang dinonaktifkan (intake OFF)', SECURE_LINK_UNAVAILABLE: 'layanan link pribadi tidak dapat dihubungi',
 };
 /** api.co.id answers NotFound ("Customer not found") when a free-form message goes to a number that never wrote to the sender. */
-const GATEWAY_REASON: Record<string, string> = { APICOID_NOTFOUND: 'Anggota belum pernah chat ke nomor koperasi, jadi pesan tanpa template tidak bisa dikirim (tunggu template disetujui)' };
+const GATEWAY_REASON: Record<string, string> = {
+  APICOID_NOTFOUND: 'Anggota belum pernah chat ke nomor koperasi, jadi pesan tanpa template tidak bisa dikirim (tunggu template disetujui)',
+  OWA_CONSENT_REQUIRED: 'Belum ada persetujuan kategori Layanan di Octopush WA', OWA_RECIPIENT_SUPPRESSED: 'Anggota meminta tidak dikirimi (daftar tahan di Octopush WA)',
+};
 const reasonText = (r?: string) => (r && r in BLAST_SKIP_REASON ? BLAST_SKIP_REASON[r as BlastSkipReason] : r && r in SECURE_REFUSAL ? `Link pribadi tidak dibuat: ${SECURE_REFUSAL[r]}` : r ? GATEWAY_REASON[r] ?? `Ditolak WhatsApp API (${r})` : '');
 const SECURE_OFF: Record<string, string> = {
   UNCONFIGURED: 'Link pribadi atau pengiriman OTP WhatsApp belum dikonfigurasi di server.',
@@ -42,7 +51,7 @@ const SECURE_OFF: Record<string, string> = {
 const fill = (text: string, deadline: string) => text.replace(/\{\{\s*1\s*\}\}/g, '[nama anggota]').replace(/\{\{\s*2\s*\}\}/g, deadline || '[batas pengajuan]');
 const deadlineLabel = (v: string) => (v ? `${new Intl.DateTimeFormat('id-ID', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(`${v}T00:00:00Z`))}, 23.59` : '');
 
-type Run = { total: number; position: number; sent: number; failed: number; skipped: number; issues: BlastResult[]; running: boolean; halted: string | null; done: boolean };
+type Run = { total: number; position: number; sent: number; queued: number; failed: number; skipped: number; issues: BlastResult[]; running: boolean; halted: string | null; done: boolean };
 
 export function WajibBlastPanel({ csrfToken, selection, count, template, templateError, onFinished }: {
   csrfToken: string; selection: Selection; count: number; template: string; templateError: string | null; onFinished: () => void;
@@ -66,7 +75,8 @@ export function WajibBlastPanel({ csrfToken, selection, count, template, templat
   if (!status.available) return <p className="wl-blast-off" data-testid="wl-blast-off">{UNAVAILABLE[status.reason]}</p>;
 
   const today = wibDate(new Date());
-  const secure = kind === 'SECURE' && status.secure.available ? status.secure : null;
+  const secureOnly = !!status.secureOnly;
+  const secure = (secureOnly || kind === 'SECURE') && status.secure.available ? status.secure : null;
   const mode = secure ? secure.mode : status.mode;
   const deadlineMissing = !secure && status.needsDeadline && (!deadline || deadline < today);
   const blocked = count === 0 || !!templateError || deadlineMissing || !!run?.running;
@@ -74,7 +84,7 @@ export function WajibBlastPanel({ csrfToken, selection, count, template, templat
   async function start() {
     if (!status?.available || blocked) return;
     setConfirming(false); setError(''); stop.current = false;
-    let state: Run = { total: count, position: 0, sent: 0, failed: 0, skipped: 0, issues: [], running: true, halted: null, done: false };
+    let state: Run = { total: count, position: 0, sent: 0, queued: 0, failed: 0, skipped: 0, issues: [], running: true, halted: null, done: false };
     setRun(state);
     let cursor = 0;
     try {
@@ -86,9 +96,10 @@ export function WajibBlastPanel({ csrfToken, selection, count, template, templat
         cursor = batch.cursor;
         state = { ...state, position: state.position + batch.results.length,
           sent: state.sent + batch.results.filter((x) => x.outcome === 'SENT').length,
+          queued: state.queued + batch.results.filter((x) => x.outcome === 'QUEUED').length,
           failed: state.failed + batch.results.filter((x) => x.outcome === 'FAILED').length,
           skipped: state.skipped + batch.results.filter((x) => x.outcome === 'SKIPPED').length,
-          issues: [...state.issues, ...batch.results.filter((x) => x.outcome !== 'SENT')].slice(-300), halted: batch.halted, done: batch.done };
+          issues: [...state.issues, ...batch.results.filter((x) => x.outcome === 'FAILED' || x.outcome === 'SKIPPED')].slice(-300), halted: batch.halted, done: batch.done };
         setRun(state);
         if (batch.done || batch.halted || batch.results.length === 0) break;
       }
@@ -110,16 +121,17 @@ export function WajibBlastPanel({ csrfToken, selection, count, template, templat
     <div className="wl-blast" role="region" aria-labelledby="wl-blast-title" data-testid="wl-blast">
       <header>
         <h3 id="wl-blast-title">Kirim otomatis lewat WhatsApp API</h3>
-        <span className="wl-mode" data-mode={mode}>{mode === 'TEMPLATE' ? 'Template disetujui' : secure ? 'Pesan bertombol (template belum disetujui)' : 'Pesan dari kolom teks'}</span>
+        <span className="wl-mode" data-mode={mode}>{secureOnly ? 'Konten Octopush WA' : mode === 'TEMPLATE' ? 'Template disetujui' : secure ? 'Pesan bertombol (template belum disetujui)' : 'Pesan dari kolom teks'}</span>
       </header>
       <p className="wl-blast-note">
         Dikirim dari nomor koperasi <strong>{status.sender}</strong> ke setiap anggota terpilih yang nomornya valid, satu per satu; tidak perlu membuka WhatsApp.
+        {secureOnly && <> Pesan masuk antrean dulu dan keluar mengikuti batas pengirim di Octopush WA. Pesan yang masih antre setelah 24 jam dibatalkan, jadi kirim bertahap sesuai batas harian. Kode OTP memakai batas harian yang sama: sisakan sekitar separuhnya, supaya anggota yang membuka link tetap menerima kode. Hanya anggota yang persetujuan kategori Layanannya sudah tercatat di Octopush WA yang dikirimi.</>}
         {!secure && status.mode === 'MESSAGE' && <> Template <code>{status.template?.name ?? '—'}</code> {status.template ? <>masih berstatus <strong>{status.template.status}</strong></> : 'belum ada'}, jadi yang dikirim adalah teks di kolom pesan dengan tombol “{status.buttonText}”. <strong>Aturan WhatsApp: pesan seperti ini hanya sampai ke anggota yang mengirim chat ke nomor koperasi dalam 24 jam terakhir.</strong> Untuk blast ke banyak anggota, tunggu template disetujui Meta.</>}
       </p>
       <fieldset className="wl-kind" disabled={!!run?.running}>
         <legend>Jenis link</legend>
-        <label><input type="radio" name="wl-kind" checked={kind === 'SHARED'} onChange={() => setKind('SHARED')} />Link bersama (anggota masuk dengan akun S-MART)</label>
-        <label><input type="radio" name="wl-kind" checked={kind === 'SECURE'} onChange={() => setKind('SECURE')} disabled={!status.secure.available} data-testid="wl-kind-secure" />Link pribadi tanpa login (berlaku {WAJIB_LINK_DAYS} hari sejak diterbitkan, OTP lewat WhatsApp)</label>
+        <label><input type="radio" name="wl-kind" checked={!secureOnly && kind === 'SHARED'} onChange={() => setKind('SHARED')} disabled={secureOnly} />Link bersama (anggota masuk dengan akun S-MART)</label>
+        <label><input type="radio" name="wl-kind" checked={secureOnly || kind === 'SECURE'} onChange={() => setKind('SECURE')} disabled={!status.secure.available} data-testid="wl-kind-secure" />Link pribadi tanpa login (berlaku {WAJIB_LINK_DAYS} hari sejak diterbitkan, OTP lewat WhatsApp)</label>
         {!status.secure.available && <small>{SECURE_OFF[status.secure.reason]}</small>}
         {secure && <small>Setiap anggota terpilih dibuatkan link pribadi baru (link lama anggota itu dicabut). OTP dikirim ke nomor WhatsApp yang terdaftar di data anggota. Sistem melewati anggota yang nomornya tidak valid, masih memiliki pengajuan terbuka, atau tidak memiliki potongan Wajib aktif. Link yang gagal terkirim langsung dicabut lagi.{secure.mode === 'MESSAGE' && <> Template link pribadi belum disetujui Meta, jadi pesan hanya sampai ke anggota yang chat ke nomor koperasi dalam 24 jam terakhir.</>}</small>}
       </fieldset>
@@ -156,12 +168,14 @@ export function WajibBlastPanel({ csrfToken, selection, count, template, templat
       {run && (
         <div className="wl-blast-run">
           <p aria-live="polite" data-testid="wl-blast-progress">
-            {run.running && <LoaderCircle size={14} className="wl-spin" aria-hidden="true" />} {Math.min(run.position, run.total).toLocaleString('id-ID')}/{run.total.toLocaleString('id-ID')} diproses · {run.sent} terkirim · {run.failed} gagal · {run.skipped} dilewati
+            {run.running && <LoaderCircle size={14} className="wl-spin" aria-hidden="true" />} {Math.min(run.position, run.total).toLocaleString('id-ID')}/{run.total.toLocaleString('id-ID')} diproses · {secureOnly ? <>{run.queued} antre</> : <>{run.sent} terkirim</>} · {run.failed} gagal · {run.skipped} dilewati
           </p>
           <div className="mform-progress-bar" aria-hidden="true"><span style={{ width: `${run.total ? Math.min(100, (run.position / run.total) * 100) : 100}%` }} /></div>
           {run.running && <button type="button" className="wl-btn" onClick={() => { stop.current = true; }}><Square size={14} aria-hidden="true" />Hentikan setelah batch ini</button>}
           {!run.running && run.halted && <p className="wl-error" role="alert">Pengiriman dihentikan: {HALTED[run.halted] ?? `ditolak WhatsApp API (${run.halted})`}. Anggota yang belum diproses tidak dikirimi.</p>}
-          {!run.running && !run.halted && <p className="mform-muted">{run.done ? 'Selesai.' : 'Dihentikan.'} “Terkirim” berarti diterima WhatsApp API; status sampai ke HP anggota dapat dicek di dasbor api.co.id.</p>}
+          {!run.running && !run.halted && <p className="mform-muted">{run.done ? 'Selesai.' : 'Dihentikan.'} {secureOnly
+            ? '“Antre” berarti diterima Octopush WA, belum tentu terkirim. Status kirim dan sampai dapat dicek di riwayat pesan Octopush WA.'
+            : '“Terkirim” berarti diterima WhatsApp API; status sampai ke HP anggota dapat dicek di dasbor api.co.id.'}</p>}
           {failedOrSkipped.length > 0 && <details className="wl-skipped"><summary>Gagal atau dilewati ({failedOrSkipped.length})</summary>
             <ul>{failedOrSkipped.slice(-100).map((l) => <li key={l.id}>{l.name} <small>{l.masked}</small>: {l.outcome === 'FAILED' ? 'Gagal — ' : ''}{reasonText(l.reason)}</li>)}</ul></details>}
           {!run.running && <button type="button" className="mform-link" onClick={() => setRun(null)}><X size={14} aria-hidden="true" />Tutup ringkasan</button>}
