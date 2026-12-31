@@ -46,15 +46,15 @@ export function inventoryDocumentSelection(state: DocumentSelection, action: Doc
 }
 
 export function canEditInventoryDraft(document: StockOpname | undefined, username: string | undefined): boolean {
-  return !!username && !!document?.managed && document.status === 0 && document.createdBy === username;
+  return !!username && !!document?.managed && document.status === 0;
 }
 
 export function canApproveInventoryDraft(document: StockOpname | undefined, username: string | undefined, canSupervise: boolean | undefined): boolean {
-  return !!username && !!document?.managed && document.status === 0 && (document.createdBy === username || !!canSupervise);
+  return canEditInventoryDraft(document, username) && canSupervise === true;
 }
 
 type ImportPlan = { fileName: string; rows: StockOpnameImportRow[]; parseIssues: CountCsvIssue[]; result: StockOpnameImportResult };
-const MAX_VISIBLE_LINES = 300;
+const lineLimits = [25, 50, 100, 200];
 const COUNT_FILE_MAX_BYTES = 800_000;
 
 export function InventoryDraftFields({ date, attempt, disabled }: { date: string; attempt: StockOpnameCreate | null; disabled: boolean }) {
@@ -90,7 +90,13 @@ export function InventoryScreen({ session, capabilities }: { session: PosSession
   const [countMode, setCountMode] = useState<StockOpnameCountMode>("set");
   const [importPlan, setImportPlan] = useState<ImportPlan | null>(null);
   const [lineFilter, setLineFilter] = useState("");
-  const [showAllLines, setShowAllLines] = useState(false);
+  const [lineLimit, setLineLimit] = useState(50);
+  const [linePage, setLinePage] = useState(1);
+  const lineScroll = useRef<HTMLDivElement>(null);
+  function changePage(page: number) {
+    setLinePage(page);
+    lineScroll.current?.scrollTo(0, 0);
+  }
   const searchInput = useRef<HTMLInputElement>(null);
   const quantityInput = useRef<HTMLInputElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -151,7 +157,7 @@ export function InventoryScreen({ session, capabilities }: { session: PosSession
 
   async function selectDocument(id: number) {
     const sequence = ++selectionSequence.current;
-    setError(""); select({ type: "select", id }); setSelectedItem(null); setNewDraft(false); setQuery(""); setImportPlan(null); setLineFilter(""); setShowAllLines(false);
+    setError(""); select({ type: "select", id }); setSelectedItem(null); setNewDraft(false); setQuery(""); setImportPlan(null); setLineFilter(""); changePage(1);
     try {
       const data = await request<{ detail: StockOpnameDetail }>(`stock-opnames?id=${id}`);
       if (selectionSequence.current === sequence) select({ type: "loaded", detail: data.detail });
@@ -231,8 +237,11 @@ export function InventoryScreen({ session, capabilities }: { session: PosSession
 
   const needle = lineFilter.trim().toLowerCase();
   const visibleLines = detail ? (needle ? detail.lines.filter(line => line.name.toLowerCase().includes(needle) || line.barcode.toLowerCase().includes(needle)) : detail.lines) : [];
-  const shownLines = needle || showAllLines ? visibleLines : visibleLines.slice(0, MAX_VISIBLE_LINES);
-  const hiddenLines = visibleLines.length - shownLines.length;
+  const pageCount = Math.max(1, Math.ceil(visibleLines.length / lineLimit));
+  const page = Math.min(linePage, pageCount);
+  const offset = (page - 1) * lineLimit;
+  const shownLines = visibleLines.slice(offset, offset + lineLimit);
+  const cancellable = editable && detail?.document.createdBy === session.userLogin;
 
   return <PosShell session={session} branchName={session.branchName} active="inventory">
     <header className="pos-header inventory-header"><div><h1>Warehouse &amp; Stock Opname</h1><p>Lokasi gudang dan penghitungan fisik barang</p></div><SessionControls session={session} /></header>
@@ -275,7 +284,7 @@ export function InventoryScreen({ session, capabilities }: { session: PosSession
             <div className="inventory-section-title"><div><h2>{detail.document.period}</h2><p className="inventory-document-number">{detail.document.docNo}</p><p>{detail.document.startDate ?? "—"} → {detail.document.endDate ?? "—"} · Dibuat oleh {detail.document.createdBy}</p></div><span className={`inventory-badge ${detail.document.status === 1 ? "approved" : ""}`}>{detail.document.status === 1 ? "Disetujui" : "Draft"}</span></div>
             {detail.document.remarks && <p className="inventory-remarks">{detail.document.remarks}</p>}
             {!detail.document.managed && <p className="inventory-notice">Dokumen dari aplikasi lama hanya dapat dilihat. Lanjutkan perubahannya di aplikasi yang membuat dokumen tersebut.</p>}
-            {detail.document.managed && detail.document.status === 0 && !editable && <p className="inventory-notice">Draft ini dibuat oleh {detail.document.createdBy} dan hanya dapat diubah oleh pembuatnya.{approvable && " Sebagai supervisor, Anda dapat memeriksa hasil hitung lalu menyetujuinya."}</p>}
+            {editable && !approvable && <p className="inventory-notice">Hanya supervisor atau administrator yang dapat menyetujui hasil hitung dan memperbarui stok.</p>}
             <div className="inventory-tools">
               {detail.lines.length > 0 && <button className="inventory-button" onClick={exportCountSheet}><Download size={16} />Ekspor CSV</button>}
               {editable && <><input ref={fileInput} type="file" accept=".csv,.txt,text/csv,text/plain" hidden aria-label="Impor hasil hitung dari CSV" onChange={event => { void chooseCountFile(event.target.files?.[0]); event.target.value = ""; }} /><button className="inventory-button" disabled={!canEdit} onClick={() => fileInput.current?.click()}><Upload size={16} />Impor hasil hitung (CSV)</button><small>Format: barcode, jumlah fisik, catatan (opsional)</small></>}
@@ -293,11 +302,21 @@ export function InventoryScreen({ session, capabilities }: { session: PosSession
                 select({ type: "loaded", detail: result.detail }); setSelectedItem(null); setActualQty(""); setCountNote(""); setQuery(""); setNotice("Hitungan fisik disimpan. Stok akan diperbarui saat dokumen disetujui."); refocusScan.current = true;
               }); }}><fieldset disabled={!canEdit}><div className="inventory-section-title"><strong>{selectedItem.name}</strong><button type="button" className="inventory-button" aria-label="Batal memilih produk" onClick={() => setSelectedItem(null)}><X size={16} /></button></div><div className="inventory-mode" role="radiogroup" aria-label="Cara menyimpan hitungan"><label><input type="radio" name="count-mode" checked={countMode === "set"} onChange={() => changeCountMode("set")} />Ganti jumlah</label><label><input type="radio" name="count-mode" checked={countMode === "add"} onChange={() => changeCountMode("add")} />Tambah ke hitungan <small>(seperti scanner lama)</small></label></div>{(() => { const line = detail.lines.find(value => value.itemId === selectedItem.id); return line ? <p className="inventory-mode-hint">Sudah dihitung: {quantity(line.actualQty)}{countMode === "add" && actualQty !== "" && Number.isInteger(Number(actualQty)) ? ` → menjadi ${quantity(line.actualQty + Number(actualQty))}` : ""}</p> : null; })()}<div className="inventory-field-pair"><label>{countMode === "add" ? "Jumlah ditambahkan" : "Jumlah fisik"}<input ref={quantityInput} aria-label="Jumlah fisik" type="number" min={0} max={2147483647} step={1} required value={actualQty} onChange={event => setActualQty(event.target.value)} /></label><label>Catatan hitungan<input maxLength={1000} value={countNote} onChange={event => setCountNote(event.target.value)} /></label></div><button className="inventory-button primary" type="submit">{busy ? "Menyimpan…" : "Simpan hitungan"}</button></fieldset></form>}
             </div>}
-            {detail.lines.length > 20 && <label className="inventory-line-filter"><Search size={15} /><input aria-label="Saring hasil penghitungan" value={lineFilter} onChange={event => { setLineFilter(event.target.value); setShowAllLines(false); }} placeholder="Saring produk atau barcode di dokumen ini…" /></label>}
-            <div className="inventory-table-scroll"><table className="inventory-count-table"><caption>Hasil penghitungan · {detail.lines.length} produk{visibleLines.length !== detail.lines.length || hiddenLines > 0 ? ` · menampilkan ${shownLines.length}` : ""}</caption><thead><tr><th>Produk</th><th>Stok sistem</th><th>Fisik</th><th>Selisih</th>{editable && <th>Ubah</th>}</tr></thead><tbody>{shownLines.map(line => <tr key={line.itemId}><td><strong>{line.name}</strong><small>{line.barcode}</small>{line.note && <small>{line.note}</small>}</td><td>{quantity(line.systemQty)}</td><td>{quantity(line.actualQty)}</td><td className={line.adjustmentQty < 0 ? "negative" : ""}>{line.adjustmentQty > 0 ? "+" : ""}{quantity(line.adjustmentQty)}</td>{editable && <td><button className="inventory-button" disabled={!canEdit} onClick={() => pickItem({ id: line.itemId, name: line.name, barcode: line.barcode, stock: line.systemQty, locked: true })}>Ubah</button></td>}</tr>)}</tbody></table></div>
-            {hiddenLines > 0 && <p className="inventory-more"><button className="inventory-button" onClick={() => setShowAllLines(true)}>Tampilkan {quantity(hiddenLines)} produk lainnya</button></p>}
+            {detail.lines.length > 20 && <label className="inventory-line-filter"><Search size={15} /><input aria-label="Saring hasil penghitungan" value={lineFilter} onChange={event => { setLineFilter(event.target.value); changePage(1); }} placeholder="Saring produk atau barcode di dokumen ini…" /></label>}
+            <div ref={lineScroll} className="inventory-table-scroll inventory-results"><table className="inventory-count-table"><caption>Hasil penghitungan · {detail.lines.length} produk{visibleLines.length !== detail.lines.length || pageCount > 1 ? ` · menampilkan ${shownLines.length}` : ""}</caption><thead><tr><th>Produk</th><th>Stok sistem</th><th>Fisik</th><th>Selisih</th>{editable && <th>Ubah</th>}</tr></thead><tbody>{shownLines.map(line => <tr key={line.itemId}><td><strong>{line.name}</strong><small>{line.barcode}</small>{line.note && <small>{line.note}</small>}</td><td>{quantity(line.systemQty)}</td><td>{quantity(line.actualQty)}</td><td className={line.adjustmentQty < 0 ? "negative" : ""}>{line.adjustmentQty > 0 ? "+" : ""}{quantity(line.adjustmentQty)}</td>{editable && <td><button className="inventory-button" disabled={!canEdit} onClick={() => pickItem({ id: line.itemId, name: line.name, barcode: line.barcode, stock: line.systemQty, locked: true })}>Ubah</button></td>}</tr>)}</tbody></table></div>
+            {detail.lines.length > 0 && <div className="inventory-pagination">
+              <label>Baris per halaman <select value={lineLimit} onChange={event => {
+                setLineLimit(Number(event.target.value));
+                changePage(1);
+              }}>{lineLimits.map(limit => <option key={limit}>{limit}</option>)}</select></label>
+              <span aria-live="polite">{shownLines.length ? `${offset + 1}–${offset + shownLines.length} dari ${visibleLines.length}` : "Tidak ada produk yang cocok"}</span>
+              {pageCount > 1 && <div className="inventory-actions">
+                <button className="inventory-button" disabled={page === 1} onClick={() => changePage(page - 1)}>Sebelumnya</button>
+                <button className="inventory-button" disabled={page === pageCount} onClick={() => changePage(page + 1)}>Berikutnya</button>
+              </div>}
+            </div>}
             {detail.lines.length === 0 && <p className="inventory-empty">Belum ada hitungan tersimpan.{editable && " Pilih produk di atas, lalu masukkan jumlah fisiknya."}</p>}
-            {approvable && <div className="inventory-actions">{editable ? <button className="inventory-button danger" disabled={!canEdit} onClick={() => showConfirmation("cancel")}>Batalkan draft</button> : <span />}<button className="inventory-button primary" disabled={!canEdit || detail.lines.length === 0} onClick={() => showConfirmation("approve")}>Setujui &amp; perbarui stok</button></div>}
+            {(cancellable || approvable) && <div className="inventory-actions">{cancellable ? <button className="inventory-button danger" disabled={!canEdit} onClick={() => showConfirmation("cancel")}>Batalkan draft</button> : <span />}{approvable && <button className="inventory-button primary" disabled={!canEdit || detail.lines.length === 0} onClick={() => showConfirmation("approve")}>Setujui &amp; perbarui stok</button>}</div>}
           </> : selection.id !== null ? <div className="inventory-empty"><h2>Detail dokumen belum dimuat</h2><p>Gunakan Coba lagi atau Muat ulang untuk membaca dokumen yang dipilih.</p></div> : <div className="inventory-empty"><ClipboardCheck size={32} /><h2>Pilih dokumen penghitungan</h2><p>Lihat hitungan yang sudah tersimpan atau buat draft baru.</p></div>}
         </section>
       </section> : <section role="tabpanel" id="inventory-warehouse-panel" tabIndex={0} aria-labelledby="inventory-warehouse-tab" className="inventory-card">
@@ -312,7 +331,7 @@ export function InventoryScreen({ session, capabilities }: { session: PosSession
         {loading ? <p className="inventory-empty" role="status">Memuat warehouse…</p> : warehouses.length === 0 ? <p className="inventory-empty">Belum ada warehouse. Tambahkan lokasi gudang pertama.</p> : <div className="inventory-table-scroll"><table className="inventory-count-table"><thead><tr><th>Warehouse</th><th>Kontak</th><th>Status</th><th>Ubah</th></tr></thead><tbody>{warehouses.map(warehouse => <tr key={warehouse.id}><td><strong>{warehouse.name}</strong></td><td>{warehouse.mobile || "—"}<small>{warehouse.email || "—"}</small></td><td><span className={`inventory-badge ${warehouse.status === 1 ? "approved" : ""}`}>{warehouse.status === 1 ? "Aktif" : "Nonaktif"}</span></td><td><button className="inventory-button" disabled={!canEdit} onClick={() => setWarehouseEdit(warehouse)}>Ubah</button></td></tr>)}</tbody></table></div>}
       </section>}
       <dialog ref={dialog} className="inventory-confirm" aria-labelledby="inventory-confirm-title" onClose={() => setConfirmation(null)}>
-        <h2 id="inventory-confirm-title">{confirmation === "approve" ? "Setujui stock opname?" : "Batalkan draft?"}</h2><p>{confirmation === "approve" ? "Stok produk akan mengikuti jumlah fisik yang tersimpan. Dokumen yang sudah disetujui tidak dapat diubah." : "Hitungan draft akan dihapus dan kunci produk dilepas. Stok tidak akan berubah."}</p><div className="inventory-actions"><button className="inventory-button" autoFocus onClick={() => dialog.current?.close()}>Kembali</button><button className={`inventory-button ${confirmation === "approve" ? "primary" : "danger"}`} disabled={!canEdit} onClick={() => {
+        <h2 id="inventory-confirm-title">{confirmation === "approve" ? "Setujui stock opname?" : "Batalkan draft?"}</h2><p>{confirmation === "approve" ? "Persetujuan berlaku untuk seluruh halaman draft. Stok akan mengikuti jumlah fisik yang tersimpan. Dokumen yang sudah disetujui tidak dapat diubah." : "Hitungan draft akan dihapus dan kunci produk dilepas. Stok tidak akan berubah."}</p><div className="inventory-actions"><button className="inventory-button" autoFocus onClick={() => dialog.current?.close()}>Kembali</button><button className={`inventory-button ${confirmation === "approve" ? "primary" : "danger"}`} disabled={!canEdit} onClick={() => {
           if (!detail || !confirmation) return; const action = confirmation; const id = detail.document.id;
           dialog.current?.close(); void mutate(async () => {
             if (action === "approve") { select({ type: "loaded", detail: (await request<{ detail: StockOpnameDetail }>("stock-opnames", { action, id })).detail }); setNotice("Stock opname disetujui. Stok produk sudah diperbarui."); }

@@ -10,7 +10,7 @@ const target=process.env.POS_TEST_DATABASE_URL;
 if(enabled)assertInventoryTarget(target);
 const db=enabled?new PrismaClient({datasources:{db:{url:target}}}):null;
 const inventoryAdapter=enabled?await import('../src/infrastructure/repositories/prisma-inventory.repository.ts').catch(()=>null):null;
-const ctx={companyId:1,userId:1,canSwitchBranch:false};const admin={...ctx,userId:3,canSwitchBranch:true};
+const ctx={companyId:1,userId:1,canSwitchBranch:false};const admin={...ctx,userId:3,canSwitchBranch:true,canSupervise:true};
 const repository=(writer=db)=>new inventoryAdapter.PrismaInventoryRepository(db,writer);
 const management=()=>new InventoryManagement(repository());
 const createInput=()=>({requestKey:randomUUID(),period:'Synthetic October',startDate:inventoryDay,endDate:inventoryDay,remarks:''});
@@ -26,19 +26,19 @@ check('draft creation replay, original snapshot, explicit zero, approval replay 
  await assert.rejects(management().create(ctx,{...input,remarks:'changed'},inventoryNow),{code:'REQUEST_CONFLICT'});
  let detail=await count(first.id,0);assert.equal(detail.lines[0].systemQty,20);assert.equal(detail.lines[0].actualQty,0);assert.equal(detail.lines[0].adjustmentQty,-20);assert.equal(detail.lines[0].subtotal,'0.00');assert.deepEqual(await item(),{stock:20,status_so:1});
  detail=await count(first.id,17);assert.equal(detail.lines[0].systemQty,20);assert.equal(detail.lines[0].subtotal,'68000.00');
- detail=await management().approve(ctx,first.id,inventoryNow);assert.equal(detail.document.status,1);assert.deepEqual(await item(),{stock:17,status_so:0});assert.deepEqual(await audits(),[{qty:-3,note:'Penyesuaian',company_id:1,item_id:11}]);
- await management().approve(ctx,first.id,inventoryNow);assert.equal((await audits()).length,1);await assert.rejects(count(first.id,18),{code:'DOCUMENT_IMMUTABLE'});await assert.rejects(management().cancel(ctx,first.id,inventoryNow),{code:'DOCUMENT_IMMUTABLE'});
+ detail=await management().approve(admin,first.id,inventoryNow);assert.equal(detail.document.status,1);assert.deepEqual(await item(),{stock:17,status_so:0});assert.deepEqual(await audits(),[{qty:-3,note:'Penyesuaian',company_id:1,item_id:11}]);
+ await management().approve(admin,first.id,inventoryNow);assert.equal((await audits()).length,1);await assert.rejects(count(first.id,18),{code:'DOCUMENT_IMMUTABLE'});await assert.rejects(management().cancel(ctx,first.id,inventoryNow),{code:'DOCUMENT_IMMUTABLE'});
 });
 check('competing documents, foreign IDs, immutable legacy and revoked permission cannot mutate',async()=>{
  const first=await create();await count(first.id);const second=await create();await assert.rejects(count(second.id),{code:'STOCK_LOCKED'});
  await assert.rejects(management().count(ctx,{id:second.id,itemId:12,actualQty:5,note:'',mode:'set'},inventoryNow));
  await assert.rejects(management().detail({...ctx,companyId:2,userId:2},first.id),{code:'NOT_FOUND'});
- await db.$executeRaw`UPDATE db_inventory_so SET doc_no='LEGACY-SO' WHERE id=${second.id}`;await assert.rejects(management().approve(ctx,second.id,inventoryNow),{code:'DOCUMENT_IMMUTABLE'});
- await db.$executeRaw`DELETE FROM db_permissions WHERE role_id=4 AND permissions='inventory_so'`;await assert.rejects(management().approve(ctx,first.id,inventoryNow),{code:'FORBIDDEN'});assert.deepEqual(await item(),{stock:20,status_so:1});assert.equal((await audits()).length,0);
+ await db.$executeRaw`UPDATE db_inventory_so SET doc_no='LEGACY-SO' WHERE id=${second.id}`;await assert.rejects(management().approve(admin,second.id,inventoryNow),{code:'DOCUMENT_IMMUTABLE'});
+ await db.$executeRaw`DELETE FROM db_permissions WHERE role_id=2 AND permissions='inventory_so'`;await assert.rejects(management().approve(admin,first.id,inventoryNow),{code:'FORBIDDEN'});assert.deepEqual(await item(),{stock:20,status_so:1});assert.equal((await audits()).length,0);
 });
 check('stock drift rejects whole approval and cancellation releases lock without replacing stock',async()=>{
  const document=await create();await count(document.id);await db.$executeRaw`UPDATE db_items SET stock=19 WHERE id=11`;
- await assert.rejects(management().approve(ctx,document.id,inventoryNow),{code:'STOCK_CHANGED'});assert.deepEqual(await item(),{stock:19,status_so:1});assert.equal((await audits()).length,0);
+ await assert.rejects(management().approve(admin,document.id,inventoryNow),{code:'STOCK_CHANGED'});assert.deepEqual(await item(),{stock:19,status_so:1});assert.equal((await audits()).length,0);
  await management().cancel(ctx,document.id,inventoryNow);assert.deepEqual(await item(),{stock:19,status_so:0});assert.equal((await audits()).length,0);await management().cancel(ctx,document.id,inventoryNow);await assert.rejects(management().detail(ctx,document.id),{code:'NOT_FOUND'});
 });
 check('global warehouses authorize administrators and serialize duplicate names across branches',async()=>{
@@ -50,7 +50,7 @@ check('global warehouses authorize administrators and serialize duplicate names 
 });
 check('20 simultaneous approvals append once and two competing drafts acquire only one product',async()=>{
  const first=await create();const second=await create();const attempts=await Promise.allSettled([count(first.id,18),count(second.id,19)]);assert.equal(attempts.filter(value=>value.status==='fulfilled').length,1);assert.equal(attempts.find(value=>value.status==='rejected').reason.code,'STOCK_LOCKED');
- const id=attempts[0].status==='fulfilled'?first.id:second.id;await Promise.all(Array.from({length:20},()=>management().approve(ctx,id,inventoryNow)));assert.equal((await audits()).length,1);assert.equal((await item()).status_so,0);
+ const id=attempts[0].status==='fulfilled'?first.id:second.id;await Promise.all(Array.from({length:20},()=>management().approve(admin,id,inventoryNow)));assert.equal((await audits()).length,1);assert.equal((await item()).status_so,0);
 });
 check('count, approval and cancel failures at every write roll back all state',async()=>{
  for(const operation of ['count','approve','cancel']){
@@ -63,7 +63,7 @@ check('count, approval and cancel failures at every write roll back all state',a
     const result=await fn(injected);if(at===writes+1)throw Error('injected inventory failure before commit');return result;
    },options)};
    const usecase=new InventoryManagement(repository(writer));
-   const call=operation==='count'?usecase.count(ctx,{id:document.id,itemId:11,actualQty:17,note:''},inventoryNow):usecase[operation](ctx,document.id,inventoryNow);
+   const call=operation==='count'?usecase.count(ctx,{id:document.id,itemId:11,actualQty:17,note:''},inventoryNow):usecase[operation](operation==='approve'?admin:ctx,document.id,inventoryNow);
    await assert.rejects(call,/injected inventory failure/);assert.deepEqual(await item(),beforeItem);assert.deepEqual(await management().detail(ctx,document.id),beforeDetail);assert.equal((await audits()).length,0);
   }
  }
@@ -73,14 +73,14 @@ check('POS and stock opname share mutex: checkout cannot sell a counted item',as
  const document=await create();await count(document.id,20);
  const checkout=parseCheckout({items:[{itemId:11,quantity:1}],paymentType:'Cash',paidAmount:'10000',idempotencyKey:randomUUID()});
  await assert.rejects(new PrismaPosRepository(db,db).checkout(ctx,checkout,inventoryNow),{code:'STOCK_OPNAME'});
- await management().approve(ctx,document.id,inventoryNow);await new PrismaPosRepository(db,db).checkout(ctx,checkout,inventoryNow);assert.equal((await item()).stock,19);
+ await management().approve(admin,document.id,inventoryNow);await new PrismaPosRepository(db,db).checkout(ctx,checkout,inventoryNow);assert.equal((await item()).stock,19);
 });
 check('bounded search includes zero stock and excludes unsupported items, detail duplicate corruption rejects',async()=>{
  await db.$executeRaw`UPDATE db_items SET stock=0 WHERE id=11`;assert.equal((await management().items(ctx,'ITEM1'))[0].stock,0);
  await db.$executeRaw`UPDATE db_items SET custom_barcode='SALDOPPOB' WHERE id=11`;assert.deepEqual(await management().items(ctx,''),[]);
  await db.$executeRaw`UPDATE db_items SET custom_barcode='ITEM1' WHERE id=11`;const document=await create();await count(document.id,0);
  await insertInventoryFixture(db,'db_inventory_so_dtl',{so_id:document.id,item_id:11,barcode:'ITEM1',nama_barang:'Duplicate',qty_system:0,qty_actual:0,qty_adjust:0,purchase_price:4000,sub_total:0,note:'',status:1,konsinyasi:0,item_type:'Produk Jadi'});
- await assert.rejects(management().approve(ctx,document.id,inventoryNow),{code:'INVALID_INPUT'});assert.equal((await audits()).length,0);
+ await assert.rejects(management().approve(admin,document.id,inventoryNow),{code:'INVALID_INPUT'});assert.equal((await audits()).length,0);
 });
 
 check('high DOUBLE valuations reject lossy cents before locking and permit exact stored values',async()=>{
@@ -90,20 +90,20 @@ check('high DOUBLE valuations reject lossy cents before locking and permit exact
  await db.$executeRaw`UPDATE db_items SET purchase_price=40000.00 WHERE id=11`;
  const detail=await count(document.id,2147483604);assert.equal(detail.lines[0].subtotal,'85899344160000.00');
  const stored=await management().detail(ctx,document.id);assert.equal(stored.lines[0].subtotal,detail.lines[0].subtotal);
- await management().approve(ctx,document.id,inventoryNow);assert.equal((await item()).stock,2147483604);assert.equal((await audits())[0].qty,2147483604);
+ await management().approve(admin,document.id,inventoryNow);assert.equal((await item()).stock,2147483604);assert.equal((await audits())[0].qty,2147483604);
 });
 
 const seedItems=async(n,start=100)=>{for(let from=0;from<n;from+=50)await Promise.all(Array.from({length:Math.min(50,n-from)},(_,k)=>{const i=start+from+k;return insertInventoryFixture(db,'db_items',{id:i,company_id:1,item_name:`BULK ${i}`,item_code:`BULK-${i}`,custom_barcode:`BULK${i}`,custom_barcode_pack:`BULKP${i}`,sales_price:10000,purchase_price:4000,discount:0,stock:20+(i%7),type:'Produk Jadi',status:1,status_so:0});}));};
 const sheet=(n,qty=(i)=>i%5,start=100,note='')=>Array.from({length:n},(_,k)=>({line:k+1,barcode:`BULK${start+k}`,actualQty:qty(start+k),note}));
 const lockedCount=async()=>Number((await db.$queryRaw`SELECT COUNT(*) AS n FROM db_items WHERE status_so=1`)[0].n);
 const lineCount=async(id)=>Number((await db.$queryRaw`SELECT COUNT(*) AS n FROM db_inventory_so_dtl WHERE so_id=${id}`)[0].n);
-check('supervisor approves another user draft with a durable trace; a peer cashier cannot, and nobody else can edit or cancel',async()=>{
+check('supervisor approves another user draft with a durable trace; a peer cashier cannot, and peers can edit but cannot cancel',async()=>{
  const doc=await create();await count(doc.id,17);
  await insertInventoryFixture(db,'db_users',{id:5,username:'synthetic5',fullname:'Synthetic 5',role_id:4,company_id:1,status:1});
  const peer={companyId:1,userId:5,canSwitchBranch:false},boss={...admin,canSupervise:true};
  await assert.rejects(management().approve(peer,doc.id,inventoryNow),{code:'FORBIDDEN'});
- await assert.rejects(management().approve({...peer,canSupervise:false},doc.id,inventoryNow),{code:'FORBIDDEN'});
- await assert.rejects(management().count({...peer,canSupervise:true},{id:doc.id,itemId:11,actualQty:1,note:'',mode:'set'},inventoryNow),{code:'FORBIDDEN'});
+ await assert.rejects(management().approve({...peer,canSupervise:true},doc.id,inventoryNow),{code:'FORBIDDEN'});
+ await management().count(peer,{id:doc.id,itemId:11,actualQty:17,note:'peer',mode:'set'},inventoryNow);
  await assert.rejects(management().cancel({...peer,canSupervise:true},doc.id,inventoryNow),{code:'FORBIDDEN'});
  await assert.rejects(management().approve({...boss,companyId:2},doc.id,inventoryNow),{code:'NOT_FOUND'});
  await assert.rejects(management().approve({...admin,canSupervise:false},doc.id,inventoryNow),{code:'FORBIDDEN'});
@@ -112,7 +112,7 @@ check('supervisor approves another user draft with a durable trace; a peer cashi
  assert.equal(approved.document.status,1);assert.match(approved.document.remarks,/\[Disetujui oleh syntheticadmin \(supervisor\) pada /);
  assert.deepEqual(await item(),{stock:17,status_so:0});assert.equal((await audits()).length,1);
  const replay=await management().approve(boss,doc.id,inventoryNow);assert.equal(replay.document.remarks,approved.document.remarks);assert.equal((await audits()).length,1);
- const own=await create();await count(own.id,15);assert.equal((await management().approve(ctx,own.id,inventoryNow)).document.remarks,'');
+ const own=await create();await count(own.id,15);await assert.rejects(management().approve(ctx,own.id,inventoryNow),{code:'FORBIDDEN'});
 });
 check('add mode accumulates scans like the legacy scanner while set mode replaces and overflow is rejected unchanged',async()=>{
  const doc=await create();
@@ -139,10 +139,10 @@ check('import validates the whole sheet first, writes nothing on problems, then 
  const again=await management().importCounts(ctx,{id:doc.id,dryRun:false,rows:[{line:1,barcode:'BULK103',actualQty:9,note:'recount'},{line:2,barcode:'BULK104',actualQty:6,note:''}]},inventoryNow);
  assert.equal(again.detail.lines.length,28);const r=again.detail.lines.find(x=>x.barcode==='BULK103');assert.deepEqual([r.actualQty,r.adjustmentQty,r.subtotal,r.note],[9,-16,'36000.00','recount']);
  assert.equal(again.detail.lines.find(x=>x.barcode==='BULK104').actualQty,6);assert.equal(again.detail.lines.find(x=>x.barcode==='BULK105').actualQty,0);
- const approved=await management().approve(ctx,doc.id,inventoryNow);assert.equal(approved.document.status,1);
+ const approved=await management().approve(admin,doc.id,inventoryNow);assert.equal(approved.document.status,1);
  assert.equal((await audits()).length,28);assert.deepEqual((await db.$queryRaw`SELECT stock FROM db_items WHERE id=103`)[0],{stock:9});
  await assert.rejects(management().importCounts(ctx,{id:doc.id,dryRun:false,rows:clean},inventoryNow),{code:'DOCUMENT_IMMUTABLE'});
- await assert.rejects(management().importCounts({...admin,canSupervise:true},{id:other.id,dryRun:false,rows:[{line:1,barcode:'BULK101',actualQty:1,note:''}]},inventoryNow),{code:'FORBIDDEN'});
+ await management().importCounts(admin,{id:other.id,dryRun:false,rows:[{line:1,barcode:'BULK101',actualQty:1,note:''}]},inventoryNow);assert.equal(await lineCount(other.id),1);
 });
 check('a 1,700-line whole-store document imports, counts, approves and cancels in bounded batches',async()=>{
  await seedItems(1700);const approve=await create(),discard=await create();
@@ -150,7 +150,7 @@ check('a 1,700-line whole-store document imports, counts, approves and cancels i
  const imported=await management().importCounts(ctx,{id:approve.id,dryRun:false,rows},inventoryNow);assert.equal(imported.detail.lines.length,1700);assert.equal(await lockedCount(),1700);
  const one=await management().count(ctx,{id:approve.id,itemId:1799,actualQty:50,note:'last',mode:'add'},inventoryNow);assert.equal(one.lines.length,1700);assert.equal(one.lines.find(x=>x.itemId===1799).actualQty,50+((1799%9)+1));
  await assert.rejects(management().importCounts(ctx,{id:discard.id,dryRun:true,rows:sheet(3)},inventoryNow).then(r=>{assert.equal(r.issues.length,3);assert.ok(r.issues.every(i=>i.reason==='STOCK_LOCKED'));throw Object.assign(new Error('x'),{code:'EXPECTED'});}),{code:'EXPECTED'});
- const approved=await management().approve(ctx,approve.id,inventoryNow);assert.equal(approved.document.status,1);
+ const approved=await management().approve(admin,approve.id,inventoryNow);assert.equal(approved.document.status,1);
  assert.equal((await audits()).length,1700);assert.equal(await lockedCount(),0);
  assert.deepEqual((await db.$queryRaw`SELECT stock FROM db_items WHERE id=1799`)[0],{stock:50+((1799%9)+1)});assert.deepEqual((await db.$queryRaw`SELECT stock FROM db_items WHERE id=100`)[0],{stock:(100%9)+1});
  await management().importCounts(ctx,{id:discard.id,dryRun:false,rows:sheet(1700,(i)=>(i%9)+1)},inventoryNow);assert.equal(await lockedCount(),1700);

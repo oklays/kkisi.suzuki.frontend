@@ -1,6 +1,6 @@
 import { InventoryError, inventoryId, parseStockOpnameCreate, parseStockOpnameCount, parseStockOpnameImport, parseWarehouse, type InventoryItem, type StockOpname, type StockOpnameDetail, type Warehouse, type StockOpnameCreate, type StockOpnameCount, type StockOpnameImport, type StockOpnameImportResult, type WarehouseInput } from '@koperasi/domain/inventory';
 
-/** `canSupervise` (legacy role 1-3) lets the caller approve a draft created by another user; it never grants edit or cancel. */
+/** `canSupervise` (legacy role 1-3) is required for every approval. */
 export type InventoryContext = { userId: number; companyId: number; canSwitchBranch: boolean; canSupervise?: boolean };
 export interface InventoryRepository {
   list(ctx: InventoryContext): Promise<StockOpname[]>;
@@ -34,6 +34,6 @@ export class InventoryManagement {
   async create(ctx: InventoryContext, value: unknown, now: Date) { return this.repository.create(ctx, parseStockOpnameCreate(value), now); }
   async count(ctx: InventoryContext, value: unknown, now: Date) { return this.repository.count(ctx, parseStockOpnameCount(value), now); }
   async importCounts(ctx: InventoryContext, value: unknown, now: Date) { return this.repository.importCounts(ctx, parseStockOpnameImport(value), now); }
-  async approve(ctx: InventoryContext, id: number, now: Date) { return this.repository.approve(ctx, inventoryId(id), now); }
+  async approve(ctx: InventoryContext, id: number, now: Date) { if (!ctx.canSupervise) throw new InventoryError('FORBIDDEN'); return this.repository.approve(ctx, inventoryId(id), now); }
   async cancel(ctx: InventoryContext, id: number, now: Date) { return this.repository.cancel(ctx, inventoryId(id), now); }
 }

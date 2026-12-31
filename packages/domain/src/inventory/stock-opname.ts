@@ -49,7 +49,7 @@ export function parseStockOpnameCount(value: unknown): StockOpnameCount {
   return { id: inventoryId(v.id), itemId: inventoryId(v.itemId), actualQty: int(v.actualQty, 0), note: text(v.note, 1000), mode: v.mode === 'add' ? 'add' : 'set' };
 }
 
-/** Legacy roles 1-3 (Administrator, Admin Koperasi, Kepala Toko) may approve a draft created by someone else; roles above that (Kasir Toko) may not. */
+/** Legacy roles 1-3 (Administrator, Admin Koperasi, Kepala Toko) may approve any managed draft in scope; roles above that (Kasir Toko) may not. */
 export const INVENTORY_SUPERVISOR_MAX_ROLE_ID = 3;
 export const canSuperviseInventory = (roleId: number): boolean => Number.isInteger(roleId) && roleId >= 1 && roleId <= INVENTORY_SUPERVISOR_MAX_ROLE_ID;
 

@@ -37,7 +37,7 @@ test('supervisor flag comes from the authenticated role, never from the request 
   const {w,cookie,token}=await login(roleId);let seen;
   const repo={async approve(ctx){seen=ctx.canSupervise;return{document:{id:1},lines:[]};}};
   const r=await h.handleStockOpnames(w.services,makeRequest('/api/inventory/stock-opnames',{method:'POST',cookie,token,body:{action:'approve',id:1,canSupervise:!expected}}),()=>repo);
-  assert.equal(r.status,200);assert.equal(seen,expected);
+  assert.equal(r.status,expected ? 200 : 403);assert.equal(seen,expected ? true : undefined);
  }
 });
 test('import accepts a large count sheet only through its own route with session, CSRF and permission',async()=>{
