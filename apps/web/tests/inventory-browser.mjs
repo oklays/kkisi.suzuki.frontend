@@ -118,10 +118,11 @@ try{
  assert.equal(await evaluate("fetch('/api/inventory/warehouses',{cache:'no-store'}).then(r=>r.status)"),403);
  await evaluate("Array.from(document.querySelectorAll('.inventory-document-list button')).find(b=>b.querySelector('strong')?.textContent==='Browser administrator owned draft').click()");
  await waitFor("document.querySelector('.inventory-detail h2')?.textContent==='Browser administrator owned draft'");
- assert.equal(await evaluate("document.querySelectorAll('.inventory-count-area').length"),0,'other creators draft is read-only');
- assert.match(await evaluate("document.querySelector('.inventory-detail').textContent"),/hanya dapat diubah oleh pembuatnya/);
+ assert.equal(await evaluate("document.querySelectorAll('.inventory-count-area').length"),1,'cashier may continue another draft');
+
  assert.equal(await evaluate("Array.from(document.querySelectorAll('.inventory-detail button')).some(b=>/Batalkan draft|Setujui/.test(b.textContent))"),false);
  await createDraft('Browser responsive worksheet');await saveCount(17);
+ assert.equal(await evaluate("!!document.querySelector('.inventory-detail .inventory-actions .primary')"),false);
  for(const[width,height]of[[1440,900],[1440,674],[1024,768],[768,1024],[390,844],[320,700]]){
   await send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:false});await sleep(150);
   const metrics=await evaluate("({width:document.documentElement.scrollWidth,viewport:innerWidth,table:document.querySelector('.inventory-table-scroll')?.getBoundingClientRect().width})");assert.ok(metrics.width<=width,`no horizontal page overflow at ${width}: ${JSON.stringify(metrics)}`);

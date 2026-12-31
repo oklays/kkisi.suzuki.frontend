@@ -83,7 +83,20 @@ try{
  assert.match(await evaluate("window.__dl"),/^stock-opname-NXT-SO-.*\.csv$/);
  console.log('PASS: count sheet exports as CSV');
 
- // 5. A draft by another user: the supervisor (role 2) can approve it but not edit or cancel it.
+ // Use 27 products from the disposable fixture, leaving ZZ40 free for the next draft.
+ await upload('pages.csv',Array.from({length:24},(_,i)=>'ZZ'+(i+34+(i>=6?1:0))+';1').join('\n'));
+ await waitFor("!!document.querySelector('.inventory-import') && !document.querySelector('.inventory-import.has-issues')");
+ await clickText('.inventory-import button','Simpan 24 hitungan');
+ await waitFor("document.querySelectorAll('.inventory-count-table tbody tr').length===27");
+ assert.equal(await evaluate("document.querySelector('.inventory-pagination select').value"),'50');
+ await evaluate("const limitSelect=document.querySelector('.inventory-pagination select');limitSelect.value='25';limitSelect.dispatchEvent(new Event('change',{bubbles:true}))");
+ await waitFor("document.querySelectorAll('.inventory-count-table tbody tr').length===25");
+ await clickText('.inventory-pagination button','Berikutnya');
+ await waitFor("document.querySelectorAll('.inventory-count-table tbody tr').length===2");
+ await clickText('.inventory-pagination button','Sebelumnya');
+ await waitFor("document.querySelectorAll('.inventory-count-table tbody tr').length===25");
+
+ // 5. A draft by another user: the supervisor (role 2) can approve it and edit it, cancellation stays with creator.
  const repo=new PrismaInventoryRepository(db,db);const owner=new InventoryManagement(repo);
  const cashier={userId:1,companyId:1,canSwitchBranch:false},now=new Date();
  const other=await owner.create(cashier,{requestKey:crypto.randomUUID(),period:'Draft kasir synthetic1',startDate:'2026-11-30',endDate:'2026-11-30',remarks:''},now);
@@ -91,15 +104,15 @@ try{
  await send('Page.reload');await waitFor("document.body.textContent.includes('Draft kasir synthetic1')");
  await evaluate("Array.from(document.querySelectorAll('.inventory-document-list button')).find(b=>b.textContent.includes('Draft kasir synthetic1')).click()");
  await waitFor("document.querySelector('.inventory-detail h2')?.textContent==='Draft kasir synthetic1'");
- assert.equal(await evaluate("!!document.querySelector('input[aria-label=\"Cari atau scan produk stock opname\"]')"),false,'no editing of another creator draft');
- assert.match(await evaluate("document.querySelector('.inventory-detail .inventory-notice').textContent"),/Sebagai supervisor/);
+ assert.equal(await evaluate("!!document.querySelector('input[aria-label=\"Cari atau scan produk stock opname\"]')"),true,'shared count input');
+
  const buttons=await evaluate("Array.from(document.querySelectorAll('.inventory-detail .inventory-actions button')).map(b=>b.textContent.trim())");
  assert.deepEqual(buttons,['Setujui & perbarui stok']);
  await clickText('.inventory-actions button','Setujui & perbarui stok');await waitFor("document.querySelector('.inventory-confirm')?.open");await clickText('.inventory-confirm button','Ya, setujui');
  await waitFor("document.querySelector('.inventory-detail .inventory-badge')?.textContent==='Disetujui'");
  assert.match(await evaluate("document.querySelector('.inventory-remarks').textContent"),/Disetujui oleh syntheticadmin \(supervisor\)/);
  assert.equal((await db.$queryRaw`SELECT stock FROM db_items WHERE id=40`)[0].stock,4);
- console.log('PASS: supervisor approves another cashier draft with a visible trace; edit and cancel stay with the creator');
+ console.log('PASS: supervisor approves another cashier draft with a visible trace; cancel stays with the creator');
  for(const width of [375,768]){
   await send('Emulation.setDeviceMetricsOverride',{width,height:800,deviceScaleFactor:1,mobile:width<600});await sleep(300);
   await evaluate("Array.from(document.querySelectorAll('.inventory-document-list button')).find(b=>b.textContent.includes('Opname scan UAT')).click()");

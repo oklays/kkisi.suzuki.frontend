@@ -1,5 +1,5 @@
 import { Prisma, type PrismaClient } from '@prisma/client';
-import { InventoryError, MAX_IMPORT_ISSUES, MAX_STOCK_OPNAME_LINES, calculateStockCount, type StockOpnameImport, type StockOpnameImportIssue, type StockOpnameImportIssueReason, type StockOpnameImportResult, type StockOpname, type StockOpnameDetail, type StockOpnameLine, type Warehouse, type WarehouseInput, type StockOpnameCreate, type StockOpnameCount } from '@koperasi/domain/inventory';
+import { InventoryError, canSuperviseInventory, MAX_IMPORT_ISSUES, MAX_STOCK_OPNAME_LINES, calculateStockCount, type StockOpnameImport, type StockOpnameImportIssue, type StockOpnameImportIssueReason, type StockOpnameImportResult, type StockOpname, type StockOpnameDetail, type StockOpnameLine, type Warehouse, type WarehouseInput, type StockOpnameCreate, type StockOpnameCount } from '@koperasi/domain/inventory';
 import type { InventoryContext, InventoryRepository } from '@koperasi/application/inventory';
 import { prisma } from '../db/prisma.ts';
 import { capLockWait } from '../db/lock-wait.ts';
@@ -31,9 +31,8 @@ async function documentLines(db: Db, id: number, lock = false): Promise<LineRow[
   if (rows.length > max) throw new InventoryError('INVALID_INPUT');
   return rows;
 }
-function owned(document: DocumentRow, username: string, draft = true): void {
-  if (!toDocument(document).managed || (draft && document.doc_status !== 0)) throw new InventoryError('DOCUMENT_IMMUTABLE');
-  if (document.created_by !== username) throw new InventoryError('FORBIDDEN');
+function requireDraft(document: DocumentRow): void {
+  if (!toDocument(document).managed || document.doc_status !== 0) throw new InventoryError('DOCUMENT_IMMUTABLE');
 }
 function uniqueLines(lines: LineRow[]): void {
   if (new Set(lines.map((l) => l.item_id)).size !== lines.length || lines.some((l) => !Number.isInteger(l.item_id) || l.item_id <= 0)) throw new InventoryError('INVALID_INPUT');
@@ -78,7 +77,7 @@ export class PrismaInventoryRepository implements InventoryRepository {
     if (!ctx.canSwitchBranch) throw new InventoryError('FORBIDDEN');
     return this.read.$queryRaw<Warehouse[]>`SELECT id,warehouse_name AS name,mobile,email,status FROM db_warehouse ORDER BY warehouse_name,id LIMIT 50`;
   }
-  private async transaction<T>(ctx: InventoryContext, global: boolean, operation: (tx: Prisma.TransactionClient, username: string) => Promise<T>): Promise<T> {
+  private async transaction<T>(ctx: InventoryContext, global: boolean, operation: (tx: Prisma.TransactionClient, username: string, roleId: number) => Promise<T>): Promise<T> {
     if (!this.write) throw new InventoryError('WRITE_NOT_CONFIGURED');
     for (let attempt = 0; ; attempt++) {
       try {
@@ -91,12 +90,12 @@ export class PrismaInventoryRepository implements InventoryRepository {
           }
           const [company] = await tx.$queryRaw<{ id: number }[]>`SELECT id FROM db_company WHERE id = ${ctx.companyId} AND status = 1 FOR UPDATE`;
           if (!company) throw new InventoryError('FORBIDDEN');
-          const [user] = await tx.$queryRaw<{ username: string }[]>(Prisma.sql`SELECT u.username FROM db_users u JOIN db_roles r ON r.id = u.role_id AND r.status = 1
+          const [user] = await tx.$queryRaw<{ username: string; role_id: number }[]>(Prisma.sql`SELECT u.username, u.role_id FROM db_users u JOIN db_roles r ON r.id = u.role_id AND r.status = 1
             WHERE u.id = ${ctx.userId} AND u.status = 1 AND (u.role_id <= 2 OR u.company_id = ${ctx.companyId})
             ${global ? Prisma.sql`AND u.role_id <= 2` : Prisma.empty}
             AND EXISTS(SELECT 1 FROM db_permissions p WHERE p.role_id = u.role_id AND p.permissions = ${global ? 'inventory_view' : 'inventory_so'}) FOR UPDATE`);
           if (!user || (global && !ctx.canSwitchBranch)) throw new InventoryError('FORBIDDEN');
-          return operation(tx, user.username);
+          return operation(tx, user.username, user.role_id);
         }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted, maxWait: 15000, timeout: 15000 });
       } catch (error) {
         const e = error as { code?: string; meta?: { code?: string } };
@@ -140,7 +139,7 @@ export class PrismaInventoryRepository implements InventoryRepository {
     return this.transaction(ctx, false, async (tx, username) => {
       const document = await documentRow(tx, ctx, input.id, true);
       if (!document) throw new InventoryError('NOT_FOUND');
-      owned(document, username);
+      requireDraft(document);
       // The locked document row serializes counts per document; only the counted line and product are read for update, so a 1,600-line document costs the same as a 5-line one.
       const found = await tx.$queryRaw<LineRow[]>(Prisma.sql`SELECT ${lineFields} FROM db_inventory_so_dtl WHERE so_id = ${input.id} AND item_id = ${input.itemId} ORDER BY id LIMIT 2 FOR UPDATE`);
       if (found.length > 1) throw new InventoryError('INVALID_INPUT');
@@ -172,7 +171,7 @@ export class PrismaInventoryRepository implements InventoryRepository {
     return this.transaction(ctx, false, async (tx, username) => {
       const document = await documentRow(tx, ctx, input.id, true);
       if (!document) throw new InventoryError('NOT_FOUND');
-      owned(document, username);
+      requireDraft(document);
       const existing = await documentLines(tx, input.id, true); uniqueLines(existing);
       const byItem = new Map(existing.map((l) => [l.item_id, l]));
       const issues: StockOpnameImportIssue[] = [];
@@ -232,11 +231,11 @@ export class PrismaInventoryRepository implements InventoryRepository {
     });
   }
   async approve(ctx: InventoryContext, id: number, now: Date): Promise<StockOpnameDetail> {
-    return this.transaction(ctx, false, async (tx, username) => {
+    return this.transaction(ctx, false, async (tx, username, roleId) => {
+      if (!ctx.canSupervise || !canSuperviseInventory(roleId)) throw new InventoryError('FORBIDDEN');
       const document = await documentRow(tx, ctx, id, true);
       if (!document) throw new InventoryError('NOT_FOUND');
       if (!toDocument(document).managed) throw new InventoryError('DOCUMENT_IMMUTABLE');
-      if (document.created_by !== username && !ctx.canSupervise) throw new InventoryError('FORBIDDEN');
       const lines = await documentLines(tx, id, true);
       if (document.doc_status === 1) return toDetail(document, lines);
       if (document.doc_status !== 0) throw new InventoryError('DOCUMENT_IMMUTABLE');
@@ -271,7 +270,8 @@ export class PrismaInventoryRepository implements InventoryRepository {
     return this.transaction(ctx, false, async (tx, username) => {
       const document = await documentRow(tx, ctx, id, true);
       if (!document) return;
-      owned(document, username);
+      requireDraft(document);
+      if (document.created_by !== username) throw new InventoryError('FORBIDDEN');
       const lines = await documentLines(tx, id, true); uniqueLines(lines);
       const items = await lockedItems(tx, ctx, lines.map((l) => l.item_id));
       if (items.length !== lines.length) throw new InventoryError('NOT_FOUND');

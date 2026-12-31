@@ -52,24 +52,24 @@ test('remounted uncertain create form shows the exact frozen request fields', ()
   assert.doesNotMatch(html, /2026-10-03/);
 });
 
-test('draft edit capability uses the authoritative username and excludes other creators', () => {
+test('draft edit capability allows authenticated teammates on active managed drafts', () => {
   assert.equal(typeof ui.canEditInventoryDraft, 'function');
   assert.equal(ui.canEditInventoryDraft(detail.document, 'owner'), true);
-  assert.equal(ui.canEditInventoryDraft(detail.document, 'different-owner'), false);
+  assert.equal(ui.canEditInventoryDraft(detail.document, 'different-owner'), true);
   assert.equal(ui.canEditInventoryDraft(detail.document, undefined), false);
   assert.equal(ui.canEditInventoryDraft({ ...detail.document, managed: false }, 'owner'), false);
   assert.equal(ui.canEditInventoryDraft({ ...detail.document, status: 1 }, 'owner'), false);
 });
 
-test('supervisors may approve other creators drafts but only the creator may edit', () => {
+test('only supervisors and higher may approve even their own drafts', () => {
   assert.equal(typeof ui.canApproveInventoryDraft, 'function');
-  assert.equal(ui.canApproveInventoryDraft(detail.document, 'owner', false), true);
+  assert.equal(ui.canApproveInventoryDraft(detail.document, 'owner', false), false);
   assert.equal(ui.canApproveInventoryDraft(detail.document, 'different-owner', false), false);
   assert.equal(ui.canApproveInventoryDraft(detail.document, 'different-owner', true), true);
   assert.equal(ui.canApproveInventoryDraft(detail.document, undefined, true), false);
   assert.equal(ui.canApproveInventoryDraft({ ...detail.document, managed: false }, 'different-owner', true), false);
   assert.equal(ui.canApproveInventoryDraft({ ...detail.document, status: 1 }, 'different-owner', true), false);
-  assert.equal(ui.canEditInventoryDraft(detail.document, 'different-owner'), false);
+  assert.equal(ui.canEditInventoryDraft(detail.document, 'different-owner'), true);
 });
 
 test('inventory tabs have one keyboard tab stop and a focusable active panel', () => {
