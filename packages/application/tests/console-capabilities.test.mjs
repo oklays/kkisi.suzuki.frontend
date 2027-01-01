@@ -87,6 +87,16 @@ test('supervisor roles 1-3 decide deduction requests without a grant only when t
   assert.equal(access.capabilities.has('kosipa.request.decide'), false, 'loan decisions still need a personal grant');
 });
 
+test('supervisor roles 1-3 approve loans without a grant only under the separate loan opt-in, and never gain posting or disbursement', async () => {
+  const caps = async (roleId, overrides) => (await resolveConsoleAccess(roleWriter({ grants: { async activeCapabilities() { return []; } }, ...overrides }).sources, { ...subject, roleId, canSwitchBranch: roleId <= 2 })).capabilities;
+  const on = { roleLoanDecisions: true };
+  assert.deepEqual(await Promise.all([1, 2, 3, 4].map(async (id) => (await caps(id, on)).has('kosipa.loan.approve'))), [true, true, true, false]);
+  assert.equal((await caps(1, {})).has('kosipa.loan.approve'), false);
+  assert.equal((await caps(1, { roleDeductionDecisions: true })).has('kosipa.loan.approve'), false, 'the savings opt-in does not open loans');
+  const admin = await caps(1, on);
+  assert.deepEqual(['kosipa.loan.prepare', 'kosipa.loan.disburse', 'kosipa.loan.settle', 'kosipa.deduction.decide'].map((c) => admin.has(c)), [false, false, false, false]);
+});
+
 test('role write opt-out makes no identity or grant lookup even with configured grants', async () => {
   const f = roleWriter({ roleWriteGrantsEnabled: false });
   const access = await resolveConsoleAccess(f.sources, subject);

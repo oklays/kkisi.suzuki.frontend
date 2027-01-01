@@ -1,4 +1,4 @@
-import { GRANTABLE_KOSIPA_CAPABILITIES, IAM_PERMISSION_SLUGS, KOSIPA_CAPABILITIES, TOKO_PERMISSION_SLUGS, iamCapabilities, roleMayDecideDeductions, tokoCapabilities, type Capability, type CapabilitySet } from '@koperasi/domain/console/capabilities';
+import { GRANTABLE_KOSIPA_CAPABILITIES, IAM_PERMISSION_SLUGS, KOSIPA_CAPABILITIES, TOKO_PERMISSION_SLUGS, iamCapabilities, roleMayDecideDeductions, roleMayDecideLoans, tokoCapabilities, type Capability, type CapabilitySet } from '@koperasi/domain/console/capabilities';
 import { writeCapabilitiesFromGrants } from '@koperasi/domain/console/kosipa-grants';
 import { resolveKosipaActor, resolveKosipaCapabilities, type IdentityPorts } from './identity-links.ts';
 import type { KosipaGrantStore } from './kosipa-grants.ts';
@@ -32,9 +32,10 @@ export type ConsoleAccess = { capabilities: CapabilitySet; kosipa: KosipaAccessS
  * KOSIPA write grants (FD-16). `grants` = the console-store grant table; `grantAdmins` = explicit deployment allow-list of console user
  * ids who may manage grants (on top of iam.link.manage). Both absent -> no write capability and no grant administration.
  * `roleWriteGrantsEnabled` opts role monitoring into independent command identity/grants; server configuration only.
- * `roleDeductionDecisions` lets supervisor roles decide savings deduction requests without a personal grant (roleMayDecideDeductions).
+ * `roleDeductionDecisions` lets supervisor roles decide savings deduction requests without a personal grant (roleMayDecideDeductions);
+ * `roleLoanDecisions` does the same for approving or rejecting loans (roleMayDecideLoans).
  */
-export type KosipaWriteSources = { roleWriteGrantsEnabled?: boolean; roleDeductionDecisions?: boolean; grants?: Pick<KosipaGrantStore, 'activeCapabilities'>; grantAdmins?: ReadonlySet<number> };
+export type KosipaWriteSources = { roleWriteGrantsEnabled?: boolean; roleDeductionDecisions?: boolean; roleLoanDecisions?: boolean; grants?: Pick<KosipaGrantStore, 'activeCapabilities'>; grantAdmins?: ReadonlySet<number> };
 
 /**
  * Full console access: TOKO + administration from the legacy permission table (one query) and, when KOSIPA reading is
@@ -51,12 +52,14 @@ export async function resolveConsoleAccess(
   if (sources.features?.warehousePreview && capabilities.has('toko.inventory.warehouse')) capabilities.add('warehouse.preview.view');
   if (!sources.kosipa) return { capabilities, kosipa: 'disabled', kosipaUserId: null };
   const roleDecides = sources.kosipa.roleDeductionDecisions === true && roleMayDecideDeductions(subject.roleId);
+  const roleDecidesLoans = sources.kosipa.roleLoanDecisions === true && roleMayDecideLoans(subject.roleId);
   try {
     const roleAccess = await sources.permissions.kosipaRoleAccess?.(subject.roleId);
     if (roleAccess === 'denied') return { capabilities, kosipa: 'restricted', kosipaUserId: null };
     if (roleAccess === 'allowed') {
       for (const cap of KOSIPA_CAPABILITIES) capabilities.add(cap);
       if (roleDecides) capabilities.add('kosipa.deduction.decide');
+      if (roleDecidesLoans) capabilities.add('kosipa.loan.approve');
       if (!sources.kosipa.roleWriteGrantsEnabled) return { capabilities, kosipa: 'role', kosipaUserId: null };
       // Role monitoring is independent of command dependencies and of fenced legacy menus.
       try {
@@ -79,6 +82,7 @@ export async function resolveConsoleAccess(
     const kosipa = await resolveKosipaCapabilities(sources.kosipa, subject.userId);
     for (const cap of kosipa.capabilities) capabilities.add(cap);
     if (roleDecides && kosipa.capabilities.has('kosipa.savings.view')) capabilities.add('kosipa.deduction.decide');
+    if (roleDecidesLoans && kosipa.capabilities.has('kosipa.loan.view')) capabilities.add('kosipa.loan.approve');
     // Export is an explicit, per-user deployment grant on top of a linked KOSIPA account; it never follows from a view capability.
     const policy = sources.kosipa.exportPolicy;
     if (kosipa.linked && policy?.enabled && policy.allowedUserIds.has(subject.userId) && kosipa.capabilities.size > 0) capabilities.add('kosipa.report.export');

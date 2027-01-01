@@ -63,3 +63,13 @@ The KOSIPA console is still in UAT and not used by the board, so the owner chose
 `master.pinjaman_mobile` (commit 75efd4dd) named `mobile/pinjaman_mobile_c` as its legacy controller. No legacy KOSIPA screen writes `m_pinjaman_mobile`; that controller only READS it for a dropdown and is the screen that turns mobile requests into loans. Fencing it would have closed legacy mobile-loan processing without protecting anything. The definition now carries `legacyWriter: false`: nothing is fenced for it (feature `legacyControllers: []`, the fence generator prints "nothing to fence"), and the master command runs without the fence check.
 
 The synthetic stack also lacked `m_pinjaman_mobile` and `trans_pinjaman_pengajuan`, so the master writer grants from 75efd4dd could not be applied there; that was the cause of the `kosipa-product-masters-db` failure ("legacy root 2 (bank)", a raw P2010). Both tables are now fixtures and `setup` re-applies the master writer grants: the suite passes.
+
+## 8. Production opening — owner request (1 Jan 2027)
+
+The owner asked for approve/reject on every Pinjaman menu in production. All products share the panel on `/console/kosipa/pinjaman/[docNo]`.
+
+- Who: roles 1-3 (Administrator, Admin Koperasi, Kepala Toko) hold `kosipa.loan.approve` when `KOSIPA_LOAN_ROLE_DECISIONS=true`, with a linked KOSIPA account. Posting still needs a personal grant; disbursement stays in legacy.
+- Coexistence continues (`KOSIPA_LOAN_DECISION_LEGACY_SHARED=true`): a legacy page opened before a native decision can overwrite it.
+- Writer: a new cPanel account `n1608204_nxkloan`. Niagahoster refuses column-level grants, so it holds SELECT, UPDATE on `smart_kopkar` and SELECT, INSERT on the ledger, more than `kosipa-loan-writer-production.sql` specifies. Narrow it with `kosipa-loan-writer-178.sql` after the database migration.
+- Activation: `deploy/genesis/enable-loan-decision.sh` (tests the account, backs up, restores on any failure).
+- Before disbursement the legacy schedule holds placeholder dates and `Bayar` rows, so the page no longer shows a balance or payment progress for undecided or rejected loans.

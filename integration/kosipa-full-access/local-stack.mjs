@@ -240,7 +240,7 @@ async function writeAppEnv(config) {
     KOSIPA_SAVINGS_WRITES_ENABLED: 'true',
     KOSIPA_LOAN_WRITES_ENABLED: 'true',
     KOSIPA_REQUEST_WRITES_ENABLED: 'true', KOSIPA_MEMBER_INTAKE_ENABLED: 'true',
-    KOSIPA_DEDUCTION_REQUEST_LEGACY_SHARED: 'true', KOSIPA_DEDUCTION_ROLE_DECISIONS: 'true',
+    KOSIPA_DEDUCTION_REQUEST_LEGACY_SHARED: 'true', KOSIPA_DEDUCTION_ROLE_DECISIONS: 'true', KOSIPA_LOAN_ROLE_DECISIONS: 'true',
     // Deterministic per installation (synthetic only): HMAC key ring of the signed PWA intake (the PWA test stack uses the same derivation).
     MEMBER_INTAKE_KEYS: `k1:${createHash('sha256').update(`member-intake:${config.authSecret}`).digest('base64')}`,
     // Deterministic per installation (synthetic only): HMAC key of the opaque member versions.
