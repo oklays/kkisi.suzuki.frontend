@@ -1,11 +1,11 @@
 'use client';
 
-import { EllipsisVertical, Eye, X } from 'lucide-react';
+import { ArrowRight, Check, CircleCheck, CircleX, Clock3, EllipsisVertical, Eye, Info, Send, X } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type MouseEvent } from 'react';
 import type { MemberRequestDetail } from '@koperasi/application/kosipa/commands/member-request';
 import { StatusBadge } from './KosipaUI';
 import { MemberRequestActions } from './MemberRequestActions';
-import { REQUEST_CHANNEL_LABELS, requestAmount, requestDifference, requestMonth, requestStatus } from './member-request-display';
+import { REQUEST_CHANNEL_LABELS, requestAmount, requestDifference, requestMonth, requestStamp, requestStatus } from './member-request-display';
 
 type Detail = MemberRequestDetail;
 type DetailState = { status: 'loading' | 'error' } | { status: 'ready'; detail: Detail };
@@ -78,13 +78,13 @@ export function MemberRequestDetailTrigger({ id, reference, csrfToken, canApprov
     {(canApprove || canReject) && <>
       <button className="requests-icon-button requests-more" type="button" aria-label={`Aksi ${reference || 'pengajuan'}`} aria-haspopup="dialog" onClick={showMenu}><EllipsisVertical size={18} aria-hidden="true" /></button>
       <div ref={menu} popover="auto" className="requests-action-popover" role="group" aria-label="Tindakan pengajuan">
-        {canApprove && <button type="button" onClick={() => view('approve', lastTrigger.current ?? undefined)}>Setujui pengajuan</button>}
-        {canReject && <button type="button" onClick={() => view('reject', lastTrigger.current ?? undefined)}>Tolak pengajuan</button>}
+        {canApprove && <button type="button" onClick={() => view('approve', lastTrigger.current ?? undefined)}><Check size={16} aria-hidden="true" />Setujui pengajuan</button>}
+        {canReject && <button type="button" onClick={() => view('reject', lastTrigger.current ?? undefined)}><X size={16} aria-hidden="true" />Tolak pengajuan</button>}
       </div>
     </>}
     <dialog ref={dialog} className="requests-drawer" aria-labelledby={titleId} onClose={closed}>
       <header className="requests-drawer-head">
-        <div><h2 id={titleId}>Detail pengajuan</h2><p>Perubahan potongan simpanan</p></div>
+        <div><h2 id={titleId}>Detail pengajuan</h2><p>{reference || 'Tanpa nomor'}</p></div>
         <button type="button" className="requests-icon-button" aria-label="Tutup detail" onClick={() => dialog.current?.close()}><X size={20} aria-hidden="true" /></button>
       </header>
       {open && state.status === 'loading' && <p className="requests-drawer-state" role="status">Memuat detail pengajuan…</p>}
@@ -94,46 +94,48 @@ export function MemberRequestDetailTrigger({ id, reference, csrfToken, canApprov
   </>;
 }
 
+const STATUS_ICONS = { OPEN: Clock3, APPROVED: CircleCheck, REJECTED: CircleX, POSTING: Send } as const;
+
 function RequestDetailBody({ detail, csrfToken, onComplete, initial }: { detail: Detail; csrfToken: string; onComplete: () => void; initial: 'view' | 'approve' | 'reject' }) {
   const { row, writable, canDecide, legacy, shared, linkRequired } = detail;
   const amount = requestAmount(row.detail.requested);
   const version = row.version;
   const reason = row.detail.rejection;
+  const delta = requestDifference(row.detail.previous, row.detail.requested);
+  const StatusIcon = row.status && Object.hasOwn(STATUS_ICONS, row.status) ? STATUS_ICONS[row.status as keyof typeof STATUS_ICONS] : null;
   return <>
     <div className="requests-drawer-body">
-      <section><h3>Informasi Pengajuan</h3><dl>
-        <div><dt>No. Pengajuan</dt><dd>{row.docNo || '—'}</dd></div>
-        <div><dt>Tanggal</dt><dd>{row.docDate?.slice(0, 10) || '—'}</dd></div>
-        <div><dt>Kanal</dt><dd>{REQUEST_CHANNEL_LABELS[row.channel]}</dd></div>
-        <div><dt>Status</dt><dd><StatusBadge value={row.status} label={requestStatus(row.status)} /></dd></div>
-      </dl></section>
-      <section><h3>Informasi Anggota</h3><dl>
-        <div><dt>Nama</dt><dd>{row.member.name || '—'}</dd></div>
-        <div><dt>NIK</dt><dd>{row.member.nik || '—'}</dd></div>
-        <div><dt>Bagian</dt><dd>{row.member.section || '—'}</dd></div>
-      </dl></section>
-      <section><h3>Informasi Simpanan</h3><dl>
-          <div><dt>Jenis simpanan</dt><dd>{row.detail.savingsType || '—'}</dd></div>
-          <div><dt>Potongan lama pada pengajuan</dt><dd>{requestAmount(row.detail.previous)}</dd></div>
-          <div><dt>Potongan diajukan</dt><dd className="requests-money">{amount}</dd></div>
-          <div><dt>Selisih</dt><dd>{requestDifference(row.detail.previous, row.detail.requested).label}</dd></div>
-          <div><dt>Periode dimohonkan</dt><dd>{requestMonth(row.detail.effective)}</dd></div>
-      </dl></section>
-      <section><h3>Riwayat Pengajuan</h3>
-        <dl>
-          {row.detail.createdAt && <div><dt>Dicatat</dt><dd>{row.detail.createdAt}</dd></div>}
-          {row.detail.updatedAt && <div><dt>Diperbarui</dt><dd>{row.detail.updatedAt}</dd></div>}
-          {row.detail.postedAt && <div><dt>Diposting</dt><dd>{row.detail.postedAt}</dd></div>}
+      <section className="req-lead" aria-label="Ringkasan perubahan">
+        <div className="req-lead-member">
+          <div><strong>{row.member.name || 'Nama tidak tercatat'}</strong><span>{['NIK ' + (row.member.nik || '—'), row.member.section].filter(Boolean).join(' · ')}</span></div>
+          {StatusIcon ? <span className="requests-status" data-status={row.status}><StatusIcon size={14} aria-hidden="true" />{requestStatus(row.status)}</span> : <StatusBadge value={row.status} label={requestStatus(row.status)} />}
+        </div>
+        <div className="req-change">
+          <h3>{row.detail.savingsType || 'Jenis simpanan tidak tercatat'}</h3>
+          <dl>
+            <div><dt>Potongan lama</dt><dd>{requestAmount(row.detail.previous)}</dd></div>
+            <ArrowRight size={20} aria-hidden="true" />
+            <div><dt>Potongan diajukan</dt><dd className="requests-money">{amount}</dd></div>
+          </dl>
+          <p><span>Selisih <strong data-change={delta.tone}>{delta.label}</strong></span><span>Mulai <strong>{requestMonth(row.detail.effective)}</strong></span></p>
+        </div>
+      </section>
+      <section><h3>Rincian pengajuan</h3>
+        <dl className="req-rows">
+          <div><dt>Tanggal pengajuan</dt><dd>{requestStamp(row.docDate?.slice(0, 10))}</dd></div>
+          <div><dt>Dikirim lewat</dt><dd>{REQUEST_CHANNEL_LABELS[row.channel]}</dd></div>
+          {row.detail.createdAt && <div><dt>Dicatat</dt><dd>{requestStamp(row.detail.createdAt)}</dd></div>}
+          {row.detail.updatedAt && <div><dt>Diperbarui</dt><dd>{requestStamp(row.detail.updatedAt)}</dd></div>}
+          {row.detail.postedAt && <div><dt>Diposting</dt><dd>{requestStamp(row.detail.postedAt)}</dd></div>}
           {reason && <div><dt>Alasan penolakan</dt><dd>{reason}</dd></div>}
         </dl>
-        {!reason && !row.detail.createdAt && !row.detail.updatedAt && !row.detail.postedAt && <p>Riwayat keputusan tambahan belum tersedia di halaman ini.</p>}
       </section>
     </div>
     <footer className="requests-drawer-footer">
       {row.canApprove || row.canReject
-        ? <MemberRequestActions type={row.type} docNo={row.docNo} version={version} summary={`${row.member.name} · ${row.detail.savingsType ?? 'Simpanan'} · ${amount}`}
+        ? <MemberRequestActions type={row.type} docNo={row.docNo} version={version} outcome={`Potongan ${row.detail.savingsType ?? 'simpanan'} ${row.member.name || 'anggota'} langsung berubah dari ${requestAmount(row.detail.previous)} menjadi ${amount}.`}
           canApprove={row.canApprove} canReject={row.canReject} csrfToken={csrfToken} writable={writable} onComplete={onComplete} initial={initial} />
-        : row.status === 'OPEN' && <p>{legacy === 'legacy-active' && !shared ? 'Proses pengajuan ini di KOSIPA lama.' : !writable ? 'Writer native untuk pengajuan ini belum aktif.' : linkRequired ? 'Akun Anda belum ditautkan ke akun KOSIPA. Minta administrator menautkannya di Pengaturan agar dapat memutuskan pengajuan.' : !canDecide ? 'Akun Anda memiliki akses lihat untuk pengajuan ini.' : 'Tindakan native belum tersedia untuk pengajuan ini.'}</p>}
+        : row.status === 'OPEN' && <p className="req-note"><Info size={18} aria-hidden="true" /><span>{legacy === 'legacy-active' && !shared ? 'Proses pengajuan ini di KOSIPA lama.' : !writable ? 'Writer native untuk pengajuan ini belum aktif.' : linkRequired ? 'Akun Anda belum ditautkan ke akun KOSIPA. Minta administrator menautkannya di Pengaturan agar dapat memutuskan pengajuan.' : !canDecide ? 'Akun Anda memiliki akses lihat untuk pengajuan ini.' : 'Tindakan native belum tersedia untuk pengajuan ini.'}</span></p>}
     </footer>
   </>;
 }

@@ -281,9 +281,9 @@ try {
     await page.goto(`${PAGE}?type=deduction`);
     await row(page, dedDoc).getByRole('button', { name: /Lihat detail/ }).click();
     const r = drawer(page);
-    await r.getByRole('button', { name: 'Setujui…' }).click();
+    await r.getByRole('button', { name: 'Setujui', exact: true }).click();
     await shot(page, 'approve');
-    await r.getByRole('button', { name: 'Setujui Pengajuan', exact: true }).click();
+    await r.getByRole('button', { name: 'Ya, setujui' }).click();
     await page.getByText(`${dedDoc} disetujui.`).waitFor();
     const [a] = await q("SELECT doc_no, potongan_payroll FROM m_simpanan_aktif WHERE nik_kar = 'SKFA0001'");
     const [m] = await q('SELECT sim_wajib FROM m_anggota WHERE id = 9101');
@@ -309,17 +309,34 @@ try {
       await row(page, secure).getByRole('button', { name: /Lihat detail/ }).click();
       const d = drawer(page);
       await d.getByText('Tautan publik').waitFor();
-      await shot(page, 'supervisor-actions', false);
-      await d.getByRole('button', { name: 'Setujui…' }).click();
-      await d.getByRole('button', { name: 'Setujui Pengajuan', exact: true }).click();
+      // Every action button stays whole: inside the viewport, label not clipped, with its icon, in each state and window size.
+      const whole = async (label) => {
+        for (const [width, height] of [[1440, 900], [1366, 600], [768, 1024], [375, 667], [320, 480]]) {
+          await page.setViewportSize({ width, height });
+          const problems = await d.locator('.req-act').evaluateAll((buttons) => buttons.flatMap((b) => {
+            const r = b.getBoundingClientRect();
+            return r.top < 0 || r.left < 0 || r.bottom > innerHeight || r.right > innerWidth || b.scrollWidth > b.clientWidth + 1 || b.scrollHeight > b.clientHeight + 1 ? [`${b.textContent} ${JSON.stringify(r)}`] : [];
+          }));
+          assert.deepEqual(problems, [], `${label} ${width}x${height}`);
+          await shot(page, `drawer-${label}-${width}`, false);
+        }
+        await page.setViewportSize({ width: 1440, height: 900 });
+      };
+      assert.equal(await d.locator('.req-act svg').count(), 2);
+      assert.deepEqual(await d.locator('.req-act').evaluateAll((b) => b.map((x) => [x.textContent, getComputedStyle(x).fontSize, getComputedStyle(x).fontWeight])), [['Tolak', '14px', '700'], ['Setujui', '14px', '700']]);
+      await whole('idle');
+      await d.getByRole('button', { name: 'Setujui', exact: true }).click(); await whole('approve'); await d.getByRole('button', { name: 'Batal' }).click();
+      await d.getByRole('button', { name: 'Tolak', exact: true }).click(); await whole('reject'); await d.getByRole('button', { name: 'Batal' }).click();
+      await d.getByRole('button', { name: 'Setujui', exact: true }).click();
+      await d.getByRole('button', { name: 'Ya, setujui' }).click();
       await d.getByRole('alert').waitFor();
       const [open] = await q('SELECT doc_status FROM trans_simpanan_pengajuan WHERE doc_no=?', [secure]);
       assert.equal(open.doc_status, 'OPEN');
       await d.getByRole('button', { name: 'Tutup detail' }).click();
       await row(page, plain).getByRole('button', { name: /Lihat detail/ }).click();
-      await d.getByRole('button', { name: 'Tolak…' }).click();
-      await d.getByPlaceholder('Alasan penolakan (wajib)').fill('Diminta dibatalkan anggota');
       await d.getByRole('button', { name: 'Tolak', exact: true }).click();
+      await d.getByLabel('Alasan penolakan').fill('Diminta dibatalkan anggota');
+      await d.getByRole('button', { name: 'Ya, tolak' }).click();
       await page.getByText(`${plain} ditolak.`).waitFor();
       const [entry] = await q(`SELECT capability, reason FROM \`${stack.LEDGER_DB}\`.kosipa_command_ledger WHERE subject_ref=?`, [plain]);
       assert.deepEqual([entry.capability, entry.reason], ['kosipa.deduction.decide', 'Diminta dibatalkan anggota']);
