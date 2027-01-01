@@ -41,3 +41,14 @@ export function requestMonth(value?: string | null) {
   const match = /^(\d{4})-(0[1-9]|1[0-2])(?:-\d{2})?$/.exec(value ?? '');
   return match && Number(match[1]) >= 1000 ? monthFormatter.format(new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, 1))) : '—';
 }
+
+const dayFormatter = new Intl.DateTimeFormat('id-ID', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+
+/** Database date or datetime text, already in Jakarta time: '31 Desember 2026' or '31 Desember 2026, 18.08 WIB'. */
+export function requestStamp(value?: string | null) {
+  const match = /^([1-9]\d{3})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2}))?/.exec(value ?? '');
+  if (!match) return value || '—';
+  const date = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])));
+  if (date.getUTCMonth() !== Number(match[2]) - 1) return '—';
+  return dayFormatter.format(date) + (match[4] ? `, ${match[4]}.${match[5]} WIB` : '');
+}
