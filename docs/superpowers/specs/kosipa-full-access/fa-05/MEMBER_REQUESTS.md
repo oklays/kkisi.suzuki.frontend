@@ -62,6 +62,13 @@ A loan request that legacy already converted (a `trans_pinjaman` row with the sa
 - `request.loan` has no fence: legacy `mobile/pinjaman_mobile_c` must stay open to convert requests.
 - `request.deduction` is fenced against `mobile/pengajuan_mobile_c` and `simpanan/pengajuan_mobile_c` unless `KOSIPA_DEDUCTION_REQUEST_LEGACY_SHARED=true`. The local staging setup script keeps both screens open unless it is run with `--deduction-fence`. A request changed by legacy first is refused here as STALE.
 
+### Update 31 December 2026 (owner request: admins and supervisors decide deductions in the console)
+
+- `KOSIPA_DEDUCTION_REQUEST_LEGACY_SHARED=true` is available again (deductions only). Both legacy screens stay open. A stale legacy page can still overwrite a native decision.
+- `KOSIPA_DEDUCTION_ROLE_DECISIONS=true` gives roles 1-3 (Administrator, Admin Koperasi, Kepala Toko) `kosipa.deduction.decide` without a personal grant. A linked KOSIPA account is still required. Role 3 sees deduction requests only, never loan requests.
+- Secure-link requests (`remarks=SECURE_LINK`) can be approved once `pss_application` holds their evidence for the same amount; otherwise `REQUEST_EVIDENCE_MISSING`.
+- Production still needs `request.deduction` in `KOSIPA_WRITE_OWNERSHIP` and a request writer with UPDATE on `trans_simpanan_pengajuan`, `m_simpanan_aktif` and `m_anggota`. The account was provisioned with SELECT, INSERT only.
+
 ## 5. Verification (synthetic only)
 
 | Suite | Result |

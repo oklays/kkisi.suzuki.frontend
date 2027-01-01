@@ -79,6 +79,14 @@ test('explicit role write opt-in resolves a real actor and implemented per-user 
   assert.equal(withExport.capabilities.has('kosipa.report.export'), true);
 });
 
+test('supervisor roles 1-3 decide deduction requests without a grant only when the deployment opts in', async () => {
+  const has = async (roleId, overrides) => (await resolveConsoleAccess(roleWriter(overrides).sources, { ...subject, roleId, canSwitchBranch: roleId <= 2 })).capabilities.has('kosipa.deduction.decide');
+  assert.deepEqual(await Promise.all([1, 2, 3, 4].map((id) => has(id, { roleDeductionDecisions: true }))), [true, true, true, false]);
+  assert.equal(await has(1, {}), false);
+  const access = await resolveConsoleAccess(roleWriter({ roleDeductionDecisions: true, grants: { async activeCapabilities() { return []; } } }).sources, subject);
+  assert.equal(access.capabilities.has('kosipa.request.decide'), false, 'loan decisions still need a personal grant');
+});
+
 test('role write opt-out makes no identity or grant lookup even with configured grants', async () => {
   const f = roleWriter({ roleWriteGrantsEnabled: false });
   const access = await resolveConsoleAccess(f.sources, subject);

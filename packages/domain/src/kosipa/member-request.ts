@@ -237,6 +237,8 @@ export function planLoanRequestReject(row: LoanRequestFacts | null): { from: str
   return { from: MEMBER_REQUEST.open, to: MEMBER_REQUEST.rejected };
 }
 
+/** A request submitted through the personal secure link. Approving one needs its sealed evidence (signature and consent) in the secure-link store. */
+export const isSecureLinkRequest = (remarks: string | null | undefined) => remarks?.trim().toUpperCase() === 'SECURE_LINK';
 export const isPublicSavingsReference = (docNo: string) => /^PSS[0-9a-f]{32}00000$/.test(docNo);
 
 export type DeductionRequestFacts = RequestRowFacts & {
@@ -275,7 +277,7 @@ function reviewAmountSen(value: string | null): number {
 export function planDeductionApprove(row: DeductionRequestFacts | null, members: readonly DeductionMemberFacts[], active: readonly ActiveDeductionLockRow[]): DeductionApprovePlan {
   if (!row) throw new KosipaError('NOT_FOUND');
   if (row.headerCount !== 1) throw new KosipaError('REQUEST_STATE_INCONSISTENT');
-  if (isPublicSavingsReference(row.docNo) || row.remarks?.trim().toUpperCase() === 'SECURE_LINK') throw new KosipaError('REQUEST_TYPE_UNSUPPORTED');
+  if (isPublicSavingsReference(row.docNo)) throw new KosipaError('REQUEST_TYPE_UNSUPPORTED');
   if (row.status !== MEMBER_REQUEST.open) throw new KosipaError('REQUEST_STATUS_INVALID');
   const type = (row.type ?? '').trim();
   const column = memberColumn(type);

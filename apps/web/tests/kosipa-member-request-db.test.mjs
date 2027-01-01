@@ -248,15 +248,22 @@ test('approve deduction without an active row inserts one with explicit potongan
   assert.equal((await ledger('request.deduction.reject', 'SREQ-LEG-2')).reason, 'Nominal tidak wajar');
 });
 
-test('secure-link savings requests are shown as public link and cannot be approved through the native writer', options, async () => {
+test('secure-link savings requests need their sealed evidence before approval', options, async () => {
   const { result } = await submitMemberIntake(channel({ intakeRemarks: 'SECURE_LINK' }), 'r', { kind: 'deduction', clientKey: k('secure-link-approval'), member: M1, savingsType: 'SIMPANAN WAJIB', requestedRp: 195_000 });
   const detail = await readMemberRequest(consolePorts(), decider(), 'deduction', { docNo: result.docNo });
-  assert.deepEqual([detail.row.channel, detail.row.canApprove, detail.row.canReject], ['public-link', false, true]);
-  await assert.rejects(decideMemberRequest(consolePorts(), decider(), 'deduction', result.docNo, 'approve', { expectedVersion: detail.row.version, idempotencyKey: randomUUID() }), { code: 'REQUEST_TYPE_UNSUPPORTED' });
+  assert.deepEqual([detail.row.channel, detail.row.canApprove, detail.row.canReject], ['public-link', true, true]);
+  const approve = (extra) => decideMemberRequest(consolePorts(extra), decider(), 'deduction', result.docNo, 'approve', { expectedVersion: detail.row.version, idempotencyKey: randomUUID() });
+  await assert.rejects(approve({}), { code: 'REQUEST_EVIDENCE_MISSING' });
+  await assert.rejects(approve({ secureLinkEvidence: async () => false }), { code: 'REQUEST_EVIDENCE_MISSING' });
   const [header] = await q('SELECT doc_status FROM trans_simpanan_pengajuan WHERE doc_no = ?', [result.docNo]);
   const [active] = await q("SELECT potongan_payroll FROM m_simpanan_aktif WHERE nik_kar = 'SREQ0001' AND status = 1");
   assert.equal(header.doc_status, 'OPEN');
   assert.equal(Number(active.potongan_payroll), 175_000);
+  const asked = [];
+  assert.equal((await approve({ secureLinkEvidence: async (...args) => { asked.push(args); return true; } })).result.status, 'APPROVED');
+  assert.deepEqual(asked, [[result.docNo, 195_000]]);
+  const [applied] = await q("SELECT potongan_payroll FROM m_simpanan_aktif WHERE nik_kar = 'SREQ0001' AND status = 1");
+  assert.equal(Number(applied.potongan_payroll), 195_000);
 });
 
 test('concurrent savings approvals with the same recorded deduction commit once, and a repeat replays its ledger', options, async () => {
@@ -289,9 +296,13 @@ test('legacy fence: either legacy deduction request screen blocks decisions unti
       await assert.rejects(decideMemberRequest(consolePorts(), decider(), 'deduction', 'SREQ-LEG-3', 'reject', body), { code: 'LEGACY_ACTIVE' });
       const list = await listMemberRequests(consolePorts(), decider(), { type: 'deduction', status: 'OPEN', month: month() });
       assert.deepEqual([list.legacy, list.writable, list.rows.every((r) => !r.canApprove)], ['legacy-active', false, true]);
+      const shared = await listMemberRequests(consolePorts({ deductionShared: true }), decider(), { type: 'deduction', status: 'OPEN', month: month() });
+      assert.deepEqual([shared.legacy, shared.shared, shared.writable, shared.rows.some((r) => r.canApprove)], ['legacy-active', true, true, true]);
     } finally { await q('UPDATE ref_menu SET status = 0 WHERE url = ?', [url]); }
   }
-  assert.equal((await decideMemberRequest(consolePorts(), decider(), 'deduction', 'SREQ-LEG-3', 'reject', body)).result.status, 'REJECTED');
+  await q("UPDATE ref_menu SET status = 1 WHERE url = 'mobile/pengajuan_mobile_c'");
+  try { assert.equal((await decideMemberRequest(consolePorts({ deductionShared: true }), decider(), 'deduction', 'SREQ-LEG-3', 'reject', body)).result.status, 'REJECTED', 'coexistence decides while legacy is open'); }
+  finally { await q("UPDATE ref_menu SET status = 0 WHERE url = 'mobile/pengajuan_mobile_c'"); }
 });
 
 test('approval refuses ambiguous members and NIKs longer than m_simpanan_aktif.nik_kar', options, async () => {

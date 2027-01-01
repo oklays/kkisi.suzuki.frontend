@@ -291,6 +291,45 @@ try {
     await context.close();
   });
 
+  await step('a supervisor role without a grant decides a deduction while the legacy screen is open; secure-link evidence is enforced', async () => {
+    const seed = (doc, remarks) => q(`INSERT INTO trans_simpanan_pengajuan (doc_no, doc_date, doc_status, nik_kar, nama, jenis_simpanan, potongan_old, potongan, awal_potong_bulan, awal_potong_tahun, remarks, status_notif)
+      VALUES (?, DATE(DATE_ADD(UTC_TIMESTAMP(), INTERVAL 7 HOUR)), 'OPEN', 'SKFA0001', 'SYNTH ANGGOTA KFA 1', 'SIMPANAN WAJIB', 150000, 200000, '01', '2027', ?, 0)`, [doc, remarks]);
+    const plain = `PPS-MBL-SPV-${RUN}`, secure = `PPS-MBL-SEC-${RUN}`;
+    await seed(plain, 'PWA_ANGGOTA'); await seed(secure, 'SECURE_LINK');
+    const menus = await q("SELECT id, status FROM ref_menu WHERE url = 'mobile/pengajuan_mobile_c'");
+    await q('UPDATE db_users SET role_id=3 WHERE id=?', [stack.USERS.viewer]);
+    assert.equal(await store.revoke(grants[0], stack.USERS.admin, new Date(), 'uji peran supervisor'), true);
+    await q("UPDATE ref_menu SET status=1 WHERE url = 'mobile/pengajuan_mobile_c'");
+    await q("INSERT IGNORE INTO db_roles (id, role_name, description, status) VALUES (3, 'Kepala Toko', '', 1)");
+    let context, page;
+    try {
+      ({ context, page } = await session('viewer'));
+      assert.equal((await context.request.get(`${base}/api/kosipa/member-requests?type=loan`)).status(), 403);
+      await page.goto(`${PAGE}?type=deduction&status=ALL`);
+      await row(page, secure).getByRole('button', { name: /Lihat detail/ }).click();
+      const d = drawer(page);
+      await d.getByText('Tautan publik').waitFor();
+      await shot(page, 'supervisor-actions', false);
+      await d.getByRole('button', { name: 'Setujui…' }).click();
+      await d.getByRole('button', { name: 'Setujui Pengajuan', exact: true }).click();
+      await d.getByRole('alert').waitFor();
+      const [open] = await q('SELECT doc_status FROM trans_simpanan_pengajuan WHERE doc_no=?', [secure]);
+      assert.equal(open.doc_status, 'OPEN');
+      await d.getByRole('button', { name: 'Tutup detail' }).click();
+      await row(page, plain).getByRole('button', { name: /Lihat detail/ }).click();
+      await d.getByRole('button', { name: 'Tolak…' }).click();
+      await d.getByPlaceholder('Alasan penolakan (wajib)').fill('Diminta dibatalkan anggota');
+      await d.getByRole('button', { name: 'Tolak', exact: true }).click();
+      await page.getByText(`${plain} ditolak.`).waitFor();
+      const [entry] = await q(`SELECT capability, reason FROM \`${stack.LEDGER_DB}\`.kosipa_command_ledger WHERE subject_ref=?`, [plain]);
+      assert.deepEqual([entry.capability, entry.reason], ['kosipa.deduction.decide', 'Diminta dibatalkan anggota']);
+    } finally {
+      await context?.close();
+      for (const m of menus) await q('UPDATE ref_menu SET status=? WHERE id=?', [m.status, m.id]);
+      await q('UPDATE db_users SET role_id=1 WHERE id=?', [stack.USERS.viewer]);
+    }
+  });
+
   await step('filters, status summary and pagination use synthetic records', async () => {
     const month = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jakarta', year: 'numeric', month: '2-digit' }).format(new Date()).slice(0,7);
     assert.match(month, /^\d{4}-\d{2}$/);

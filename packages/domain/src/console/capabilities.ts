@@ -37,12 +37,12 @@ export function kosipaRoleReadAllowed(roleName: string | null, status: number): 
 
 /**
  * KOSIPA write vocabulary (kosipa-full-access 08 §3, TASK-110). NEVER derived from legacy menus or from an identity link: only an
- * explicit console grant (console_kosipa_grant, FD-16) confers one, and each also needs its view capability (KOSIPA_WRITE_REQUIRES).
+ * explicit console grant (console_kosipa_grant, FD-16) confers one (sole exception: roleMayDecideDeductions below), and each also needs its view capability (KOSIPA_WRITE_REQUIRES).
  */
 export const KOSIPA_WRITE_CAPABILITIES = [
   'kosipa.master.manage',
   'kosipa.member.create', 'kosipa.member.update', 'kosipa.member.status', 'kosipa.member.limits', 'kosipa.member.pii',
-  'kosipa.deduction.manage', 'kosipa.request.decide',
+  'kosipa.deduction.manage', 'kosipa.deduction.decide', 'kosipa.request.decide',
   'kosipa.savings.prepare', 'kosipa.savings.approve', 'kosipa.savings.reverse',
   'kosipa.loan.prepare', 'kosipa.loan.approve', 'kosipa.loan.disburse', 'kosipa.loan.settle', 'kosipa.loan.reverse',
   'kosipa.payroll.prepare', 'kosipa.payroll.approve',
@@ -51,6 +51,14 @@ export const KOSIPA_WRITE_CAPABILITIES = [
   'kosipa.config.manage',
 ] as const;
 export type KosipaWriteCapability = (typeof KOSIPA_WRITE_CAPABILITIES)[number];
+
+/**
+ * The one role-derived write capability (owner decision 31 Dec 2026): legacy roles 1-3 (Administrator, Admin Koperasi, Kepala Toko) may
+ * approve or reject savings deduction requests without a personal grant, where the deployment opts in. It is not grantable, covers no
+ * loan action, and the command still requires a linked KOSIPA account so the decision carries a real officer name.
+ */
+export const DEDUCTION_DECIDER_MAX_ROLE_ID = 3;
+export const roleMayDecideDeductions = (roleId: number): boolean => Number.isInteger(roleId) && roleId >= 1 && roleId <= DEDUCTION_DECIDER_MAX_ROLE_ID;
 
 const area = (prefix: string): KosipaCapability =>
   prefix === 'savings' || prefix === 'deduction' || prefix === 'request' ? 'kosipa.savings.view'

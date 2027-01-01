@@ -10,7 +10,8 @@ import { postJson } from './deposit-ui';
 export const REQUEST_MESSAGES: Record<string, string> = {
   REQUEST_STATUS_INVALID: 'Pengajuan ini sudah diproses (disetujui atau ditolak). Muat ulang halaman.',
   REQUEST_ALREADY_CONVERTED: 'Pengajuan ini sudah dijadikan pinjaman di KOSIPA lama, jadi tidak dapat ditolak di sini.',
-  REQUEST_TYPE_UNSUPPORTED: 'Jenis pengajuan ini tidak diproses di sini (hanya Simpanan Wajib / Sukarela; pengajuan dari tautan publik punya halamannya sendiri).',
+  REQUEST_TYPE_UNSUPPORTED: 'Jenis pengajuan ini tidak diproses di sini (hanya Simpanan Wajib / Sukarela).',
+  REQUEST_EVIDENCE_MISSING: 'Bukti pengajuan dari tautan pribadi (tanda tangan dan persetujuan anggota) belum lengkap, jadi belum dapat disetujui. Minta anggota menyelesaikan pengajuannya lewat tautan yang sama.',
   REQUEST_MEMBER_INVALID: 'Data anggota untuk NIK ini tidak tunggal atau anggota sudah keluar. Periksa di direktori anggota.',
   REQUEST_NIK_TOO_LONG: 'NIK anggota lebih dari 10 karakter sehingga tidak muat di kolom potongan simpanan. Hubungi administrator.',
   REQUEST_AMOUNT_INVALID: 'Nominal tidak valid: harus Rupiah bulat, dan Simpanan Wajib hanya boleh naik.',

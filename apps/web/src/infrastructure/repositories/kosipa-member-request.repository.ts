@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { KosipaError, nikLookupKeys } from '@koperasi/domain/kosipa';
 import {
-  MEMBER_REQUEST, activeDeductionOptions, assertIntakeMember, buildMobileLoanProducts, isPublicSavingsReference, planDeductionApprove, planDeductionIntake, planDeductionReject,
+  MEMBER_REQUEST, activeDeductionOptions, assertIntakeMember, buildMobileLoanProducts, isPublicSavingsReference, isSecureLinkRequest, planDeductionApprove, planDeductionIntake, planDeductionReject,
   planLoanIntake, planLoanRequestReject, requestDocNo, requestLedgerSnapshot,
   type DeductionIntake, type IntakeMemberFacts, type LoanIntake, type MemberRequestType, type RequestDecision, type RequestDecisionAction,
 } from '@koperasi/domain/kosipa/member-request';
@@ -75,13 +75,20 @@ function memberFacts(r: Row | undefined): IntakeMemberFacts | null {
 
 export type MemberRequestRepositoryOptions = {
   /** `remarks` of an intake row: 'PWA_ANGGOTA' (default, PWA Anggota) or 'SECURE_LINK' (public secure link, spec public-simpanan-sukarela/22). */
-  intakeRemarks?: 'PWA_ANGGOTA' | 'SECURE_LINK'; ledgerDatabase?: string; hooks?: UnitOfWorkHooks; now?: () => Date };
+  intakeRemarks?: 'PWA_ANGGOTA' | 'SECURE_LINK';
+  /** Owner-approved coexistence: the legacy request screens stay open while deductions are decided here (kosipaDeductionRequestShared). */
+  deductionShared?: boolean;
+  /** Is the sealed evidence of this secure-link request stored for the same amount? Absent = secure-link requests cannot be approved. */
+  secureLinkEvidence?: (docNo: string, requestedRp: number) => Promise<boolean>;
+  ledgerDatabase?: string; hooks?: UnitOfWorkHooks; now?: () => Date };
 
 export class PrismaKosipaMemberRequestRepository implements MemberRequestRepository {
   private readonly read_: PrismaClient;
   private readonly write?: PrismaClient;
   private readonly options: MemberRequestRepositoryOptions;
   constructor(read: PrismaClient, write?: PrismaClient, options: MemberRequestRepositoryOptions = {}) { this.read_ = read; this.write = write; this.options = options; }
+
+  get deductionShared(): boolean { return this.options.deductionShared === true; }
 
   private get now(): Date { return (this.options.now ?? (() => new Date()))(); }
 
@@ -180,10 +187,16 @@ export class PrismaKosipaMemberRequestRepository implements MemberRequestReposit
   }
 
   // --------------------------------------------------------------------------------------------------------------- decisions
-  decide(envelope: CommandEnvelope, type: MemberRequestType, docNo: string, action: RequestDecisionAction, decision: RequestDecision): Promise<CommandOutcome<RequestDecisionResult>> {
-    let w: ReturnType<PrismaKosipaMemberRequestRepository['writer']>;
-    try { w = this.writer(); } catch (e) { return Promise.reject(e); }
-    if (type === 'loan' && action !== 'reject') return Promise.reject(new KosipaError('REQUEST_TYPE_UNSUPPORTED'));
+  async decide(envelope: CommandEnvelope, type: MemberRequestType, docNo: string, action: RequestDecisionAction, decision: RequestDecision): Promise<CommandOutcome<RequestDecisionResult>> {
+    const w = this.writer();
+    if (type === 'loan' && action !== 'reject') throw new KosipaError('REQUEST_TYPE_UNSUPPORTED');
+    // The evidence lives in another database under another account, so it is read before the transaction. Evidence is append-only and the
+    // version check below binds the decision to this exact request row.
+    if (type === 'deduction' && action === 'approve') {
+      const [row] = await this.requestRows(this.read_, type, docNo, false);
+      if (row && row.doc_status === MEMBER_REQUEST.open && isSecureLinkRequest(row.remarks)
+        && !(await this.options.secureLinkEvidence?.(docNo, Number(row.potongan)))) throw new KosipaError('REQUEST_EVIDENCE_MISSING');
+    }
     const controllers = type === 'loan' ? LOAN_REQUEST_LEGACY_CONTROLLERS : DEDUCTION_REQUEST_LEGACY_CONTROLLERS;
     return runCommandTransaction<Row[], RequestDecisionResult>(w.client, envelope, {
       lock: (tx) => this.requestRows(tx, type, docNo, true),
@@ -192,7 +205,7 @@ export class PrismaKosipaMemberRequestRepository implements MemberRequestReposit
         const who = await this.actorName(tx, envelope);
         return type === 'loan' ? this.rejectLoan(tx, docNo, rows, who, decision) : action === 'approve' ? this.approveDeduction(tx, envelope, docNo, rows, who) : this.rejectDeduction(tx, docNo, rows, who, decision);
       },
-    }, { ledgerDatabase: w.ledgerDatabase, legacyControllers: controllers, hooks: this.options.hooks });
+    }, { ledgerDatabase: w.ledgerDatabase, legacyControllers: controllers, legacyFence: type === 'deduction' && this.deductionShared ? 'shared' : 'enforced', hooks: this.options.hooks });
   }
 
   private async rejectLoan(tx: Prisma.TransactionClient, docNo: string, rows: Row[], who: string, decision: RequestDecision) {
@@ -366,7 +379,7 @@ export class PrismaKosipaMemberRequestRepository implements MemberRequestReposit
         createdAt: r.cd ?? r.created_at, updatedAt: r.ud ?? r.updated_at } : { location: r.lokasi, createdAt: r.created_at, updatedAt: r.updated_at, postedAt: r.posting_date }) } };
     const canDecide = !duplicate && !converted && r.doc_status === MEMBER_REQUEST.open && /^[A-Za-z0-9./-]{3,50}$/.test(row.docNo) && !isPublicSavingsReference(row.docNo);
     const savingsType = r.jenis_simpanan?.toUpperCase() ?? '';
-    const canApprove = canDecide && type === 'deduction' && row.channel !== 'public-link' && savingsType.includes('WAJIB') !== savingsType.includes('SUKARELA');
+    const canApprove = canDecide && type === 'deduction' && savingsType.includes('WAJIB') !== savingsType.includes('SUKARELA');
     return { row, canDecide, canApprove };
   }
 }
