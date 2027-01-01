@@ -10,7 +10,7 @@ const member = { memberId: 9001, userId: 101, nik: '10234' };
 const decider = { userId: 20, kosipaUserId: 14, canSwitchBranch: true, capabilities: new Set(['kosipa.savings.view', 'kosipa.loan.view', 'kosipa.member.view', 'kosipa.request.decide']), requestId: 'r1' };
 const viewer = { userId: 40, kosipaUserId: 15, canSwitchBranch: true, capabilities: new Set(['kosipa.savings.view', 'kosipa.loan.view', 'kosipa.member.view']), requestId: 'r2' };
 
-function world({ owned = ['member.intake', 'request.loan', 'request.deduction'], legacy = 'fenced' } = {}) {
+function world({ owned = ['member.intake', 'request.loan', 'request.deduction'], legacy = 'fenced', shared = false } = {}) {
   const calls = [], events = [], logs = [];
   const row = (type, docNo, status = 'OPEN') => ({ type, id: 1, docNo, docDate: '2026-11-10', status, channel: docNo.startsWith('PSS') ? 'public-link' : 'pwa', member: { nik: '10234', name: 'UJI', section: null }, detail: {}, version: V });
   const requests = {
@@ -24,6 +24,7 @@ function world({ owned = ['member.intake', 'request.loan', 'request.deduction'],
     },
     async detail(type, key) { calls.push({ type, key }); return key.id === 1 ? { row: row(type, 'PPS-MBL-20261110-AAAAAA'), canDecide: false, canApprove: false } : null; },
     async fenceState() { return legacy; },
+    deductionShared: shared,
   };
   const ports = { ownership: { owns: (f) => owned.includes(f) }, audit: { async append(e) { events.push(e); } }, now, requests, log: (e, f) => logs.push([e, f]) };
   return { ports, calls, events, logs };
@@ -108,6 +109,23 @@ test('branch-bound sessions cannot list, inspect a guessed ID, or decide before 
   await assert.rejects(decideMemberRequest(w.ports, actor, 'deduction', 'PPS-MBL-20261110-AAAAAA', 'reject', { expectedVersion: V, idempotencyKey: KEY(4), reason: 'Alasan valid' }), { code: 'FORBIDDEN' });
   await assert.rejects(readMemberRequest(w.ports, actor, 'deduction', { id: '1' }), { code: 'FORBIDDEN' });
   assert.equal(w.calls.length, 0);
+});
+
+test('supervisor role: decides deductions while legacy stays open, never loans, and only with a linked KOSIPA account', async () => {
+  const w = world({ legacy: 'legacy-active', shared: true });
+  const supervisor = { userId: 30, kosipaUserId: 16, canSwitchBranch: false, capabilities: new Set(['kosipa.savings.view', 'kosipa.loan.view', 'kosipa.member.view', 'kosipa.deduction.decide']), requestId: 'r3' };
+  const list = await listMemberRequests(w.ports, supervisor, { type: 'deduction', status: 'ALL' });
+  assert.deepEqual([list.legacy, list.shared, list.writable, list.rows[0].canApprove, list.rows[0].canReject], ['legacy-active', true, true, true, true]);
+  await decideMemberRequest(w.ports, supervisor, 'deduction', 'PPS-MBL-20261110-AAAAAA', 'approve', { expectedVersion: V, idempotencyKey: KEY(6) });
+  assert.equal(w.calls.at(-1).envelope.capability, 'kosipa.deduction.decide', 'the ledger shows the authority came from the role');
+  await assert.rejects(listMemberRequests(w.ports, supervisor, { type: 'loan' }), { code: 'FORBIDDEN' });
+  await assert.rejects(decideMemberRequest(w.ports, { ...supervisor, canSwitchBranch: true }, 'loan', 'PGJ-MBL-20261110-AAAAAA', 'reject', { expectedVersion: V, idempotencyKey: KEY(7), reason: 'Alasan valid' }), { code: 'FORBIDDEN' });
+  const unlinked = { ...supervisor, kosipaUserId: null };
+  const seen = await listMemberRequests(w.ports, unlinked, { type: 'deduction' });
+  assert.deepEqual([seen.linkRequired, seen.canDecide, seen.rows[0].canApprove], [true, false, false]);
+  await assert.rejects(decideMemberRequest(w.ports, unlinked, 'deduction', 'PPS-MBL-20261110-AAAAAA', 'approve', { expectedVersion: V, idempotencyKey: KEY(8) }), { code: 'FORBIDDEN' });
+  const loan = await listMemberRequests(w.ports, decider, { type: 'loan' });
+  assert.deepEqual([loan.shared, loan.writable], [false, false], 'coexistence never opens loan decisions');
 });
 
 test('signed internal requests: valid, tampered, wrong key, expired, replayed, rotation', () => {

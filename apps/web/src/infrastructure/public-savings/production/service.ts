@@ -408,6 +408,11 @@ export function createProductionSecureLinkService(deps: ProductionDeps) {
     const filtered = w.status ? all.filter((a) => a.status === w.status) : all;
     return { applications: filtered.slice(w.offset, w.offset + w.pageSize), total: filtered.length, page: w.page, pageSize: w.pageSize, counts };
   }
+  /** The submission behind this KOSIPA request is sealed here (signature, consent, verified contact) for the same amount. */
+  async function hasEvidence(reference: string, requestedRp: number): Promise<boolean> {
+    const [rows] = await pool.execute<Row[]>('SELECT requested_rp FROM pss_application WHERE doc_no=?', [reference]);
+    return rows.length === 1 && Number(rows[0].requested_rp) === requestedRp;
+  }
   async function operatorPdf(reference: string) {
     if (!/^[A-Za-z0-9-]{6,40}$/.test(reference)) deny('SUBMISSION_NOT_FOUND');
     const [rows] = await pool.execute<Row[]>('SELECT * FROM pss_application WHERE doc_no=?', [reference]);
@@ -420,6 +425,6 @@ export function createProductionSecureLinkService(deps: ProductionDeps) {
     await recordDelivery(linkRef, 'LINK', 'WHATSAPP', status, providerRef?.slice(0, 128) ?? null, error);
   }
 
-  return { issueLink, revokeLink, recordLinkDelivery, validate, requestChallenge, verifyChallenge, submit, receipt, pdf, listMembers, listLinks, listApplications, operatorPdf, close: () => pool.end() };
+  return { issueLink, revokeLink, recordLinkDelivery, validate, requestChallenge, verifyChallenge, submit, receipt, pdf, listMembers, listLinks, listApplications, operatorPdf, hasEvidence, close: () => pool.end() };
 }
 export type ProductionSecureLinkService = ReturnType<typeof createProductionSecureLinkService>;

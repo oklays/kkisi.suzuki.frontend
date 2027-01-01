@@ -47,7 +47,7 @@ export default async function MemberRequestsPage({ searchParams }: { searchParam
   if (auth.kind !== 'ok') return null;
   const search = await searchParams;
   const one = (key: string) => typeof search[key] === 'string' ? search[key] : undefined;
-  const can = (t: 'loan' | 'deduction') => auth.capabilities.has(TYPE_VIEW[t]) && auth.capabilities.has('kosipa.member.view');
+  const can = (t: 'loan' | 'deduction') => auth.capabilities.has(TYPE_VIEW[t]) && auth.capabilities.has('kosipa.member.view') && (t === 'deduction' || auth.ctx.canSwitchBranch);
   const wanted = one('type') === 'deduction' ? 'deduction' : one('type') === 'loan' ? 'loan' : can('loan') ? 'loan' : 'deduction';
   if (!can(wanted)) return <KosipaNotice state={auth.kosipa === 'linked' || auth.kosipa === 'role' ? 'no-capability' : auth.kosipa} />;
   const services = kosipaCommandServices();

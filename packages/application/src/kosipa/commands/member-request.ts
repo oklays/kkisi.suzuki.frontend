@@ -15,7 +15,8 @@ import type { LegacyFenceState } from './master.ts';
  * Member requests (P1; rules in @koperasi/domain/kosipa/member-request).
  *   intake  (member channel, signed internal request)  feature `member.intake`     loan / deduction request OPEN
  *   reject  loan request       (kosipa.request.decide)  feature `request.loan`      fenced against legacy loan status writers
- *   approve / reject deduction (kosipa.request.decide)  feature `request.deduction` fenced against mobile/pengajuan_mobile_c (or owner-approved shared)
+ *   approve / reject deduction (kosipa.request.decide, or the role-derived kosipa.deduction.decide)  feature `request.deduction` fenced against
+ *                              mobile/pengajuan_mobile_c, or owner-approved coexistence (deductionShared)
  */
 export const MEMBER_INTAKE_FEATURE = 'member.intake';
 export const REQUEST_FEATURE: Record<MemberRequestType, string> = { loan: 'request.loan', deduction: 'request.deduction' };
@@ -61,7 +62,8 @@ export interface MemberRequestRepository {
   detail(type: MemberRequestType, key: MemberRequestKey): Promise<{ row: MemberRequestRow; canDecide: boolean; canApprove: boolean } | null>;
   loanReview(id: number, canReadPayroll: boolean): Promise<LoanReviewRecord | null>;
   fenceState(type: MemberRequestType): Promise<LegacyFenceState>;
-  /** Owner-approved legacy coexistence is available for deduction decisions. Loan request rejection requires the fence. */
+  /** Owner-approved legacy coexistence, deduction decisions only. Loan request rejection always requires the fence. */
+  readonly deductionShared?: boolean;
 }
 
 // ----------------------------------------------------------------------------------------------------------------- intake
@@ -93,7 +95,7 @@ export async function decideMemberRequest(ports: MemberRequestPorts, actor: Comm
   assertRequestAccess(actor, type);
   if (type === 'loan' && action === 'approve') throw new KosipaError('REQUEST_TYPE_UNSUPPORTED');   // conversion into a loan is legacy F47
   const spec: CommandSpec<{ docNo: string; decision: RequestDecision }, RequestDecisionResult> = {
-    command: `request.${type}.${action}`, feature: REQUEST_FEATURE[type], capability: 'kosipa.request.decide', audit: action === 'approve' ? 'kosipa.request.approve' : 'kosipa.request.reject',
+    command: `request.${type}.${action}`, feature: REQUEST_FEATURE[type], capability: decisionCapability(actor, type), audit: action === 'approve' ? 'kosipa.request.approve' : 'kosipa.request.reject',
     parse(raw) {
       const docNo = parseRequestDocNo(rawDocNo);
       const decision = parseRequestDecision(raw, action);
@@ -108,7 +110,8 @@ type Reader = { capabilities: CapabilitySet; kosipaUserId: number | null; userId
 type ReadPorts = Pick<MemberRequestPorts, 'requests' | 'ownership' | 'now'>;
 const VIEW: Record<MemberRequestType, 'kosipa.loan.view' | 'kosipa.savings.view'> = { loan: 'kosipa.loan.view', deduction: 'kosipa.savings.view' };
 const MONTH = /^[1-9]\d{3}-(0[1-9]|1[0-2])$/;
-type DecisionAvailability = { legacy: LegacyFenceState; shared: boolean; owned: boolean; writable: boolean; canDecide: boolean };
+/** `linkRequired`: the user may decide, but has no linked KOSIPA account to sign the decision with. */
+type DecisionAvailability = { legacy: LegacyFenceState; shared: boolean; owned: boolean; writable: boolean; linkRequired: boolean; canDecide: boolean };
 type RowActions = { canApprove: boolean; canReject: boolean };
 export type MemberRequestList = Omit<MemberRequestPage, 'rows'> & DecisionAvailability & {
   filter: MemberRequestFilter; rows: (MemberRequestPreview & RowActions)[];
@@ -117,15 +120,22 @@ export type MemberRequestDetail = DecisionAvailability & { row: MemberRequestRow
 
 // The POS home branch has no verified mapping to a KOSIPA loan or savings request.
 // The existing cooperative administrator roles can switch branch, and must also have the KOSIPA view capabilities.
-function assertRequestAccess(actor: Reader, type: MemberRequestType) {
-  if (!actor.canSwitchBranch || !actor.capabilities.has(VIEW[type]) || !actor.capabilities.has('kosipa.member.view')) throw new KosipaError('FORBIDDEN');
+// Exception: a role allowed to decide deductions (kosipa.deduction.decide) also reads the deduction requests it decides.
+function assertRequestAccess(actor: Pick<Reader, 'capabilities' | 'canSwitchBranch'>, type: MemberRequestType) {
+  if (!(actor.canSwitchBranch || (type === 'deduction' && actor.capabilities.has('kosipa.deduction.decide'))) || !actor.capabilities.has(VIEW[type]) || !actor.capabilities.has('kosipa.member.view')) throw new KosipaError('FORBIDDEN');
 }
+
+/** A personal grant is recorded first; otherwise deductions fall back to the role-derived capability. */
+const decisionCapability = (actor: Pick<Reader, 'capabilities'>, type: MemberRequestType): 'kosipa.request.decide' | 'kosipa.deduction.decide' =>
+  type === 'deduction' && !actor.capabilities.has('kosipa.request.decide') ? 'kosipa.deduction.decide' : 'kosipa.request.decide';
 
 async function decisionAvailability(ports: ReadPorts, actor: Reader, type: MemberRequestType): Promise<DecisionAvailability> {
   const legacy = await ports.requests.fenceState(type);
   const owned = ports.ownership.owns(REQUEST_FEATURE[type]);
-  const writable = owned && legacy === 'fenced';
-  return { legacy, shared: false, owned, writable, canDecide: writable && hasWriteCapability(actor, 'kosipa.request.decide') };
+  const shared = type === 'deduction' && ports.requests.deductionShared === true;
+  const writable = owned && (shared || legacy === 'fenced');
+  const capability = decisionCapability(actor, type);
+  return { legacy, shared, owned, writable, linkRequired: actor.kosipaUserId === null && actor.capabilities.has(capability), canDecide: writable && hasWriteCapability(actor, capability) };
 }
 
 const maskedNik = (raw: string) => {
@@ -161,7 +171,7 @@ export async function listMemberRequests(ports: ReadPorts, actor: Reader, raw: {
     rows: page.rows.map(({ type, id, docNo, docDate, status, channel, member, detail }) => {
       const eligible = availability.canDecide && status === MEMBER_REQUEST.open && !isPublicSavingsReference(docNo);
       return { type, id, docNo, docDate, status, channel, member: { ...member, nik: maskedNik(member.nik) }, detail,
-        canApprove: eligible && type === 'deduction' && channel !== 'public-link', canReject: eligible };
+        canApprove: eligible && type === 'deduction', canReject: eligible };
     }),
   };
 }

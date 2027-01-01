@@ -73,10 +73,22 @@ export function kosipaMasterShared(env: Record<string, string | undefined> = pro
 export function kosipaLoanDecisionShared(env: Record<string, string | undefined> = process.env): boolean {
   return env.KOSIPA_LOAN_DECISION_LEGACY_SHARED === 'true';
 }
+/**
+ * Deduction-request coexistence (owner decision 31 Dec 2026): when exactly "true", officers approve or reject savings deduction requests here
+ * while the legacy KOSIPA request screens stay open. Native commands lock the rows, check the version and accept OPEN requests only; a STALE
+ * legacy page can still overwrite a native decision, because legacy writes blindly. Off = strict fence.
+ */
+export function kosipaDeductionRequestShared(env: Record<string, string | undefined> = process.env): boolean {
+  return env.KOSIPA_DEDUCTION_REQUEST_LEGACY_SHARED === 'true';
+}
+/** Supervisor roles decide deduction requests without a personal grant (roleMayDecideDeductions). Opt-in; off = grants only. */
+export function kosipaDeductionRoleDecisions(env: Record<string, string | undefined> = process.env): boolean {
+  return env.KOSIPA_DEDUCTION_ROLE_DECISIONS === 'true';
+}
 /** Features whose legacy controllers must NOT be fenced in this environment (coexistence). */
 export function kosipaSharedFeatures(env: Record<string, string | undefined> = process.env): ReadonlySet<string> {
   const masters = kosipaMasterShared(env) ? Object.keys(KOSIPA_WRITE_FEATURES).filter((k) => k.startsWith('master.')) : [];
-  return new Set([...masters, ...(kosipaLoanDecisionShared(env) ? ['loan.decision'] : [])]);
+  return new Set([...masters, ...(kosipaLoanDecisionShared(env) ? ['loan.decision'] : []), ...(kosipaDeductionRequestShared(env) ? ['request.deduction'] : [])]);
 }
 
 /** Grants table usage is opt-in so environments whose console store predates db/console/004 keep their read-only behaviour. */

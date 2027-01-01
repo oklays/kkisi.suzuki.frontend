@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   MEMBER_REQUEST, activeDeductionOptions, assertIntakeMember, buildMobileLoanProducts, intakeLedgerKey, parseMemberIntake, parseRequestDecision, parseRequestDocNo,
-  planDeductionApprove, planDeductionIntake, planDeductionReject, planLoanIntake, planLoanRequestReject, requestChannel, requestDocNo, simulateMobileLoan, validateDeductionChange,
+  isSecureLinkRequest, planDeductionApprove, planDeductionIntake, planDeductionReject, planLoanIntake, planLoanRequestReject, requestChannel, requestDocNo, simulateMobileLoan, validateDeductionChange,
 } from '../src/kosipa/member-request.ts';
 
 const fail = (fn, code, field) => assert.throws(fn, (e) => e.code === code && (field === undefined || e.field === field), `${code}${field ? `:${field}` : ''}`);
@@ -125,8 +125,9 @@ test('deduction approve refuses ambiguous, missing or stale deduction facts', ()
   }
 });
 
-test('deduction approve refuses secure-link intake until proof ownership is coordinated', () => {
-  fail(() => planDeductionApprove(deductionRequest({ remarks: 'SECURE_LINK' }), deductionMember, [currentDeduction]), 'REQUEST_TYPE_UNSUPPORTED');
+test('deduction approve applies the same rules to a secure-link request (its evidence is checked by the repository)', () => {
+  assert.deepEqual(planDeductionApprove(deductionRequest({ remarks: 'SECURE_LINK' }), deductionMember, [currentDeduction]), planDeductionApprove(deductionRequest(), deductionMember, [currentDeduction]));
+  assert.deepEqual([' secure_link ', 'PWA_ANGGOTA', null].map(isSecureLinkRequest), [true, false, false]);
 });
 
 test('deduction approve and reject enforce state, amount, member and type guards', () => {

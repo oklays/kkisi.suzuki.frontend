@@ -95,7 +95,7 @@ export function MemberRequestDetailTrigger({ id, reference, csrfToken, canApprov
 }
 
 function RequestDetailBody({ detail, csrfToken, onComplete, initial }: { detail: Detail; csrfToken: string; onComplete: () => void; initial: 'view' | 'approve' | 'reject' }) {
-  const { row, writable, canDecide, legacy } = detail;
+  const { row, writable, canDecide, legacy, shared, linkRequired } = detail;
   const amount = requestAmount(row.detail.requested);
   const version = row.version;
   const reason = row.detail.rejection;
@@ -133,7 +133,7 @@ function RequestDetailBody({ detail, csrfToken, onComplete, initial }: { detail:
       {row.canApprove || row.canReject
         ? <MemberRequestActions type={row.type} docNo={row.docNo} version={version} summary={`${row.member.name} · ${row.detail.savingsType ?? 'Simpanan'} · ${amount}`}
           canApprove={row.canApprove} canReject={row.canReject} csrfToken={csrfToken} writable={writable} onComplete={onComplete} initial={initial} />
-        : row.status === 'OPEN' && <p>{legacy === 'legacy-active' ? 'Proses pengajuan ini di KOSIPA lama.' : !writable ? 'Writer native untuk pengajuan ini belum aktif.' : !canDecide ? 'Akun Anda memiliki akses lihat untuk pengajuan ini.' : 'Tindakan native belum tersedia untuk pengajuan ini.'}</p>}
+        : row.status === 'OPEN' && <p>{legacy === 'legacy-active' && !shared ? 'Proses pengajuan ini di KOSIPA lama.' : !writable ? 'Writer native untuk pengajuan ini belum aktif.' : linkRequired ? 'Akun Anda belum ditautkan ke akun KOSIPA. Minta administrator menautkannya di Pengaturan agar dapat memutuskan pengajuan.' : !canDecide ? 'Akun Anda memiliki akses lihat untuk pengajuan ini.' : 'Tindakan native belum tersedia untuk pengajuan ini.'}</p>}
     </footer>
   </>;
 }

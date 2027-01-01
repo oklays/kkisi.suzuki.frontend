@@ -127,6 +127,8 @@ test('issue -> WhatsApp link -> OTP -> current Wajib first -> submit through KOS
     const pdf = Buffer.from(await w.service.pdf(token, proof));
     assert.equal(pdf.subarray(0, 5).toString(), '%PDF-');
     assert.equal(Buffer.from(await w.service.operatorPdf(receipt.reference)).subarray(0, 5).toString(), '%PDF-');
+    assert.deepEqual(await Promise.all([[receipt.reference, 200000], [receipt.reference, 250000], ['PPS-MBL-20261201-NONE', 200000]].map((a) => w.service.hasEvidence(...a))), [true, false, false],
+      'console approval needs the sealed evidence of this request for the same amount');
 
     w.state.statuses.set(receipt.reference, 'APPROVED');
     const apps = await w.service.listApplications(undefined, { q: receipt.reference });
