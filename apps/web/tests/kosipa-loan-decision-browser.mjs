@@ -76,7 +76,7 @@ try {
   console.log('L3. operator posts the OPEN loan; cd_usr (maker) stays; approval is not offered to the poster');
   const op = await session('operator');
   await op.page.goto(detail(OPEN));
-  await panel(op.page).getByRole('button', { name: 'Posting dokumen…' }).click();
+  await panel(op.page).getByRole('button', { name: 'Posting dokumen' }).click();
   await panel(op.page).getByText('Posting menandai berkas sudah diperiksa').waitFor();
   await noOverflow(op.page, 'post confirmation');
   await shot(op.page, 'post-confirm');
@@ -84,14 +84,14 @@ try {
   await op.page.getByRole('status').filter({ hasText: 'diposting dan menunggu persetujuan' }).waitFor();
   assert.deepEqual(Object.values(await header(9120)).slice(0, 3), ['POSTING', 'SYNTH LEGACY MAKER', 'SYNTH KFA KOSIPA OPERATOR']);
   await op.page.reload();
-  assert.equal(await panel(op.page).getByRole('button', { name: 'Setujui pinjaman…' }).count(), 0);
+  assert.equal(await panel(op.page).getByRole('button', { name: 'Setujui pinjaman' }).count(), 0);
   await op.context.close();
 
   console.log('L4. viewer approves: confirmation names member, principal and that disbursement is separate; record panel afterwards');
   const ck = await session('viewer');
   const c = ck.page;
   await c.goto(detail(OPEN));
-  await panel(c).getByRole('button', { name: 'Setujui pinjaman…' }).click();
+  await panel(c).getByRole('button', { name: 'Setujui pinjaman' }).click();
   await panel(c).getByText('Pencairan tetap langkah terpisah.').waitFor();
   await panel(c).getByText('SYNTH ANGGOTA KFA 1').waitFor();
   await noOverflow(c, 'approve confirmation');
@@ -105,12 +105,12 @@ try {
 
   console.log('L5. viewer rejects the mobile loan with a reason; the member request follows');
   await c.goto(detail(MOBILE));
-  await panel(c).getByRole('button', { name: 'Tolak pengajuan…' }).click();
-  await panel(c).getByRole('button', { name: 'Tolak pengajuan', exact: true }).isDisabled();
+  await panel(c).getByRole('button', { name: 'Tolak pinjaman' }).click();
+  await panel(c).getByRole('button', { name: 'Ya, tolak' }).isDisabled();
   await c.locator('#loan-reject-reason').fill('Slip gaji tidak terbaca');
   await noOverflow(c, 'reject form');
   await shot(c, 'reject-form');
-  await panel(c).getByRole('button', { name: 'Tolak pengajuan', exact: true }).click();
+  await panel(c).getByRole('button', { name: 'Ya, tolak' }).click();
   await c.getByText('ditolak.', { exact: false }).first().waitFor();
   await panel(c).getByText('Slip gaji tidak terbaca').waitFor();
   const rejected = await header(9121);
@@ -134,6 +134,32 @@ try {
     assert.equal(await panel(c).getByRole('button').count(), 0);
   } finally { await q("UPDATE ref_menu SET status = 0 WHERE url = 'pinjaman/kasbon_c'"); }
   await ck.context.close();
+
+  console.log('L8. a supervisor role without any grant decides under the role opt-in; buttons are whole, carry icons, and the figures do not claim payments');
+  for (const g of grants.splice(0)) await store.revoke(g, stack.USERS.admin, new Date(), 'selesai uji e2e');
+  await restore();
+  const [before] = await q('SELECT role_id FROM db_users WHERE id = ?', [stack.USERS.viewer]);
+  await q("INSERT IGNORE INTO db_roles (id, role_name, status) VALUES (3, 'SYNTH KEPALA TOKO', 1)");
+  await q('UPDATE db_users SET role_id = 3 WHERE id = ?', [stack.USERS.viewer]);
+  try {
+    const sv = await session('viewer'); const s = sv.page;
+    await s.goto(detail(MOBILE));
+    await panel(s).getByRole('button', { name: 'Setujui pinjaman' }).waitFor();
+    for (const [width, height] of [[1440, 900], [768, 1024], [320, 640]]) {
+      await s.setViewportSize({ width, height });
+      const buttons = await panel(s).getByRole('button').evaluateAll((all) => all.map((b) => ({ text: b.textContent, icon: !!b.querySelector('svg'), whole: b.scrollWidth <= b.clientWidth + 1 && b.scrollHeight <= b.clientHeight + 1 && b.getBoundingClientRect().right <= innerWidth })));
+      assert.deepEqual(buttons, [{ text: 'Setujui pinjaman', icon: true, whole: true }, { text: 'Tolak pinjaman', icon: true, whole: true }], `${width}`);
+      await shot(s, `supervisor-${width}`);
+    }
+    await s.setViewportSize({ width: 1440, height: 900 });
+    await s.getByText('Dimulai setelah pencairan').waitFor();
+    assert.equal(await s.locator('.kloan-progress').count(), 0);
+    await panel(s).getByRole('button', { name: 'Setujui pinjaman' }).click();
+    await panel(s).getByRole('button', { name: 'Ya, setujui' }).click();
+    await s.getByText('disetujui. Pencairan dilakukan terpisah.').waitFor();
+    assert.deepEqual([(await header(9121)).doc_status, (await q('SELECT doc_status FROM trans_pinjaman_pengajuan WHERE id = 9121'))[0].doc_status], ['APPROVED', 'APPROVED']);
+    await sv.context.close();
+  } finally { await q('UPDATE db_users SET role_id = ? WHERE id = ?', [before.role_id, stack.USERS.viewer]); }
   assert.deepEqual(errors, []);
   console.log('loan decision browser suite: all steps passed');
 } finally {

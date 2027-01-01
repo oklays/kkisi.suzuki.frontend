@@ -1,5 +1,6 @@
 'use client';
 
+import { Check, FileCheck2, LoaderCircle, X } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useRef, useState } from 'react';
 import { useHydrated } from '../../use-hydrated';
@@ -74,22 +75,22 @@ export function LoanDecisionPanel({ docNo, status, version, options, writable, l
       <header className="kloan-section-head">
         <div>
           <h2 id="sec-keputusan">Keputusan pinjaman</h2>
-          <p>{status === 'OPEN' ? 'Dokumen baru diajukan. Posting setelah berkas diperiksa, lalu petugas lain menyetujui atau menolak.' : 'Berkas sudah diposting dan menunggu persetujuan atau penolakan.'}</p>
+          <p>{status === 'OPEN' ? 'Dokumen baru diajukan dan belum diposting. Periksa berkasnya sebelum menyetujui atau menolak.' : 'Berkas sudah diposting dan menunggu persetujuan atau penolakan.'}</p>
         </div>
       </header>
 
       {!owned && <p className="kloan-decision-note" role="note">Keputusan pinjaman native belum diaktifkan di lingkungan ini. Persetujuan masih dilakukan di KOSIPA lama.</p>}
-      {owned && shared && legacy === 'legacy-active' && <p className="kloan-decision-note" data-kind="warning" role="note"><strong>Mode bersama (UAT).</strong> KOSIPA lama tetap aktif untuk pengajuan, edit, dan pencairan. Putuskan dokumen di satu aplikasi saja, dan muat ulang halaman KOSIPA lama setelah memutuskan di sini: layar lama yang masih terbuka dapat menimpa keputusan ini.</p>}
+      {owned && shared && legacy === 'legacy-active' && <p className="kloan-decision-note" data-kind="warning" role="note"><strong>KOSIPA lama masih aktif</strong> untuk pengajuan, edit, dan pencairan. Putuskan dokumen di satu aplikasi saja, dan muat ulang halaman KOSIPA lama setelah memutuskan di sini: layar lama yang masih terbuka dapat menimpa keputusan ini.</p>}
       {owned && !shared && legacy === 'legacy-active' && <p className="kloan-decision-note" data-kind="warning" role="note">Layar pinjaman di KOSIPA lama masih aktif. Selama aktif, keputusan hanya dapat dilakukan di KOSIPA lama agar dua aplikasi tidak memutuskan dokumen yang sama.</p>}
-      {writable && !capable && <p className="kloan-decision-note" role="note">Hanya lihat. Posting memerlukan hak <strong>Siapkan pinjaman</strong>; persetujuan memerlukan hak <strong>Setujui pinjaman</strong>. Keduanya diberikan dua administrator.</p>}
+      {writable && !capable && <p className="kloan-decision-note" role="note">Hanya lihat. Persetujuan dan penolakan memerlukan hak <strong>Setujui pinjaman</strong> dan akun yang tertaut ke KOSIPA.</p>}
       {writable && postedByViewer && <p className="kloan-decision-note" role="note">Anda yang memposting dokumen ini, jadi persetujuan dan penolakan dilakukan petugas lain.</p>}
       {writable && blockers.length > 0 && <ul className="kloan-decision-blockers" aria-label="Alasan keputusan tertahan">{blockers.map((b) => <li key={b}>{LOAN_DECISION_MESSAGES[b] ?? b}</li>)}</ul>}
 
       {writable && (can.post || can.approve || can.reject) && mode === 'idle' && (
         <div className="kloan-decision-actions">
-          {can.post && <button type="button" className="deposit-approve" disabled={locked} onClick={() => setMode('post')}>Posting dokumen…</button>}
-          {can.approve && <button type="button" className="deposit-approve kloan-approve" disabled={locked} onClick={() => setMode('approve')}>Setujui pinjaman…</button>}
-          {can.reject && <button type="button" className="deposit-reject" disabled={locked} onClick={() => { setMode('reject'); setReason(''); }}>Tolak pengajuan…</button>}
+          {can.post && <button type="button" className="deposit-approve" disabled={locked} onClick={() => setMode('post')}><FileCheck2 size={18} aria-hidden="true" />Posting dokumen</button>}
+          {can.approve && <button type="button" className="deposit-approve kloan-approve" disabled={locked} onClick={() => setMode('approve')}><Check size={18} aria-hidden="true" />Setujui pinjaman</button>}
+          {can.reject && <button type="button" className="deposit-reject kloan-reject-open" disabled={locked} onClick={() => { setMode('reject'); setReason(''); }}><X size={18} aria-hidden="true" />Tolak pinjaman</button>}
         </div>
       )}
 
@@ -105,8 +106,8 @@ export function LoanDecisionPanel({ docNo, status, version, options, writable, l
             ? <p>Posting menandai berkas sudah diperiksa. Dokumen lalu menunggu persetujuan petugas lain.</p>
             : <p>Setelah disetujui dokumen tidak dapat diputuskan ulang. <strong>Pencairan tetap langkah terpisah.</strong>{summary.rollovers > 0 ? ` Pinjaman lama yang di-roll over (${summary.rollovers}) dilunasi saat pencairan, bukan saat persetujuan.` : ''}{summary.mobile ? ' Status pengajuan mobile anggota ikut diperbarui.' : ''}</p>}
           <div className="kloan-decision-actions">
-            <button type="button" className="deposit-approve" disabled={locked} onClick={() => void send(mode)}>{mode === 'post' ? 'Ya, posting' : 'Ya, setujui'}</button>
-            <button type="button" className="mform-link" disabled={busy} onClick={() => setMode('idle')}>Batal</button>
+            <button type="button" className="deposit-approve" disabled={locked} onClick={() => void send(mode)}>{busy ? <LoaderCircle className="kloan-spin" size={18} aria-hidden="true" /> : <Check size={18} aria-hidden="true" />}{busy ? 'Menyimpan' : mode === 'post' ? 'Ya, posting' : 'Ya, setujui'}</button>
+            <button type="button" className="kloan-cancel" disabled={busy} onClick={() => setMode('idle')}>Batal</button>
           </div>
         </div>
       )}
@@ -119,8 +120,8 @@ export function LoanDecisionPanel({ docNo, status, version, options, writable, l
           </label>
           <small className="kloan-sub">{reason.trim().length}/200</small>
           <div className="kloan-decision-actions">
-            <button type="submit" className="deposit-reject" disabled={locked || reason.trim().length < 5}>Tolak pengajuan</button>
-            <button type="button" className="mform-link" disabled={busy} onClick={() => setMode('idle')}>Batal</button>
+            <button type="submit" className="deposit-reject" disabled={locked || reason.trim().length < 5}>{busy ? <LoaderCircle className="kloan-spin" size={18} aria-hidden="true" /> : <X size={18} aria-hidden="true" />}{busy ? 'Menyimpan' : 'Ya, tolak'}</button>
+            <button type="button" className="kloan-cancel" disabled={busy} onClick={() => setMode('idle')}>Batal</button>
           </div>
         </form>
       )}

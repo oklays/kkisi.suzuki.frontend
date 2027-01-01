@@ -68,7 +68,7 @@ export function kosipaMasterShared(env: Record<string, string | undefined> = pro
  * FA-04 coexistence (owner decision 9 Nov 2026, UAT period): the loan decision runs while the legacy loan screens stay OPEN, so legacy keeps
  * application, editing and disbursement. Only when this is exactly "true": the `loan.decision` fence is neither required by the command nor
  * applied by the local setup script. Native commands still lock the rows, check the version and guard the status; a STALE legacy page can still
- * overwrite a native decision (legacy writes blindly), which the owner accepted for UAT. Turn it off (strict fence) before production cutover.
+ * overwrite a native decision (legacy writes blindly). The owner opened this for production on 1 Jan 2027. Off = strict fence.
  */
 export function kosipaLoanDecisionShared(env: Record<string, string | undefined> = process.env): boolean {
   return env.KOSIPA_LOAN_DECISION_LEGACY_SHARED === 'true';
@@ -84,6 +84,10 @@ export function kosipaDeductionRequestShared(env: Record<string, string | undefi
 /** Supervisor roles decide deduction requests without a personal grant (roleMayDecideDeductions). Opt-in; off = grants only. */
 export function kosipaDeductionRoleDecisions(env: Record<string, string | undefined> = process.env): boolean {
   return env.KOSIPA_DEDUCTION_ROLE_DECISIONS === 'true';
+}
+/** Supervisor roles approve or reject loans without a personal grant (roleMayDecideLoans). Opt-in; off = grants only. */
+export function kosipaLoanRoleDecisions(env: Record<string, string | undefined> = process.env): boolean {
+  return env.KOSIPA_LOAN_ROLE_DECISIONS === 'true';
 }
 /** Features whose legacy controllers must NOT be fenced in this environment (coexistence). */
 export function kosipaSharedFeatures(env: Record<string, string | undefined> = process.env): ReadonlySet<string> {

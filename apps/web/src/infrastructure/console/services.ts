@@ -25,7 +25,7 @@ import { exportPolicyFromEnv, exportThrottle } from './export-config.ts';
 import { PrismaAuditLog, PrismaIdentityLinkStore } from './console-store.ts';
 import { PrismaKosipaDirectory } from './kosipa-directory.ts';
 import { PrismaKosipaGrantStore } from './kosipa-grant-store.ts';
-import { LOAN_DECISION_LEGACY_CONTROLLERS, kosipaGrantAdmins, kosipaLoanDecisionShared, kosipaMasterShared, kosipaWriteGrantsEnabled, kosipaWriteOwnership, kosipaDeductionRequestShared, kosipaDeductionRoleDecisions } from './kosipa-ownership.ts';
+import { LOAN_DECISION_LEGACY_CONTROLLERS, kosipaGrantAdmins, kosipaLoanDecisionShared, kosipaMasterShared, kosipaWriteGrantsEnabled, kosipaWriteOwnership, kosipaDeductionRequestShared, kosipaDeductionRoleDecisions, kosipaLoanRoleDecisions } from './kosipa-ownership.ts';
 import { PrismaKosipaMemberRequestRepository } from '../repositories/kosipa-member-request.repository.ts';
 import { kosipaRequestWritePrisma, kosipaRequestWritesAvailable, validateKosipaRequestLedgerDatabase } from '../db/prisma-kosipa-request-write.ts';
 import type { MemberRequestRepository } from '@koperasi/application/kosipa/commands/member-request';
@@ -66,7 +66,7 @@ export function kosipaServices(env: Record<string, string | undefined> = process
   if (!kosipaReadEnabled(env)) return null;
   const services = consoleServices(env);
   // Write grants (FD-16) are read only where the console store has db/console/004 and the flag says so; otherwise no write capability.
-  const write: KosipaWriteSources = services && kosipaWriteGrantsEnabled(env) ? { roleWriteGrantsEnabled: true, roleDeductionDecisions: kosipaDeductionRoleDecisions(env), grants: new PrismaKosipaGrantStore(consolePrisma()), grantAdmins: kosipaGrantAdmins(env) } : {};
+  const write: KosipaWriteSources = services && kosipaWriteGrantsEnabled(env) ? { roleWriteGrantsEnabled: true, roleDeductionDecisions: kosipaDeductionRoleDecisions(env), roleLoanDecisions: kosipaLoanRoleDecisions(env), grants: new PrismaKosipaGrantStore(consolePrisma()), grantAdmins: kosipaGrantAdmins(env) } : {};
   return services ? { ...services, ...write, members: new PrismaKosipaMemberReader(prisma), finance: new PrismaKosipaDashboardFinanceReader(prisma), payroll: new PrismaKosipaPayrollReader(prisma), loans: new PrismaKosipaLoanReader(prisma), savings: new PrismaKosipaSavingsReader(prisma), reports: new PrismaKosipaReportReader(prisma), opsReports: new PrismaKosipaOpsReportReader(prisma), storeColumnMap: storeColumnMapFromEnv(env), exportPolicy: exportPolicyFromEnv(env), exportThrottle } : null;
 }
 

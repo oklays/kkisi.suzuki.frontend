@@ -37,7 +37,7 @@ export function kosipaRoleReadAllowed(roleName: string | null, status: number): 
 
 /**
  * KOSIPA write vocabulary (kosipa-full-access 08 §3, TASK-110). NEVER derived from legacy menus or from an identity link: only an
- * explicit console grant (console_kosipa_grant, FD-16) confers one (sole exception: roleMayDecideDeductions below), and each also needs its view capability (KOSIPA_WRITE_REQUIRES).
+ * explicit console grant (console_kosipa_grant, FD-16) confers one (sole exceptions: roleMayDecideDeductions and roleMayDecideLoans below), and each also needs its view capability (KOSIPA_WRITE_REQUIRES).
  */
 export const KOSIPA_WRITE_CAPABILITIES = [
   'kosipa.master.manage',
@@ -59,6 +59,11 @@ export type KosipaWriteCapability = (typeof KOSIPA_WRITE_CAPABILITIES)[number];
  */
 export const DEDUCTION_DECIDER_MAX_ROLE_ID = 3;
 export const roleMayDecideDeductions = (roleId: number): boolean => Number.isInteger(roleId) && roleId >= 1 && roleId <= DEDUCTION_DECIDER_MAX_ROLE_ID;
+/**
+ * The same supervisor roles may approve or reject loans (`kosipa.loan.approve`) without a personal grant, under a SEPARATE deployment opt-in
+ * (owner decision 1 Jan 2027). Posting (`kosipa.loan.prepare`), disbursement and settlement never follow from a role.
+ */
+export const roleMayDecideLoans = (roleId: number): boolean => roleMayDecideDeductions(roleId);
 
 const area = (prefix: string): KosipaCapability =>
   prefix === 'savings' || prefix === 'deduction' || prefix === 'request' ? 'kosipa.savings.view'

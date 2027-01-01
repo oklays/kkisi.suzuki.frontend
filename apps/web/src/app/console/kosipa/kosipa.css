@@ -1640,7 +1640,16 @@
 .kloan-decision-note[data-kind="warning"] { background:#fff7e6; color:#80501b; }
 .kloan-decision-blockers { margin:0; padding:9px 12px 9px 28px; border-radius:9px; background:#fff4e5; color:#7a3d06; font-size:12.5px; line-height:1.55; }
 .kloan-decision-actions { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
-.kloan-decision-actions .deposit-approve, .kloan-decision-actions .deposit-reject { min-height:40px; padding:0 16px; font-size:13.5px; }
+.kloan-decision-actions > button { display:inline-flex; align-items:center; justify-content:center; gap:8px; min-height:44px; padding:8px 18px; border:1px solid transparent; border-radius:10px; font-size:14px; font-weight:700; line-height:1.3; cursor:pointer; }
+.kloan-decision-actions > button svg { flex:0 0 auto; }
+.kloan-decision-actions > button:disabled { cursor:not-allowed; }
+.kloan-decision-actions > .kloan-reject-open:not(:disabled) { border-color:#e3a5a0; background:#fff; color:#b42318; }
+.kloan-decision-actions > .kloan-reject-open:hover:not(:disabled) { background:#fff3f2; }
+.kloan-decision-actions > .kloan-cancel { border-color:#bccae0; background:#fff; color:#122345; }
+.kloan-decision-actions > .kloan-cancel:hover:not(:disabled) { background:#f1f6ff; }
+.kloan-spin { animation:kloan-spin .8s linear infinite; }
+@keyframes kloan-spin { to { transform:rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .kloan-spin { animation:none; } }
 .kloan-decision-confirm { display:flex; flex-direction:column; gap:10px; padding:12px 14px; border:1px solid #dce5f3; border-radius:12px; background:#f8faff; }
 .kloan-decision-confirm p { margin:0; font-size:13px; line-height:1.55; color:#344054; }
 .kloan-decision-confirm label { display:flex; flex-direction:column; gap:4px; font-size:12.5px; font-weight:600; color:#475467; }

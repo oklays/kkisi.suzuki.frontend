@@ -69,6 +69,8 @@ export default async function LoanDetailPage({ params, searchParams }: { params:
     try { decision = await readLoanDecision(commands, { capabilities: auth.capabilities, kosipaUserId: auth.kosipaUserId, userId: auth.ctx.userId }, docNo); } catch { decision = null; }
   }
   const pending = decision && (decision.status === 'OPEN' || decision.status === 'POSTING');
+  // Legacy fills a schedule before disbursement with placeholder dates and 'Bayar' rows, then recalculates it when the loan is disbursed (pinjaman_reguler_c::ajax_update).
+  const notStarted = !!h && h.docStatus !== 'APPROVED' && h.disbursement !== 'APPROVED';
   const nextDue = after ? undefined : schedule?.rows.find((r) => r.status === 'Belum Bayar')?.id;   // only the first page knows which unpaid row comes next
 
   return (
@@ -116,13 +118,13 @@ export default async function LoanDetailPage({ params, searchParams }: { params:
         )}
 
         <LoanFigureStrip label="Angka utama pinjaman">
-          <LoanFigure lead label="Sisa pokok menurut jadwal" note={integrity ? <>{count(integrity.unpaidRows)} angsuran belum dibayar</> : 'Jadwal tidak dapat dibaca'}>
-            {integrity ? <Money units={integrity.recorded.unpaidPrincipal4} /> : <span className="kloan-muted">Tidak tersedia</span>}
+          <LoanFigure lead label="Sisa pokok menurut jadwal" note={notStarted ? 'Dihitung setelah pencairan' : integrity ? <>{count(integrity.unpaidRows)} angsuran belum dibayar</> : 'Jadwal tidak dapat dibaca'}>
+            {notStarted ? <span className="kloan-muted">Belum dicairkan</span> : integrity ? <Money units={integrity.recorded.unpaidPrincipal4} /> : <span className="kloan-muted">Tidak tersedia</span>}
           </LoanFigure>
           <LoanFigure label="Pokok pinjaman" note="Rencana pada dokumen"><Money units={l.planPrincipal4} /></LoanFigure>
           <LoanFigure label="Angsuran per bulan" note={h.planMonths ? `Tenor ${h.planMonths} bulan` : 'Tenor tidak tercatat'}><Money units={l.planInstallment4} /></LoanFigure>
-          <LoanFigure label="Progres angsuran" note={integrity && integrity.rows > 0 ? `${count(integrity.paidRows)} dari ${count(integrity.rows)} angsuran dibayar` : 'Belum ada jadwal'}>
-            {integrity && integrity.rows > 0 ? <span className="kloan-progress"><span>{Math.floor((integrity.paidRows / integrity.rows) * 100)}%</span><span className="kloan-progress-track" aria-hidden="true"><span style={{ inlineSize: `${(integrity.paidRows / integrity.rows) * 100}%` }} /></span></span> : <span className="kloan-muted">Belum ada</span>}
+          <LoanFigure label="Progres angsuran" note={notStarted ? 'Dimulai setelah pencairan' : integrity && integrity.rows > 0 ? `${count(integrity.paidRows)} dari ${count(integrity.rows)} angsuran dibayar` : 'Belum ada jadwal'}>
+            {!notStarted && integrity && integrity.rows > 0 ? <span className="kloan-progress"><span>{Math.floor((integrity.paidRows / integrity.rows) * 100)}%</span><span className="kloan-progress-track" aria-hidden="true"><span style={{ inlineSize: `${(integrity.paidRows / integrity.rows) * 100}%` }} /></span></span> : <span className="kloan-muted">Belum ada</span>}
           </LoanFigure>
         </LoanFigureStrip>
 
