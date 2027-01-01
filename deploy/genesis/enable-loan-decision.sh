@@ -18,13 +18,8 @@ LEDGER=$(grep -E '^KOSIPA_LEDGER_DATABASE=' "$ENVF" | cut -d= -f2-)
 [[ "$LEDGER" =~ ^[A-Za-z0-9_]{1,64}$ ]] || die "KOSIPA_LEDGER_DATABASE is not set"
 docker exec genesis-web grep -q KOSIPA_LOAN_ROLE_DECISIONS /app/apps/web/src/infrastructure/console/kosipa-ownership.ts || die "the running release does not support this yet"
 
-read -rsp "Password for $DB_USER: " PW; echo
-[[ -n "$PW" ]] || die "empty password"
-ENC=$(PW="$PW" python3 -c 'import os, urllib.parse; print(urllib.parse.quote(os.environ["PW"], safe=""))'); unset PW
-export U="mysql://${DB_USER}:${ENC}@127.0.0.1:3307/n1608204_smart_kopkar?connection_limit=1&max_idle_connection_lifetime=10&connect_timeout=10&pool_timeout=10" LEDGER
-
-echo "1/3 testing the account (read-only)..."
-docker exec -i -e U -e LEDGER -w /app/apps/web genesis-web node --no-warnings --input-type=module - <<'JS' || die "account test failed; nothing was changed"
+test_account() {
+  docker exec -i -e U -e LEDGER -w /app/apps/web genesis-web node --no-warnings --input-type=module - <<'JS'
 import { PrismaClient } from '@prisma/client';
 const p = new PrismaClient({ datasourceUrl: process.env.U });
 let code = 0;
@@ -39,9 +34,24 @@ try {
   const want = new Map([['n1608204_smart_kopkar.*', 'SELECT,UPDATE'], [`${process.env.LEDGER}.*`, 'INSERT,SELECT']]);
   for (const [db, x] of want) if (held.get(db) !== x) { console.error(`   ${db} must hold exactly ${x}`); code = 3; }
   if (held.size !== want.size) { console.error('   the account holds rights on another database'); code = 3; }
-} catch (e) { console.error('   login failed:', e.errorCode ?? e.code ?? e.name); code = 4; }
+} catch (e) {
+  const auth = /Authentication failed|Access denied/i.test(String(e.message));
+  console.error(auth ? '   the database refused this password' : `   the database could not be reached (${e.errorCode ?? e.code ?? e.name})`); code = auth ? 5 : 4;
+}
 await p.$disconnect(); process.exit(code);
 JS
+}
+export LEDGER U
+for TRY in 1 2 3; do
+  read -rsp "Password for $DB_USER: " PW || die "no password given; nothing was changed"; echo
+  [[ -n "$PW" ]] || die "empty password; nothing was changed"
+  echo "1/3 testing the account (read-only, ${#PW} characters entered)..."
+  ENC=$(PW="$PW" python3 -c 'import os, urllib.parse; print(urllib.parse.quote(os.environ["PW"], safe=""))'); unset PW
+  U="mysql://${DB_USER}:${ENC}@127.0.0.1:3307/n1608204_smart_kopkar?connection_limit=1&max_idle_connection_lifetime=10&connect_timeout=10&pool_timeout=10"; unset ENC
+  CODE=0; test_account || CODE=$?
+  [[ $CODE -eq 0 ]] && break
+  [[ $CODE -eq 5 && $TRY -lt 3 ]] || die "account test failed; nothing was changed"
+done
 
 echo "2/3 writing configuration and restarting..."
 BAK="$G/releases/loan-decision-$(date +%Y%m%dT%H%M%S)"; mkdir -m 700 "$BAK"; cp -p "$ENVF" "$BAK/env.production"
