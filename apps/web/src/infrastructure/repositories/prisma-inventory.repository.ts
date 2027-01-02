@@ -230,7 +230,7 @@ export class PrismaInventoryRepository implements InventoryRepository {
       return { accepted: plan.length, issues: [], issuesTruncated: false, detail: toDetail(document, await documentLines(tx, input.id)) };
     });
   }
-  async approve(ctx: InventoryContext, id: number, now: Date): Promise<StockOpnameDetail> {
+  async approve(ctx: InventoryContext, id: number, now: Date, force = false): Promise<StockOpnameDetail> {
     return this.transaction(ctx, false, async (tx, username, roleId) => {
       if (!ctx.canSupervise || !canSuperviseInventory(roleId)) throw new InventoryError('FORBIDDEN');
       const document = await documentRow(tx, ctx, id, true);
@@ -246,21 +246,32 @@ export class PrismaInventoryRepository implements InventoryRepository {
       await checkCompeting(tx, ctx, id, lines.map((l) => l.item_id));
       const prepared = lines.map((line) => {
         const item = byId.get(line.item_id); activeItem(item);
-        if (item.status_so !== 1) throw new InventoryError('STOCK_LOCKED');
-        if (item.stock !== line.qty_system) throw new InventoryError('STOCK_CHANGED');
+        // A forced approval still refuses inactive products and competing drafts, but accepts a released lock and a stock that moved after the count.
+        if (item.status_so !== 1 && !force) throw new InventoryError('STOCK_LOCKED');
+        if (item.stock !== line.qty_system && !force) throw new InventoryError('STOCK_CHANGED');
         const calculated = calculateStockCount(line.qty_system, line.qty_actual, line.purchase_price.toFixed(2));
         if (calculated.adjustmentQty !== line.qty_adjust || calculated.subtotal !== line.sub_total.toFixed(2)) throw new InventoryError('INVALID_INPUT');
         return { line, item };
       });
       const { time } = dates(now);
+      const overridden = prepared.filter(({ line, item }) => item.status_so !== 1 || item.stock !== line.qty_system);
       for (const part of chunks(prepared)) {
         const stock = Prisma.join(part.map(({ line, item }) => Prisma.sql`WHEN ${item.id} THEN ${line.qty_actual}`), ' ');
-        const changed = await tx.$executeRaw(Prisma.sql`UPDATE db_items SET stock = CASE id ${stock} END, status_so = 0 WHERE company_id = ${ctx.companyId} AND status_so = 1 AND id IN (${Prisma.join(part.map((p) => p.item.id))})`);
-        if (changed !== part.length) throw new InventoryError('STOCK_CHANGED');
-        await tx.$executeRaw(Prisma.sql`INSERT INTO db_stockentry (entry_date,item_id,qty,expire_date,company_id,status,note) VALUES ${Prisma.join(part.map(({ line, item }) => Prisma.sql`(${time},${item.id},${line.qty_adjust},${item.expire_date},${ctx.companyId},1,'Penyesuaian')`))}`);
+        const ids = Prisma.join(part.map((p) => p.item.id));
+        const changed = await tx.$executeRaw(Prisma.sql`UPDATE db_items SET stock = CASE id ${stock} END, status_so = 0
+          WHERE company_id = ${ctx.companyId} AND ${force ? Prisma.sql`status_so IN (0,1)` : Prisma.sql`status_so = 1`} AND id IN (${ids})`);
+        if (force) {
+          // An already-unlocked product whose stock equals the count updates no column, so affected rows cannot be counted; read the result back instead.
+          const applied = await tx.$queryRaw<{ id: number; stock: number; status_so: number }[]>(Prisma.sql`SELECT id,stock,status_so FROM db_items WHERE company_id = ${ctx.companyId} AND id IN (${ids})`);
+          const expected = new Map(part.map(({ line, item }) => [item.id, line.qty_actual]));
+          if (applied.length !== part.length || applied.some((r) => r.status_so !== 0 || r.stock !== expected.get(r.id))) throw new InventoryError('STOCK_CHANGED');
+        } else if (changed !== part.length) throw new InventoryError('STOCK_CHANGED');
+        // The ledger records the quantity actually applied; it equals qty_adjust unless a forced approval met a stock that had moved.
+        await tx.$executeRaw(Prisma.sql`INSERT INTO db_stockentry (entry_date,item_id,qty,expire_date,company_id,status,note) VALUES ${Prisma.join(part.map(({ line, item }) => Prisma.sql`(${time},${item.id},${line.qty_actual - item.stock},${item.expire_date},${ctx.companyId},1,'Penyesuaian')`))}`);
       }
       // A supervisor approving someone else's draft leaves a durable trace in the document itself; the legacy table has no approver column.
-      const trace = document.created_by === username ? '' : `\n[Disetujui oleh ${username} (supervisor) pada ${time}]`;
+      const trace = (document.created_by === username ? '' : `\n[Disetujui oleh ${username} (supervisor) pada ${time}]`)
+        + (overridden.length ? `\n[Persetujuan paksa oleh ${username} pada ${time}: ${overridden.length} produk sudah tidak terkunci atau stoknya berubah setelah dihitung]` : '');
       await tx.$executeRaw`UPDATE db_inventory_so SET doc_status = 1,doc_remarks = CONCAT(COALESCE(doc_remarks,''),${trace}) WHERE id = ${id} AND company_id = ${ctx.companyId} AND doc_status = 0`;
       document.doc_status = 1; document.doc_remarks = (document.doc_remarks ?? '') + trace;
       return toDetail(document, lines);
