@@ -157,24 +157,31 @@ check('a 1,700-line whole-store document imports, counts, approves and cancels i
  await management().cancel(ctx,discard.id,inventoryNow);assert.equal(await lockedCount(),0);assert.equal(await lineCount(discard.id),0);assert.equal((await audits()).length,1700);
  assert.ok(Date.now()-started<30000,'bounded batches finish quickly');
 });
-check('a forced approval overrides a lock another application released and restocked, and records the quantity actually applied',async()=>{
+check('a forced approval applies the variance to the current stock, so goods received after the count survive',async()=>{
  const document=await create();await count(document.id);
- // Legacy purchase receiving adds stock and clears status_so, which leaves the draft unapprovable by the normal path.
+ // Another application receives 5 pieces and clears status_so, which leaves the draft unapprovable by the normal path.
  await db.$executeRaw`UPDATE db_items SET stock=25,status_so=0 WHERE id=11`;
  await assert.rejects(management().approve(admin,document.id,inventoryNow),{code:'STOCK_LOCKED'});
  assert.deepEqual(await item(),{stock:25,status_so:0});assert.equal((await audits()).length,0);
  await assert.rejects(management().approve({...admin,canSupervise:false},document.id,inventoryNow,true),{code:'FORBIDDEN'});
  await assert.rejects(management().approve(admin,document.id,inventoryNow,'yes'),{code:'INVALID_INPUT'});
  const approved=await management().approve(admin,document.id,inventoryNow,true);
- assert.equal(approved.document.status,1);assert.deepEqual(await item(),{stock:17,status_so:0});
- assert.deepEqual(await audits(),[{qty:-8,note:'Penyesuaian',company_id:1,item_id:11}]);
- assert.match(approved.document.remarks,/\[Persetujuan paksa oleh syntheticadmin pada .*: 1 produk sudah tidak terkunci atau stoknya berubah setelah dihitung\]/);
+ assert.equal(approved.document.status,1);assert.deepEqual(await item(),{stock:22,status_so:0});
+ assert.deepEqual(await audits(),[{qty:-3,note:'Penyesuaian',company_id:1,item_id:11}]);
+ assert.match(approved.document.remarks,/\[Persetujuan paksa oleh syntheticadmin pada .*: 1 produk .* selisih diterapkan ke stok saat itu\]/);
+ await management().approve(admin,document.id,inventoryNow,true);assert.deepEqual(await item(),{stock:22,status_so:0});assert.equal((await audits()).length,1);
 });
-check('a forced approval accepts an unlocked product whose stock already equals the count, and still refuses inactive products',async()=>{
- const document=await create();await count(document.id);
- await db.$executeRaw`UPDATE db_items SET stock=17,status_so=0 WHERE id=11`;
+check('a forced approval does not double a surplus that later receipts explain',async()=>{
+ const document=await create();await count(document.id,23);
+ await db.$executeRaw`UPDATE db_items SET stock=25,status_so=0 WHERE id=11`;
+ await management().approve(admin,document.id,inventoryNow,true);
+ assert.deepEqual(await item(),{stock:25,status_so:0});assert.equal((await audits())[0].qty,0);
+});
+check('a forced approval accepts an unlocked product whose stock does not change, and still refuses inactive products',async()=>{
+ const document=await create();await count(document.id,20);
+ await db.$executeRaw`UPDATE db_items SET status_so=0 WHERE id=11`;
  const approved=await management().approve(admin,document.id,inventoryNow,true);
- assert.equal(approved.document.status,1);assert.deepEqual(await item(),{stock:17,status_so:0});
+ assert.equal(approved.document.status,1);assert.deepEqual(await item(),{stock:20,status_so:0});
  assert.deepEqual(await audits(),[{qty:0,note:'Penyesuaian',company_id:1,item_id:11}]);
  const second=await create();await count(second.id,12);
  await db.$executeRaw`UPDATE db_items SET status=0,status_so=0 WHERE id=11`;

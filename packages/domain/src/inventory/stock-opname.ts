@@ -117,6 +117,17 @@ export function parseWarehouse(value: unknown): WarehouseInput {
   if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return fail();
   return { ...(v.id === undefined ? {} : { id: inventoryId(v.id) }), name: text(v.name, 100, true), mobile: text(v.mobile, 20), email, status: int(v.status, 0, 1) as 0 | 1 };
 }
+/**
+ * Stock after approving a counted line. While the product stayed locked this is the physical count. When another application
+ * moved the stock after the count, the variance is applied to the current stock so later receipts and sales survive.
+ * A surplus is first matched with later receipts: goods already on the shelf but entered late would otherwise count twice.
+ */
+export function stockAfterCount(currentStock: number, systemQty: number, actualQty: number): number {
+  int(currentStock, -2147483648); int(systemQty, -2147483648); int(actualQty, 0);
+  const variance = actualQty - systemQty, moved = currentStock - systemQty;
+  const applied = variance > 0 && moved > 0 ? Math.max(0, variance - moved) : variance;
+  return int(Math.max(0, currentStock + applied), 0);
+}
 export function calculateStockCount(systemQty: number, actualQty: number, purchasePrice: string): { adjustmentQty: number; subtotal: string } {
   int(systemQty, -2147483648); int(actualQty, 0);
   const adjustmentQty = int(actualQty - systemQty, -2147483648);

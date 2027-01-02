@@ -45,3 +45,11 @@ test('import payloads are bounded and exports neutralise spreadsheet formulas',(
  for(const bad of [{...ok,rows:[]},{...ok,dryRun:'yes'},{...ok,rows:[{...ok.rows[0],actualQty:-1}]},{...ok,rows:Array.from({length:5001},()=>ok.rows[0])},{...ok,id:0}])assert.throws(()=>d.parseStockOpnameImport(bad),{code:'INVALID_INPUT'});
  assert.deepEqual(['=1+1','+SUM(A1)','-5','-1.5','@x','plain','a,b','say "hi"',12].map(d.csvCell),["'=1+1","'+SUM(A1)",'-5','-1.5',"'@x",'plain','"a,b"','"say ""hi"""','12']);
 });
+test('stock after a count equals the physical count, and keeps later receipts and sales when the stock moved',()=>{
+ assert.equal(d.stockAfterCount(20,20,17),17);assert.equal(d.stockAfterCount(20,20,23),23);assert.equal(d.stockAfterCount(-2,-2,0),0);
+ assert.equal(d.stockAfterCount(506,106,106),506);assert.equal(d.stockAfterCount(37,13,5),29);assert.equal(d.stockAfterCount(15,20,18),13);
+ // A surplus explained by goods entered late is not added twice; only the unexplained part is.
+ assert.equal(d.stockAfterCount(3,0,3),3);assert.equal(d.stockAfterCount(192,24,48),192);assert.equal(d.stockAfterCount(22,20,25),25);
+ assert.equal(d.stockAfterCount(5,10,4),0);
+ for(const bad of [[1.5,1,1],[1,1,-1],[2147483647,0,2147483648]])assert.throws(()=>d.stockAfterCount(...bad),{code:'INVALID_INPUT'});
+});

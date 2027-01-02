@@ -34,7 +34,7 @@ export class InventoryManagement {
   async create(ctx: InventoryContext, value: unknown, now: Date) { return this.repository.create(ctx, parseStockOpnameCreate(value), now); }
   async count(ctx: InventoryContext, value: unknown, now: Date) { return this.repository.count(ctx, parseStockOpnameCount(value), now); }
   async importCounts(ctx: InventoryContext, value: unknown, now: Date) { return this.repository.importCounts(ctx, parseStockOpnameImport(value), now); }
-  /** `force` approves a draft whose products were unlocked or restocked by another application after the count; supervisors only. */
+  /** `force` approves a draft whose products were unlocked or restocked by another application after the count, applying the variance to current stock; supervisors only. */
   async approve(ctx: InventoryContext, id: number, now: Date, force: unknown = false) {
     if (!ctx.canSupervise) throw new InventoryError('FORBIDDEN');
     if (typeof force !== 'boolean') throw new InventoryError('INVALID_INPUT');
