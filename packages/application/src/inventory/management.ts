@@ -11,7 +11,7 @@ export interface InventoryRepository {
   create(ctx: InventoryContext, input: StockOpnameCreate, now: Date): Promise<StockOpname>;
   count(ctx: InventoryContext, input: StockOpnameCount, now: Date): Promise<StockOpnameDetail>;
   importCounts(ctx: InventoryContext, input: StockOpnameImport, now: Date): Promise<StockOpnameImportResult>;
-  approve(ctx: InventoryContext, id: number, now: Date): Promise<StockOpnameDetail>;
+  approve(ctx: InventoryContext, id: number, now: Date, force?: boolean): Promise<StockOpnameDetail>;
   cancel(ctx: InventoryContext, id: number, now: Date): Promise<void>;
 }
 export class InventoryManagement {
@@ -34,6 +34,11 @@ export class InventoryManagement {
   async create(ctx: InventoryContext, value: unknown, now: Date) { return this.repository.create(ctx, parseStockOpnameCreate(value), now); }
   async count(ctx: InventoryContext, value: unknown, now: Date) { return this.repository.count(ctx, parseStockOpnameCount(value), now); }
   async importCounts(ctx: InventoryContext, value: unknown, now: Date) { return this.repository.importCounts(ctx, parseStockOpnameImport(value), now); }
-  async approve(ctx: InventoryContext, id: number, now: Date) { if (!ctx.canSupervise) throw new InventoryError('FORBIDDEN'); return this.repository.approve(ctx, inventoryId(id), now); }
+  /** `force` approves a draft whose products were unlocked or restocked by another application after the count; supervisors only. */
+  async approve(ctx: InventoryContext, id: number, now: Date, force: unknown = false) {
+    if (!ctx.canSupervise) throw new InventoryError('FORBIDDEN');
+    if (typeof force !== 'boolean') throw new InventoryError('INVALID_INPUT');
+    return this.repository.approve(ctx, inventoryId(id), now, force);
+  }
   async cancel(ctx: InventoryContext, id: number, now: Date) { return this.repository.cancel(ctx, inventoryId(id), now); }
 }

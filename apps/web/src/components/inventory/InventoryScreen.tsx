@@ -101,7 +101,9 @@ export function InventoryScreen({ session, capabilities }: { session: PosSession
   const quantityInput = useRef<HTMLInputElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const refocusScan = useRef(false);
-  const [confirmation, setConfirmation] = useState<"approve" | "cancel" | null>(null);
+  const [confirmation, setConfirmation] = useState<"approve" | "cancel" | "force" | null>(null);
+  // Offered only after a normal approval was refused because another application unlocked or restocked counted products.
+  const [forceOffer, setForceOffer] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
   const tabButtons = useRef<Partial<Record<"stock" | "warehouse", HTMLButtonElement | null>>>({});
   const mutation = useRef(false);
@@ -157,7 +159,7 @@ export function InventoryScreen({ session, capabilities }: { session: PosSession
 
   async function selectDocument(id: number) {
     const sequence = ++selectionSequence.current;
-    setError(""); select({ type: "select", id }); setSelectedItem(null); setNewDraft(false); setQuery(""); setImportPlan(null); setLineFilter(""); changePage(1);
+    setError(""); select({ type: "select", id }); setSelectedItem(null); setNewDraft(false); setQuery(""); setImportPlan(null); setLineFilter(""); setForceOffer(false); changePage(1);
     try {
       const data = await request<{ detail: StockOpnameDetail }>(`stock-opnames?id=${id}`);
       if (selectionSequence.current === sequence) select({ type: "loaded", detail: data.detail });
@@ -223,7 +225,7 @@ export function InventoryScreen({ session, capabilities }: { session: PosSession
     link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
-  function showConfirmation(action: "approve" | "cancel") { setConfirmation(action); dialog.current?.showModal(); }
+  function showConfirmation(action: "approve" | "cancel" | "force") { setConfirmation(action); dialog.current?.showModal(); }
   function changeTab(value: "stock" | "warehouse") {
     if (busy || value === tab) return;
     selectionSequence.current++; select({ type: "failed" }); setTab(value); setError(""); setNotice("");
@@ -316,7 +318,7 @@ export function InventoryScreen({ session, capabilities }: { session: PosSession
               </div>}
             </div>}
             {detail.lines.length === 0 && <p className="inventory-empty">Belum ada hitungan tersimpan.{editable && " Pilih produk di atas, lalu masukkan jumlah fisiknya."}</p>}
-            {(cancellable || approvable) && <div className="inventory-actions">{cancellable ? <button className="inventory-button danger" disabled={!canEdit} onClick={() => showConfirmation("cancel")}>Batalkan draft</button> : <span />}{approvable && <button className="inventory-button primary" disabled={!canEdit || detail.lines.length === 0} onClick={() => showConfirmation("approve")}>Setujui &amp; perbarui stok</button>}</div>}
+            {(cancellable || approvable) && <div className="inventory-actions">{cancellable ? <button className="inventory-button danger" disabled={!canEdit} onClick={() => showConfirmation("cancel")}>Batalkan draft</button> : <span />}{approvable && <button className="inventory-button primary" disabled={!canEdit || detail.lines.length === 0} onClick={() => showConfirmation("approve")}>Setujui &amp; perbarui stok</button>}{approvable && forceOffer && <button className="inventory-button danger" disabled={!canEdit || detail.lines.length === 0} onClick={() => showConfirmation("force")}>Setujui paksa</button>}</div>}
           </> : selection.id !== null ? <div className="inventory-empty"><h2>Detail dokumen belum dimuat</h2><p>Gunakan Coba lagi atau Muat ulang untuk membaca dokumen yang dipilih.</p></div> : <div className="inventory-empty"><ClipboardCheck size={32} /><h2>Pilih dokumen penghitungan</h2><p>Lihat hitungan yang sudah tersimpan atau buat draft baru.</p></div>}
         </section>
       </section> : <section role="tabpanel" id="inventory-warehouse-panel" tabIndex={0} aria-labelledby="inventory-warehouse-tab" className="inventory-card">
@@ -331,13 +333,20 @@ export function InventoryScreen({ session, capabilities }: { session: PosSession
         {loading ? <p className="inventory-empty" role="status">Memuat warehouse…</p> : warehouses.length === 0 ? <p className="inventory-empty">Belum ada warehouse. Tambahkan lokasi gudang pertama.</p> : <div className="inventory-table-scroll"><table className="inventory-count-table"><thead><tr><th>Warehouse</th><th>Kontak</th><th>Status</th><th>Ubah</th></tr></thead><tbody>{warehouses.map(warehouse => <tr key={warehouse.id}><td><strong>{warehouse.name}</strong></td><td>{warehouse.mobile || "—"}<small>{warehouse.email || "—"}</small></td><td><span className={`inventory-badge ${warehouse.status === 1 ? "approved" : ""}`}>{warehouse.status === 1 ? "Aktif" : "Nonaktif"}</span></td><td><button className="inventory-button" disabled={!canEdit} onClick={() => setWarehouseEdit(warehouse)}>Ubah</button></td></tr>)}</tbody></table></div>}
       </section>}
       <dialog ref={dialog} className="inventory-confirm" aria-labelledby="inventory-confirm-title" onClose={() => setConfirmation(null)}>
-        <h2 id="inventory-confirm-title">{confirmation === "approve" ? "Setujui stock opname?" : "Batalkan draft?"}</h2><p>{confirmation === "approve" ? "Persetujuan berlaku untuk seluruh halaman draft. Stok akan mengikuti jumlah fisik yang tersimpan. Dokumen yang sudah disetujui tidak dapat diubah." : "Hitungan draft akan dihapus dan kunci produk dilepas. Stok tidak akan berubah."}</p><div className="inventory-actions"><button className="inventory-button" autoFocus onClick={() => dialog.current?.close()}>Kembali</button><button className={`inventory-button ${confirmation === "approve" ? "primary" : "danger"}`} disabled={!canEdit} onClick={() => {
+        <h2 id="inventory-confirm-title">{confirmation === "cancel" ? "Batalkan draft?" : confirmation === "force" ? "Setujui paksa stock opname?" : "Setujui stock opname?"}</h2><p>{confirmation === "cancel" ? "Hitungan draft akan dihapus dan kunci produk dilepas. Stok tidak akan berubah." : confirmation === "force" ? "Stok tetap diisi jumlah fisik yang tersimpan, termasuk untuk produk yang kuncinya sudah dilepas atau stoknya berubah setelah dihitung. Barang yang masuk setelah tanggal hitung akan ikut terhapus. Tindakan ini dicatat pada catatan dokumen dan tidak dapat dibatalkan." : "Persetujuan berlaku untuk seluruh halaman draft. Stok akan mengikuti jumlah fisik yang tersimpan. Dokumen yang sudah disetujui tidak dapat diubah."}</p><div className="inventory-actions"><button className="inventory-button" autoFocus onClick={() => dialog.current?.close()}>Kembali</button><button className={`inventory-button ${confirmation === "approve" ? "primary" : "danger"}`} disabled={!canEdit} onClick={() => {
           if (!detail || !confirmation) return; const action = confirmation; const id = detail.document.id;
           dialog.current?.close(); void mutate(async () => {
-            if (action === "approve") { select({ type: "loaded", detail: (await request<{ detail: StockOpnameDetail }>("stock-opnames", { action, id })).detail }); setNotice("Stock opname disetujui. Stok produk sudah diperbarui."); }
-            else { await request("stock-opnames", { action, id }); select({ type: "reset" }); setSelectedItem(null); setNotice("Draft dibatalkan. Kunci produk sudah dilepas."); }
+            if (action === "cancel") { await request("stock-opnames", { action, id }); select({ type: "reset" }); setSelectedItem(null); setNotice("Draft dibatalkan. Kunci produk sudah dilepas."); return; }
+            const force = action === "force";
+            try { select({ type: "loaded", detail: (await request<{ detail: StockOpnameDetail }>("stock-opnames", { action: "approve", id, force })).detail }); }
+            catch (failure) {
+              // Only a released lock or a stock that moved after the count can be forced through; anything else stays a plain failure.
+              if (!force && failure instanceof Error && (failure.message === "STOCK_LOCKED" || failure.message === "STOCK_CHANGED")) setForceOffer(true);
+              throw failure;
+            }
+            setForceOffer(false); setNotice(force ? "Stock opname disetujui paksa. Stok produk sudah diperbarui." : "Stock opname disetujui. Stok produk sudah diperbarui.");
           });
-        }}>{confirmation === "approve" ? "Ya, setujui" : "Ya, batalkan"}</button></div>
+        }}>{confirmation === "cancel" ? "Ya, batalkan" : confirmation === "force" ? "Ya, setujui paksa" : "Ya, setujui"}</button></div>
       </dialog>
     </main>
   </PosShell>;

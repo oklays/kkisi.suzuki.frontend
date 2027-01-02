@@ -21,9 +21,9 @@ export async function handleStockOpnames(services: AuthServices, request: Reques
     let output: object, id: number;
     if (body.action === 'create') { const document = await management.create(ctx, body, now); output = { document }; id = document.id; }
     else if (body.action === 'count') { const detail = await management.count(ctx, body, now); output = { detail }; id = detail.document.id; }
-    else if (body.action === 'approve') { const detail = await management.approve(ctx, body.id as number, now); output = { detail }; id = detail.document.id; }
+    else if (body.action === 'approve') { const detail = await management.approve(ctx, body.id as number, now, body.force ?? false); output = { detail }; id = detail.document.id; }
     else { await management.cancel(ctx, body.id as number, now); output = { canceled: true }; id = body.id as number; }
-    services.deps.log(`inventory_${body.action}`, { actorId: g.ctx.userId, companyId: g.ctx.companyId, documentId: id });
+    services.deps.log(`inventory_${body.action}`, { actorId: g.ctx.userId, companyId: g.ctx.companyId, documentId: id, ...(body.force === true ? { forced: true } : {}) });
     return json(200, output);
   } catch (error) { return inventoryErrorResponse(services, error); }
 }
